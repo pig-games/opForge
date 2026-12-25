@@ -3726,7 +3726,10 @@ The following rules are the ones most likely to affect day-to-day invocation:
   output base’s directory, normally the working directory for a single
   input with no output path override. A literal path in a source
   `.output` directive is relative to the process working directory,
-  or to the configured output directory when one is set.
+  or to the configured output directory when one is set. With an output
+  directory, keep `.output`, `.mapfile` and `.exportsections` paths under
+  it. On Windows this excludes both rooted paths like `/file.o` and
+  drive-relative paths like `C:file.o`.
 - Formatter mode (`--fmt`, `--fmt-check`, `--fmt-write`, `--fmt-stdout`) requires at
   least one input and cannot be combined with assembler output flags or fixit options.
 - `--fmt-stdout` requires exactly one input.

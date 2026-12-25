@@ -11,10 +11,10 @@ pub(super) fn cli_path(base: &str, name: &str, out_dir: Option<&Path>) -> Result
     if name.trim().is_empty() || path.file_name().is_none() {
         return Err("--hunk-object requires a nonempty filename".to_string());
     }
-    if out_dir.is_some() && path.is_absolute() {
-        return Err("Output path escapes resolved output root".to_string());
-    }
     // Keep an explicit filename verbatim, including an absent extension.
+    if let Some(dir) = out_dir {
+        return anchor_in_output_dir(dir, path);
+    }
     let root = Path::new(base).parent().unwrap_or(Path::new("."));
     anchor_relative_output_path(root, path)
 }

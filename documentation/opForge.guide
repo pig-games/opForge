@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 b94d0ee5d41de574c237f027c7d77c0849fa787ddc2c78858f7f5500d4716695
+@remark Markdown SHA-256 6bb877ec70180efcf8bf5b21033724f356490819bb931d068d28f4dd8bcf5274
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -4927,7 +4927,10 @@ invocation:
   output base's directory, normally the working directory for a single
   input with no output path override. A literal path in a source .output
   directive is relative to the process working directory, or to the
-  configured output directory when one is set.
+  configured output directory when one is set. With an output directory,
+  keep .output, .mapfile and .exportsections paths under it. On Windows
+  this excludes both rooted paths like /file.o and drive-relative paths
+  like C:file.o.
 - Formatter mode (--fmt, --fmt-check, --fmt-write, --fmt-stdout) requires
   at least one input and cannot be combined with assembler output flags or
   fixit options.

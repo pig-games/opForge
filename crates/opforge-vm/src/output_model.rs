@@ -1004,7 +1004,7 @@ mod tests {
         let meta = empty_metadata();
         let out_dir = PathBuf::from("/output/dir");
         let result = resolve_output_base("myfile", Some(&out_dir), &meta, "8085", None);
-        assert_eq!(result, "/output/dir/myfile");
+        assert_eq!(result, out_dir.join("myfile").to_str().unwrap());
     }
 
     #[test]
@@ -1019,7 +1019,7 @@ mod tests {
             "8085",
             None,
         );
-        assert_eq!(result, "/output/dir/myfile");
+        assert_eq!(result, out_dir.join("myfile").to_str().unwrap());
     }
 
     #[test]
@@ -1028,7 +1028,7 @@ mod tests {
         let out_dir = PathBuf::from("/out");
         // When out_dir is present, input_base is the selected base (metadata name is not used).
         let result = resolve_output_base("/abs/prog", Some(&out_dir), &meta, "8085", None);
-        assert_eq!(result, "/out/prog");
+        assert_eq!(result, out_dir.join("prog").to_str().unwrap());
     }
 
     #[test]
@@ -1051,7 +1051,7 @@ mod tests {
         let out_dir = PathBuf::from("/out");
         // Only the final component of input_base is kept; the subdirectory is rewritten.
         let result = resolve_output_base("subdir/myfile", Some(&out_dir), &meta, "8085", None);
-        assert_eq!(result, "/out/myfile");
+        assert_eq!(result, out_dir.join("myfile").to_str().unwrap());
     }
 
     #[test]
@@ -1086,7 +1086,11 @@ mod tests {
             resolve_bin_path_checked("/virtual/out/main", Some("build/image"), None, 1, 0)
                 .expect("relative bin path should be anchored");
 
-        assert_eq!(resolved, "/virtual/out/build/image.bin");
+        let expected = Path::new("/virtual")
+            .join("out")
+            .join("build")
+            .join("image.bin");
+        assert_eq!(resolved, expected.to_str().unwrap());
     }
 
     #[test]

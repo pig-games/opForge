@@ -465,6 +465,8 @@ selected .const "Toolbar"
         assert_eq!(graph.lines.last().unwrap(), ".end");
         let origins = graph.source_map.origins();
         assert_eq!(origins.len(), graph.lines.len());
+        // The root comes from the source graph's normalized display path.
+        let display_root = root.to_str().unwrap().replace('\\', "/");
         for (text, line) in [
             ("; prefix", 1),
             (".module main", 2),
@@ -473,7 +475,7 @@ selected .const "Toolbar"
         ] {
             let idx = graph.lines.iter().position(|row| row == text).unwrap();
             assert_eq!(origins[idx].line, line);
-            assert_eq!(origins[idx].file.as_deref(), root.to_str());
+            assert_eq!(origins[idx].file.as_deref(), Some(display_root.as_str()));
             assert!(!origins[idx].is_generated());
         }
         let helper = graph
@@ -484,7 +486,7 @@ selected .const "Toolbar"
         assert_eq!(graph.source_map.origins()[helper].line, 7);
         assert_eq!(
             graph.source_map.origins()[helper].file.as_deref(),
-            root.to_str()
+            Some(display_root.as_str())
         );
         assert_eq!(
             graph

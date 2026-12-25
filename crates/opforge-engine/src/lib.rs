@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::{BufWriter, Write};
 use std::ops::{Deref, DerefMut};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -656,28 +656,24 @@ pub fn editor_tokenize_line_with_model(
     )
 }
 
-fn resolve_artifact_output_path(path: &str, out_dir: Option<&Path>) -> Result<PathBuf, AsmError> {
-    let raw_path = PathBuf::from(path);
-    if raw_path.is_absolute() {
-        if out_dir.is_some() {
-            return Err(AsmError::new(
-                AsmErrorKind::Directive,
-                "Output path escapes resolved output root",
-                Some(raw_path.to_string_lossy().as_ref()),
-            ));
-        }
-        Ok(raw_path)
-    } else if let Some(dir) = out_dir {
-        anchor_relative_output_path(dir, &raw_path).map_err(|err| {
-            AsmError::new(
-                AsmErrorKind::Directive,
-                &err,
-                Some(raw_path.to_string_lossy().as_ref()),
-            )
-        })
-    } else {
-        Ok(raw_path)
+fn anchor_in_output_dir(dir: &Path, path: &Path) -> Result<PathBuf, String> {
+    // Both \file and C:file can replace the selected directory on Windows,
+    // even though neither is an absolute path.
+    if matches!(
+        path.components().next(),
+        Some(Component::RootDir | Component::Prefix(_))
+    ) {
+        return Err("Output path escapes resolved output root".to_string());
     }
+    anchor_relative_output_path(dir, path)
+}
+
+fn resolve_artifact_output_path(path: &str, out_dir: Option<&Path>) -> Result<PathBuf, AsmError> {
+    let Some(dir) = out_dir else {
+        return Ok(PathBuf::from(path));
+    };
+    anchor_in_output_dir(dir, Path::new(path))
+        .map_err(|err| AsmError::new(AsmErrorKind::Directive, &err, Some(path)))
 }
 
 fn ensure_parent_dir(sink: &dyn OutputSink, path: &Path) -> Result<(), AsmError> {
@@ -3410,9 +3406,9 @@ mod tests {
         })
         .expect("out_dir plus absolute input_base should resolve default outputs");
 
-        assert_eq!(plan.out_base(), "/virtual/out/main");
-        assert_eq!(plan.list_path(), Some("/virtual/out/main.lst"));
-        assert_eq!(plan.hex_path(), Some("/virtual/out/main.hex"));
+        assert_eq!(plan.out_base(), out_dir.join("main").to_str().unwrap());
+        assert_eq!(plan.list_path(), out_dir.join("main.lst").to_str());
+        assert_eq!(plan.hex_path(), out_dir.join("main.hex").to_str());
     }
 
     #[test]
@@ -3490,6 +3486,35 @@ mod tests {
 
         assert_eq!(error.kind(), AsmErrorKind::Directive);
         assert!(error.to_string().contains("escapes resolved output root"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn output_directory_rejects_windows_root_and_drive_overrides() {
+        let out = Some(Path::new(r"C:\project\out"));
+        let base = r"C:\project\out\main";
+        for name in [
+            r"\file.o",
+            "/file.o",
+            "C:file.o",
+            r"C:\file.o",
+            r"\\server\share\file.o",
+        ] {
+            let err = super::resolve_artifact_output_path(name, out).unwrap_err();
+            assert_eq!(err.kind(), AsmErrorKind::Directive);
+            assert!(err.to_string().contains("escapes resolved output root"));
+            let err = super::object_outputs::cli_path(base, name, out).unwrap_err();
+            assert!(err.contains("escapes resolved output root"));
+            // With no output directory an explicit name remains usable.
+            assert_eq!(
+                super::resolve_artifact_output_path(name, None).unwrap(),
+                Path::new(name)
+            );
+            assert_eq!(
+                super::object_outputs::cli_path(base, name, None).unwrap(),
+                Path::new(name)
+            );
+        }
     }
 
     fn directive_test_sections() -> std::collections::HashMap<String, SectionState> {
@@ -3683,10 +3708,11 @@ mod tests {
         }];
         let sections = directive_test_sections();
 
+        let nested = Path::new("/virtual").join("out").join("nested");
         assert_eq!(
             linker_output_targets(&linker_outputs, Some(Path::new("/virtual/out")))
                 .expect("relative linker output should be anchored"),
-            vec!["/virtual/out/nested/output.bin".to_string()]
+            vec![nested.join("output.bin").to_str().unwrap()]
         );
         assert_eq!(
             export_sections_targets(
@@ -3695,12 +3721,12 @@ mod tests {
                 Some(Path::new("/virtual/out")),
             )
             .expect("relative export-sections path should be anchored"),
-            vec!["/virtual/out/nested/export/code.bin".to_string()]
+            vec![nested.join("export").join("code.bin").to_str().unwrap()]
         );
         assert_eq!(
             mapfile_targets(&mapfile_directives, Some(Path::new("/virtual/out")))
                 .expect("relative mapfile path should be anchored"),
-            vec!["/virtual/out/nested/output.map".to_string()]
+            vec![nested.join("output.map").to_str().unwrap()]
         );
     }
 
@@ -4308,10 +4334,11 @@ mod tests {
         for path in ["/virtual/leaf.inc", "/virtual/payload.dat"] {
             assert_eq!(dependencies.matches(path).count(), 1, "{dependencies}");
         }
+        let leaf = Path::new("/virtual").join("leaf.inc");
         let warning = report
             .diagnostics()
             .iter()
-            .find(|diag| diag.file.as_deref() == Some("/virtual/leaf.inc"))
+            .find(|diag| diag.file.as_deref() == leaf.to_str())
             .expect("include warning");
         assert_eq!(warning.line, 2);
         assert_eq!(warning.source.as_deref(), Some(".warning \"leaf warning\""));

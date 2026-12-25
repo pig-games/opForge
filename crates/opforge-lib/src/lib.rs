@@ -4879,15 +4879,30 @@ mod tests {
             "dependencies: {:?}",
             prepared.dependency_files()
         );
+        let files = prepared
+            .source_map()
+            .origins()
+            .iter()
+            .filter_map(|origin| origin.file.as_deref())
+            .collect::<Vec<_>>();
         assert!(
-            prepared
-                .source_map()
-                .origins()
+            files.iter().any(|file| Path::new(file) == dependency),
+            "{files:?}"
+        );
+        // Path comparison on Windows accepts both separators. Check the
+        // literal public spelling independently, including the supplied root.
+        let expected = if cfg!(windows) {
+            r"/virtual\modules\dep.asm"
+        } else {
+            "/virtual/modules/dep.asm"
+        };
+        assert!(files.contains(&"/virtual/main.asm"), "{files:?}");
+        assert!(
+            files
                 .iter()
-                .filter_map(|origin| origin.file.as_deref())
-                .any(|file| Path::new(file) == dependency),
-            "source origins: {:?}",
-            prepared.source_map().origins()
+                .filter(|file| Path::new(file) == dependency)
+                .all(|file| *file == expected),
+            "{files:?}"
         );
     }
 

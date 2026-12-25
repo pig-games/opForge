@@ -44,6 +44,40 @@ fn explicit_hunk_object_is_linkable_and_uses_the_exact_filename() {
 }
 
 #[test]
+fn source_objects_stay_under_the_selected_multi_input_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sentinel = root.join("sentinel.o");
+    fs::write(&sentinel, b"keep").unwrap();
+    fs::write(root.join("other.s"), ".cpu 68020\n rts\n").unwrap();
+    let rooted = sentinel.to_str().unwrap().replace('\\', "/");
+    // Exercise a path rooted on the current drive, distinct from C:/file.o.
+    #[cfg(windows)]
+    let rooted = rooted.split_once(':').expect("local test drive").1;
+    let args = ["-i", "main.s", "-i", "other.s", "-o", "build"];
+    let source = format!("{ROUTINE}.output \"{rooted}\",format=hunk-object\n");
+    fs::write(root.join("main.s"), &source).unwrap();
+    let output = invoke(root, &args);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("escapes resolved output root"));
+    assert_eq!(fs::read_to_string(root.join("main.s")).unwrap(), source);
+    assert_eq!(fs::read(&sentinel).unwrap(), b"keep");
+
+    fs::write(
+        root.join("main.s"),
+        format!("{ROUTINE}.output \"nested/answer.o\",format=hunk-object\n"),
+    )
+    .unwrap();
+    let output = invoke(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let object = fs::read(root.join("build/nested/answer.o")).unwrap();
+    assert!(object.starts_with(&999u32.to_be_bytes()));
+    assert!(object.windows(4).any(|s| s == [0x70, 42, 0x4e, 0x75]));
+    assert!(!root.join("nested").exists());
+    assert_eq!(fs::read(sentinel).unwrap(), b"keep");
+}
+
+#[test]
 fn cli_object_and_source_executable_can_coexist_as_dependency_targets() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -495,22 +495,27 @@ impl<'a> AsmLine<'a> {
     }
 
     pub(super) fn symbol_uses_typed_value(&self, name: &str) -> bool {
-        if self.record_member_expression(name).is_some() {
-            return true;
-        }
-        // Unbound struct definitions and dotted scalar offsets cannot
-        // supply a typed value. Evaluation still diagnoses invalid reads.
         match self.resolve_value_binding(name) {
-            Ok(Some(ValueBinding::Value(value))) => matches!(
-                value,
+            Ok(Some(ValueBinding::Value(
                 AsmValue::Record { .. }
-                    | AsmValue::Values(_)
-                    | AsmValue::String(_)
-                    | AsmValue::RelocatableScalar { .. }
-            ),
-            Ok(Some(ValueBinding::Entry(entry))) => self.entry_uses_typed_value(&entry.name),
-            _ => false,
+                | AsmValue::Values(_)
+                | AsmValue::String(_)
+                | AsmValue::RelocatableScalar { .. },
+            ))) => return true,
+            Ok(Some(ValueBinding::Entry(entry))) => {
+                if self.entry_uses_typed_value(&entry.name) {
+                    return true;
+                }
+                // A visible binding for the complete name wins over any
+                // shorter dotted prefix. Only an attached value could
+                // make that same owner a record.
+                if !name.contains('.') || self.lookup_value_symbol(&entry.name).is_none() {
+                    return false;
+                }
+            }
+            _ => {}
         }
+        self.record_member_expression(name).is_some()
     }
 
     fn resolve_symbol_value(&self, name: &str) -> Result<Option<AsmValue>, AsmError> {

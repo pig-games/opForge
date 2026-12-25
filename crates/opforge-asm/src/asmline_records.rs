@@ -194,6 +194,38 @@ mod tests {
     use types::symbol::{SymbolTableResult, SymbolVisibility};
 
     #[test]
+    fn typed_value_classification_prefers_a_complete_name_over_a_record_field() {
+        let mut symbols = SymbolTable::new();
+        assert_eq!(
+            symbols.add("row.field", 9, false, SymbolVisibility::Public, None),
+            SymbolTableResult::Ok
+        );
+        let registry = ModuleRegistry::new();
+        let mut asm = AsmLine::new(&mut symbols, &registry);
+        let id = |s: &str| Expr::Identifier(s.into(), Span::default());
+        let value = AsmValue::String(vec![13, 17]);
+        asm.set_value_symbol(
+            "row",
+            AsmValue::Record {
+                scalar: Box::new(AsmValue::Scalar(2)),
+                fields: vec![
+                    ("field".into(), value.clone()),
+                    ("other".into(), value.clone()),
+                ],
+            },
+        );
+        assert!(!asm.expression_uses_typed_value(&id("ROW.field")));
+        assert_eq!(asm.value_symbol("row.FIELD"), Some(AsmValue::Scalar(9)));
+        assert!(asm.expression_uses_typed_value(&id("row.other")));
+        asm.push_loop_var("ROW", 5);
+        assert!(!asm.expression_uses_typed_value(&id("row.other")));
+        asm.pop_loop_var();
+        asm.set_value_symbol("ROW.FIELD", value.clone());
+        assert!(asm.expression_uses_typed_value(&id("row.field")));
+        assert_eq!(asm.value_symbol("row.field"), Some(value));
+    }
+
+    #[test]
     fn typed_value_classification_follows_live_bindings_and_entry_provenance() {
         let mut symbols = SymbolTable::new();
         assert_eq!(

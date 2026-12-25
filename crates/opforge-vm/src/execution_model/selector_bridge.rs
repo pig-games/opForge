@@ -1,3 +1,5 @@
+use super::selector_plan::Plan;
+use crate::runtime_model_core::{ModeSelectorKey, RuntimeModelCore};
 use families::hd6309::HD6309CpuHandler;
 use families::intel8080::selector::zilog_candidate_from_source;
 use families::intel8080::vm_encode_candidates_from_exprs as intel8080_vm_encode_candidates_from_exprs;
@@ -10,8 +12,11 @@ use families::mos6502::{
     OperandForce as Mos6502OperandForce,
 };
 use opcore::parser::Expr;
+use package::ModeSelectorDescriptor;
 use registry::family::{expr_has_unstable_symbols, AssemblerContext, CpuHandler, FamilyHandler};
 use registry::registry::VmEncodeCandidate;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use super::selector_encoding::{selector_to_candidate, structural_rejection};
 use super::{
@@ -67,18 +72,19 @@ impl FamilyExprResolver for Intel8080ExprResolver {
 /// Static widening policy belongs to one owner, mnemonic and operand shape.
 /// Symbol stability and relocation eligibility still depend on the current pass.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct SelectorWidths {
+struct SelectorWidths {
     widest: u8,
     checked_branch: bool,
 }
 
-pub(super) fn selector_widths(
-    core: &crate::runtime_model_core::RuntimeModelCore,
-) -> std::collections::HashMap<crate::runtime_model_core::ModeSelectorKey, SelectorWidths> {
-    let mut result = std::collections::HashMap::new();
-    for (&key, rows) in &core.mode_selectors {
+impl SelectorWidths {
+    fn for_rows(
+        core: &RuntimeModelCore,
+        key: ModeSelectorKey,
+        rows: &[ModeSelectorDescriptor],
+    ) -> Self {
         if !rows.iter().any(|row| row.unstable_widen) {
-            continue;
+            return Self::default();
         }
         let (tag, owner, mnemonic, _) = key;
         let widest = rows
@@ -103,15 +109,53 @@ pub(super) fn selector_widths(
                         matches!(package::branch_target_value_program(target), Ok(Some(_)))
                     })
         });
-        result.insert(
-            key,
-            SelectorWidths {
-                widest,
-                checked_branch,
-            },
-        );
+        Self {
+            widest,
+            checked_branch,
+        }
     }
-    result
+}
+
+type PlanSlot = OnceLock<Result<Plan, String>>;
+
+#[derive(Debug)]
+pub(super) struct SelectorGroup {
+    widths: SelectorWidths,
+    rows: Vec<ModeSelectorDescriptor>,
+    plans: OnceLock<Box<[PlanSlot]>>,
+}
+
+impl SelectorGroup {
+    // Keep the package's original row storage. Only used groups need slots,
+    // and only an attempted candidate needs its strings decoded.
+    fn plan(&self, index: usize) -> &Result<Plan, String> {
+        let slots = self
+            .plans
+            .get_or_init(|| (0..self.rows.len()).map(|_| PlanSlot::new()).collect());
+        slots[index].get_or_init(|| Plan::decode(&self.rows[index].operand_plan))
+    }
+}
+
+/// The executor takes ownership of the ordered descriptors so a single
+/// lookup finds the widening policy, rows and plans. Standalone cores used
+/// for package export retain their original descriptor representation.
+pub(super) fn take_selector_groups(
+    core: &mut RuntimeModelCore,
+) -> HashMap<ModeSelectorKey, SelectorGroup> {
+    std::mem::take(&mut core.mode_selectors)
+        .into_iter()
+        .map(|(key, rows)| {
+            let widths = SelectorWidths::for_rows(core, key, &rows);
+            (
+                key,
+                SelectorGroup {
+                    widths,
+                    rows,
+                    plans: OnceLock::new(),
+                },
+            )
+        })
+        .collect()
 }
 
 pub(super) struct SelectorInput<'a> {
@@ -132,6 +176,16 @@ impl<'a> SelectorInput<'a> {
                 expr => expr,
             }),
         }
+    }
+
+    pub(super) fn indirect_tuple(&self, index: usize) -> Option<&'a [Expr]> {
+        let Expr::Indirect(inner, _) = self.expr(index)? else {
+            return None;
+        };
+        let Expr::Tuple(items, _) = inner.as_ref() else {
+            return None;
+        };
+        Some(items)
     }
 
     pub(super) fn expr_count(&self) -> usize {
@@ -514,7 +568,7 @@ impl HierarchyExecutionModel {
                 continue;
             };
             let key = (owner_tag, owner_id, mnemonic_id, shape_id);
-            let Some(selectors) = self.core.mode_selectors.get(&key) else {
+            let Some(group) = self.selector_groups.get(&key) else {
                 continue;
             };
             saw_selector = true;
@@ -522,8 +576,8 @@ impl HierarchyExecutionModel {
             // Within one owner, later diagnostic bands are more specific.
             let mut owner_candidate_error: Option<(u16, String)> = None;
 
-            let widths = self.selector_widths.get(&key).copied().unwrap_or_default();
-            for selector in selectors {
+            let widths = group.widths;
+            for (index, selector) in group.rows.iter().enumerate() {
                 types::vm_work::event("selection.selectors_scanned", 1);
                 selectors_scanned += 1;
                 if selectors_scanned
@@ -562,7 +616,13 @@ impl HierarchyExecutionModel {
                     continue;
                 }
                 types::vm_work::event("selection.candidate_attempts", 1);
-                let candidate = selector_to_candidate(selector, &input, &upper_mnemonic, &expr_ctx);
+                let candidate = selector_to_candidate(
+                    selector,
+                    group.plan(index),
+                    &input,
+                    &upper_mnemonic,
+                    &expr_ctx,
+                );
                 // A diagnostic refusal is fatal even when another candidate could succeed.
                 types::target_callbacks::check().map_err(RuntimeBridgeError::Resolve)?;
                 match candidate {
@@ -673,10 +733,10 @@ impl HierarchyExecutionModel {
                 continue;
             };
             let key = (owner_tag, owner_id, mnemonic_id, shape_id);
-            let Some(selectors) = self.core.mode_selectors.get(&key) else {
+            let Some(group) = self.selector_groups.get(&key) else {
                 continue;
             };
-            for selector in selectors {
+            for selector in &group.rows {
                 selectors_scanned += 1;
                 let limit = self
                     .core

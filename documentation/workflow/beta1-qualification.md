@@ -30,10 +30,10 @@ Record the final candidate and its artifact checksums separately.
 - [ ] Run those checks separately on the A6000 with the same archive. Record
   the OS, CPU, memory, fresh completion markers, exit codes and output bytes
   for each run. Keep untested configurations explicit.
-- [ ] Review the [known linker limitation](../../RELEASE_NOTES_v1.0.0-beta.1.md#known-limitation)
-  before publication. While Desktop accepts a 68k `jsr` through a private
-  imported `.linklib` binding that `.long` rejects, advise public bindings for
-  cross-module calls. Keep memory and CPU support claims within the
+- [ ] Check [library binding visibility](../opForge-reference-manual.md#linklib)
+  on both editions. Private cross-module calls and data references must fail
+  without an output. Compare the public controls' Hunk bytes and relocations.
+  Keep memory and CPU support claims within the
   [tested configurations](../../native/README.md#validation-and-performance-records).
 
 ## Installed-only checks

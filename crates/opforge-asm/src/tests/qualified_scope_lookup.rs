@@ -30,6 +30,37 @@ fn qualified_scope_presence_does_not_grant_value_access() {
 }
 
 #[test]
+fn qualified_scope_relocatable_values_require_a_visible_owner() {
+    let mut symbols = SymbolTable::new();
+    let registry = default_registry();
+    let mut asm = make_asm_line(&mut symbols, &registry);
+    for line in [
+        ".module lib",
+        ".priv",
+        ".extern hidden",
+        ".pub",
+        ".extern shared",
+    ] {
+        assert_ne!(process_line(&mut asm, line, 0, 1), LineStatus::Error);
+    }
+    assert!(matches!(
+        asm.value_symbol("hidden"),
+        Some(AsmValue::RelocatableScalar { .. })
+    ));
+    for line in [".endmodule", ".module app"] {
+        assert_ne!(process_line(&mut asm, line, 0, 1), LineStatus::Error);
+    }
+    assert!(asm.has_symbol("lib.hidden"));
+    assert_eq!(asm.value_symbol("lib.hidden"), None);
+    assert!(!asm.symbol_is_target_reference("lib.hidden"));
+    assert!(matches!(
+        asm.value_symbol("lib.shared"),
+        Some(AsmValue::RelocatableScalar { .. })
+    ));
+    assert!(asm.symbol_is_target_reference("lib.shared"));
+}
+
+#[test]
 fn qualified_scope_first_pass_defers_parent_scalars_but_keeps_typed_values() {
     let mut symbols = SymbolTable::new();
     let registry = default_registry();

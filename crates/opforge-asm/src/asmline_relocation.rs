@@ -19,7 +19,8 @@ impl AsmLine<'_> {
                     .entry(name)
                     .map_or(name, |entry| entry.name.as_str()),
             ),
-            Err(_) => self.symbols.entry(name).map(|entry| entry.name.as_str()),
+            // A rejected binding cannot regain access through its raw spelling.
+            Err(_) => None,
         }
     }
 

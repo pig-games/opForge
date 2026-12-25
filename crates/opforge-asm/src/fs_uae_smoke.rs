@@ -4373,6 +4373,9 @@ mod native_iterable_loops;
 #[path = "tests/native_lexical_names.rs"]
 mod native_lexical_names;
 #[cfg(test)]
+#[path = "tests/native_linklib_visibility.rs"]
+mod native_linklib_visibility;
+#[cfg(test)]
 #[path = "tests/native_word_string_data.rs"]
 mod native_word_string_data;
 

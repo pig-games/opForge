@@ -178,6 +178,9 @@ for worked examples and limitations.
   into an executable with `opforge link`.
 - Rust and Native recognize module-level `.linklib` declarations and link external
   static libraries during the same command that assembles the executable.
+- Desktop now enforces module visibility on imported `.linklib` calls as it
+  does for data. Use `.pub` before the binding to allow another module to
+  reference it with either `jsr` or `.long`.
 - Use `.linklib "arith.lib" as arith` or `.linklib "arith.lib"` to call an archive
   export as `arith.answer`. Both forms retain demand-driven member selection.
 - Add `from "arith.asm"` to `.linklib` to build a missing archive from its
@@ -206,13 +209,6 @@ for worked examples and limitations.
   Pass `--standalone` to build a single self-contained executable. For direct
   assembly of the CLI, select the runtime engine with
   `-D OPFORGE_LINK_OPFORGE_LIBRARY`.
-
-## Known limitation
-
-- On Desktop, a 68k `jsr` through an imported private `.linklib` binding
-  can assemble even though `.long` rejects the same reference as private.
-  Use public bindings for calls across modules. This discrepancy remains
-  under review.
 
 ## AmigaOS source modules
 

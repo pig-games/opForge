@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 801b0e9b47f1b5c0a16359fa1af8e2fc786f6ee6cb3e39801bbcb7c23cdae7f0
+@remark Markdown SHA-256 cc889e1677116641ad19dbe17140ad818e4da59cec2fa078a7e7ad4d80eb6357
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -4568,11 +4568,16 @@ the export name if it contains characters outside @{b}opForge@{ub} identifier
 syntax. Imported addresses can be used in supported 32-bit absolute
 relocation fields.
 
-A module brought in through .use can declare its own .linklib. Each path
-is resolved relative to the declaring file or through an include root such
-as -I. The linker selects members from the declared archives, searching
-for exports in declaration order. The PC CLI's --dependencies option
-includes the archive files in the build rule.
+A module brought in through .use can declare its own .linklib. The binding
+follows the declaring module's @{"visibility" link pub-priv}. To expose bridge.answer to a
+caller, put .pub before the binding in bridge and restore .priv afterward.
+Both jsr bridge.answer and .long bridge.answer require a public binding
+across modules. A private binding is still usable inside bridge.
+
+Each path is resolved relative to the declaring file or through an include
+root such as -I. The linker selects members from the declared archives,
+searching for exports in declaration order. The PC CLI's --dependencies
+option includes the archive files in the build rule.
 
 The optional from clause names a module that can produce a missing
 archive.

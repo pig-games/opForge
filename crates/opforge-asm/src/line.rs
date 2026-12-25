@@ -1425,11 +1425,18 @@ impl<'a> AsmLine<'a> {
     }
 
     fn resolve_scoped_value(&self, name: &str) -> Option<&AsmValue> {
-        self.find_scoped(name, ScopedLookup::Value, |candidate| {
-            candidate.lookup(&self.value_symbols)
-        })
-        .ok()
-        .flatten()
+        // A typed value (including a relocatable import) is a projection of
+        // its binding. Select the owner before checking visibility, so a
+        // private match cannot fall through to a different lexical scope.
+        let (value, owner) = self
+            .find_scoped(name, ScopedLookup::Value, |key| {
+                let value = key.lookup(&self.value_symbols)?;
+                Some((value, self.symbols.entry_for_key(key)))
+            })
+            .ok()??;
+        owner
+            .is_none_or(|entry| self.entry_is_visible(entry))
+            .then_some(value)
     }
 
     pub fn push_loop_var(&mut self, name: &str, value: i64) {

@@ -3415,6 +3415,12 @@ if it contains characters outside **opForge** identifier syntax. Imported addres
 can be used in supported 32-bit absolute relocation fields.
 
 A module brought in through `.use` can declare its own `.linklib`.
+The binding follows the declaring module’s [visibility](#pub-priv).
+To expose `bridge.answer` to a caller, put `.pub` before the binding
+in `bridge` and restore `.priv` afterward. Both `jsr bridge.answer` and
+`.long bridge.answer` require a public binding across modules. A private
+binding is still usable inside `bridge`.
+
 Each path is resolved relative to the declaring file or through an include
 root such as `-I`. The linker selects members from the declared archives,
 searching for exports in declaration order. The PC CLI's `--dependencies` option

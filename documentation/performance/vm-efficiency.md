@@ -2148,7 +2148,7 @@ the assembled outputs. No AmigaOS execution times are inferred from them.
 The independent opt-in vasm fixture tests retain the baseline discrepancies
 in 11 of 65 fixtures across three suites.
 
-### Both Desktop optimization passes
+### First two Desktop optimization passes
 
 A separate comparison reran all three bundled releases in rotation,
 with five measured rounds per input and four for the self-build. These
@@ -2174,3 +2174,110 @@ series the median peak resident size fell in all 27 Desktop workloads.
 In VM-only, six of 26 successful workloads used between 0.02 and 0.16 MiB
 more resident memory. Both games and the self-build used less memory
 in every configuration that assembled them successfully.
+
+## Desktop Rust selector and symbol lookup costs
+
+This measurement series starts at `521e44c4` and ends at `de40b306`.
+The starting executable in the same checkout matches the preceding
+series byte for byte. All runs used the Apple M4 Max and rustc 1.100.1.
+The [execution guide](../opforge-assembler-vm-path-guide-v0_1.md)
+describes the scope of the lookup table and the lifetime of a selector
+plan. Each attempted row can retain its decoded, immutable fields.
+Bindings, value programs, instruction encoders and fixups still consult
+the current assembly.
+
+All releases used the same locked dependencies, package and inputs.
+Three builds rotated through one warmup and eight measured rounds per
+input, with five for the self-build. The tables compare the starting
+and final builds. The third build contained only the lookup changes.
+Each timed assembly had to match its expected exit status, output files
+and diagnostic streams. Elapsed and CPU time are in ms.
+CPU is user plus system time. Memory is the peak resident size in MiB.
+Cells show the median ± median absolute deviation. The reduction is
+the median of the relative elapsed reductions within each round.
+Parentheses count rounds in which the new build was faster.
+
+### Desktop using the bundled package
+
+| Input | Start ms | End ms | Reduction | CPU ms | Peak MiB | vasm ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| One NOP | 27.49 ± 0.33 | 28.12 ± 0.12 | -2.5% (2/8) | 13.72 ± 0.05 → 14.04 ± 0.15 | 20.45 ± 0.05 → 20.98 ± 0.07 | 3.15 ± 0.08 |
+| 6502 | 32.19 ± 0.09 | 32.16 ± 0.10 | -0.1% (2/8) | 22.45 ± 0.09 → 22.29 ± 0.13 | 21.74 ± 0.02 → 22.34 ± 0.06 | — |
+| Z80 | 34.34 ± 0.28 | 38.55 ± 3.40 | -12.8% (0/8) | 24.68 ± 0.11 → 24.78 ± 0.20 | 22.24 ± 0.04 → 22.77 ± 0.10 | — |
+| 68000 | 34.35 ± 0.81 | 33.46 ± 0.80 | +1.1% (4/8) | 23.44 ± 0.17 → 23.22 ± 0.24 | 21.88 ± 0.05 → 22.45 ± 0.01 | 4.23 ± 0.10 |
+| 8,192 lines | 77.89 ± 0.94 | 79.10 ± 1.18 | -1.2% (2/8) | 66.39 ± 0.81 → 66.57 ± 1.05 | 30.51 ± 0.09 → 30.55 ± 0.03 | 8.00 ± 0.06 |
+| 8,192 instructions | 122.12 ± 0.65 | 115.44 ± 0.58 | +5.5% (8/8) | 109.23 ± 0.13 → 103.04 ± 0.33 | 29.71 ± 0.07 → 29.84 ± 0.09 | 14.53 ± 0.09 |
+| Scoped symbols | 75.24 ± 0.10 | 70.33 ± 0.60 | +6.9% (7/8) | 64.63 ± 0.22 → 59.51 ± 0.60 | 25.53 ± 0.05 → 25.41 ± 0.05 | — |
+| Imported operands | 116.75 ± 1.17 | 92.98 ± 0.22 | +20.5% (8/8) | 109.71 ± 0.96 → 85.52 ± 0.28 | 24.62 ± 0.03 → 24.29 ± 0.06 | — |
+| 2,561 relocations | 79.30 ± 0.04 | 69.28 ± 0.36 | +12.6% (8/8) | 72.68 ± 0.24 → 63.02 ± 0.41 | 23.45 ± 0.09 → 23.82 ± 0.02 | — |
+| Converted | 308.87 ± 3.33 | 279.37 ± 3.39 | +9.3% (8/8) | 288.43 ± 2.89 → 260.18 ± 2.52 | 385.29 ± 0.20 → 386.86 ± 0.37 | 72.15 ± 1.12 |
+| Motorola | 1067.81 ± 5.65 | 959.09 ± 2.11 | +10.2% (8/8) | 1048.46 ± 3.81 → 941.22 ± 3.74 | 384.80 ± 0.11 → 388.57 ± 0.44 | 70.24 ± 0.21 |
+| Self-build | 9432.35 ± 7.48 | 7388.99 ± 37.61 | +21.6% (5/5) | 9422.95 ± 4.44 → 7384.76 ± 42.23 | 431.02 ± 3.23 → 433.97 ± 8.55 | — |
+
+### VM-only using the combined package
+
+| Input | Start ms | End ms | Reduction | CPU ms | Peak MiB | vasm ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| One NOP | 28.03 ± 0.10 | 28.12 ± 0.74 | -2.6% (2/8) | 13.88 ± 0.16 → 13.84 ± 0.12 | 20.36 ± 0.02 → 20.35 ± 0.05 | 3.15 ± 0.08 |
+| 6502 | 32.15 ± 0.87 | 31.89 ± 0.72 | -1.6% (3/8) | 21.78 ± 0.06 → 21.72 ± 0.19 | 21.73 ± 0.05 → 21.89 ± 0.03 | — |
+| Z80 | 33.28 ± 0.35 | 33.01 ± 0.23 | +1.8% (6/8) | 23.43 ± 0.20 → 23.32 ± 0.28 | 21.89 ± 0.03 → 21.96 ± 0.07 | — |
+| 68000 | 34.24 ± 0.96 | 33.70 ± 0.54 | +2.1% (5/8) | 23.58 ± 0.08 → 23.03 ± 0.31 | 21.81 ± 0.05 → 21.89 ± 0.02 | 4.23 ± 0.10 |
+| 8,192 lines | 78.69 ± 1.56 | 76.66 ± 0.74 | +1.9% (7/8) | 65.92 ± 1.08 → 65.41 ± 0.61 | 29.30 ± 0.09 → 29.79 ± 0.09 | 8.00 ± 0.06 |
+| 8,192 instructions | 121.02 ± 0.19 | 114.03 ± 0.35 | +5.7% (8/8) | 108.31 ± 0.15 → 101.60 ± 0.51 | 29.16 ± 0.03 → 29.00 ± 0.11 | 14.53 ± 0.09 |
+| Scoped symbols | 75.68 ± 0.80 | 70.38 ± 0.51 | +6.6% (7/8) | 64.91 ± 0.32 → 59.39 ± 0.32 | 25.06 ± 0.12 → 24.82 ± 0.03 | — |
+| Imported operands | 115.49 ± 1.17 | 92.24 ± 0.54 | +20.3% (8/8) | 108.11 ± 1.26 → 84.76 ± 0.04 | 24.39 ± 0.07 → 24.03 ± 0.06 | — |
+| 2,561 relocations | 78.65 ± 0.71 | 69.35 ± 0.91 | +12.0% (8/8) | 72.48 ± 0.42 → 62.64 ± 0.48 | 23.44 ± 0.04 → 23.05 ± 0.11 | — |
+| Converted | 306.46 ± 3.99 | 278.49 ± 4.05 | +9.3% (8/8) | 287.51 ± 4.33 → 257.80 ± 2.96 | 384.69 ± 0.09 → 385.74 ± 0.31 | 72.15 ± 1.12 |
+| Self-build | 9297.52 ± 32.65 | 7297.60 ± 31.14 | +21.9% (5/5) | 9290.12 ± 30.64 → 7288.43 ± 31.24 | 433.61 ± 2.56 → 445.81 ± 4.25 | — |
+
+For both ApolloInvaders inputs, vasm assembled the original Motorola
+source. Source conversion took place before timing. The opForge Hunk
+files match the baseline exactly. The comparison with vasm covers 26
+loadable hunks and 1,732 relocations. VM-only still rejects
+the original source at line 59 with `asm402`. Its diagnostic streams and
+exit status match the starting build in both package configurations.
+
+Both executables grew by about 16.2 KiB. All 742 CLI comparisons
+matched. Instrumented builds verified 65,681,423 symbol and module
+positions against the ordinary indexes. All 1,122,232 lines of layout
+traces and all 15 VM work snapshots matched. Host exports matched for
+all 421 source files, 20 support packages and the two executables.
+These measurements cover Rust assembling the AmigaOS sources. No
+emulator or physical A6000 timings are included.
+
+### Short inputs and memory
+
+A follow-up reversed the rotation for 18 additional rounds. On Desktop
+the median paired Z80 difference changed from 4.38 ms slower to 0.08 ms
+faster. Across all 26 rounds Z80 took 0.41 ms more elapsed time and
+0.04 ms less CPU time. One NOP took 0.27 ms more elapsed time, 0.32 ms
+more CPU time and 0.57 MiB more peak resident memory. Converted
+ApolloInvaders finished faster in all 26 pairs.
+
+A separate allocation probe on the self-build recorded 4.36 million
+fewer allocations and 207 MiB less cumulative memory requested on
+Desktop. Peak live heap rose from 279.19 to 280.82 MiB. The symbol
+table allocates a 5 KiB block for recent keys on first use on this host.
+Prepared plans remain available for the lifetime of the execution model.
+Peak resident memory also varies with allocation and page residency.
+In the four-build comparison below the Desktop self-build peak fell
+from 444.6 to 435.8 MiB between the last two revisions, while it rose
+from 431.0 to 434.0 MiB in the comparison above.
+
+### Cumulative change across three passes
+
+This separate run interleaved the four release builds on the same inputs.
+The figures use elapsed ms over five measured rounds after warmup, with
+four for the self-build. The last column divides the opForge time saved
+by the original difference between opForge and vasm in each round.
+A dash indicates no comparable vasm measurement.
+
+| Input | `bcd8318b` | `92e50dc2` | `521e44c4` | `de40b306` | Reduction | vasm | Gap closed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Converted | 602.64 ± 1.41 | 440.39 ± 4.49 | 310.76 ± 1.21 | 283.05 ± 0.09 | +53.1% (5/5) | 71.77 ± 0.38 | 60.3 ± 0.1% |
+| Motorola | 1978.89 ± 2.08 | 1476.29 ± 0.43 | 1115.61 ± 1.76 | 997.10 ± 4.30 | +49.6% (5/5) | 72.35 ± 1.22 | 51.4 ± 0.3% |
+| Self-build | 20983.14 ± 34.66 | 13666.78 ± 16.90 | 9363.54 ± 23.56 | 7354.91 ± 24.20 | +65.0% (4/4) | — | — |
+| Imported operands | 336.76 ± 3.68 | 232.13 ± 1.18 | 118.35 ± 0.16 | 93.50 ± 0.22 | +72.4% (5/5) | — | — |
+| 8,192 instructions | 303.08 ± 1.57 | 203.88 ± 0.73 | 122.89 ± 0.30 | 116.87 ± 0.59 | +61.5% (5/5) | 14.93 ± 0.08 | 64.6 ± 0.3% |
+| 32 MiB raw binary | 536.75 ± 1.21 | 186.87 ± 3.03 | 50.50 ± 0.55 | 49.28 ± 2.19 | +90.9% (5/5) | 10.18 ± 0.18 | 92.6 ± 0.4% |
+| 64 MiB Hunk includes | 829.08 ± 2.07 | 279.60 ± 3.79 | 72.58 ± 0.38 | 72.55 ± 2.40 | +91.5% (5/5) | — | — |

@@ -269,6 +269,15 @@ way for short and long keys. A dotted import owns its qualifier even if a
 forward target is missing. Bare names retain their lexical, global and
 import precedence, including shadowing by forward block declarations.
 
+Each Desktop symbol table remembers up to 32 spellings of at most
+128 bytes. It can reuse a position or a miss only when the entry count
+and every byte of the key match, including the separator in a scoped
+name. A different case, a slot collision or a longer name takes the
+ordinary lookup path. Adding a name changes the count. Removing names
+clears the slots before the index is rebuilt. Reads always use the live
+entry for value and visibility. Registered module positions are stable,
+so an exact name match can reuse the previous module position.
+
 An [import lookup](../crates/opforge-types/src/symbol.rs) can borrow an
 existing entry’s canonical full name when resolving an expression. A forward
 reference still carries its qualified spelling. The same alias and ambiguity
@@ -473,8 +482,18 @@ can encode before family callbacks. The [encoding bridge](../crates/opforge-vm/s
 supports both resolved operands and expressions.
 
 For package selection, the [selector bridge](../crates/opforge-vm/src/execution_model/selector_bridge.rs)
-uses the resolved owner order, mnemonic and shape. The [selector implementation](../crates/opforge-vm/src/execution_model/selector_encoding.rs)
-evaluates operand plans in order. A candidate can evaluate an expression or
+uses the resolved owner order, mnemonic and shape. Desktop keeps the
+package rows in their original order. After the scan limit and widening
+checks, the first candidate attempt in a group allocates one slot per
+row. The execution model decodes each [operand plan](../crates/opforge-vm/src/execution_model/selector_plan.rs)
+only when it first tries that row. The plan holds no symbol values,
+operand results or relocation decisions.
+
+The [selector implementation](../crates/opforge-vm/src/execution_model/selector_encoding.rs)
+evaluates steps and sources in order. An invalid field reports its error
+only if execution reaches it. Match steps evaluate the same predicates
+and callbacks without collecting a vector of values. Encoding and fixup
+programs still run on the VM. A candidate can evaluate an expression or
 request layout stabilization before a later step rejects it. A match, a
 rejection and a malformed plan have distinct outcomes. Indirect register
 projections validate each source before testing the requested operand,

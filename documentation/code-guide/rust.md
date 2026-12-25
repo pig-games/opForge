@@ -169,6 +169,11 @@ outer binding to allow a forward local definition. Compound values use their
 own lexical table. `lookup_scoped_entry` checks presence, while
 `resolve_scoped_entry` also enforces visibility before returning a borrowed entry.
 
+The [symbol table](../../crates/opforge-types/src/symbol.rs) reuses the last
+module position and a bounded set of exact key lookups. Follow
+`symbol_position` for lookup and `retain_entries` for removal.
+The lexical search and visibility checks still run for each use.
+
 ## Separate core services from package execution
 
 [Core services](../../crates/opforge-core/src/services.rs) offer compact starting
@@ -197,6 +202,14 @@ must not be interpreted as removing all package/model machinery from the process
 an execution model. Follow `bootstrap_execution_model` to
 [`HierarchyExecutionModel`](../../crates/opforge-vm/src/execution_model.rs), whose
 constructors accept a registry, package bytes or decoded hierarchy chunks.
+
+For instruction selection, follow the [group lookup](../../crates/opforge-vm/src/execution_model/selector_bridge.rs)
+to the [plan decoder](../../crates/opforge-vm/src/execution_model/selector_plan.rs)
+and [candidate evaluator](../../crates/opforge-vm/src/execution_model/selector_encoding.rs).
+The decoder prepares immutable fields from each attempted row.
+The evaluator consults the current context and preserves package order,
+including failures and callbacks before a candidate is rejected.
+
 [VM builder](../../crates/opforge-vm/src/builder.rs), especially
 `build_hierarchy_package_from_registry`, connects registered definitions to bytes.
 [Package codec](../../crates/opforge-package/src/package.rs) owns descriptors and

@@ -318,6 +318,7 @@ pub struct SymbolTable {
     index: HashMap<String, usize>,
     module_info: Vec<ModuleInfo>,
     module_index: HashMap<String, usize>,
+    last_module: Cell<usize>,
     module_logical_section_index: HashMap<String, HashMap<String, usize>>,
     output_root_references: HashSet<(String, String)>,
     reachable_units_compute_count: Cell<usize>,
@@ -328,17 +329,7 @@ pub struct SymbolTable {
 impl SymbolTable {
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            index: HashMap::new(),
-            module_info: Vec::new(),
-            module_index: HashMap::new(),
-            module_logical_section_index: HashMap::new(),
-            output_root_references: HashSet::new(),
-            reachable_units_compute_count: Cell::new(0),
-            reachable_units_compute_time: Cell::new(Duration::default()),
-            rust_profile: SymbolTableRustProfile::default(),
-        }
+        Self::default()
     }
 
     pub fn register_module(&mut self, name: &str) -> SymbolTableResult {
@@ -682,13 +673,29 @@ impl SymbolTable {
         resolved
     }
 
-    fn module_info(&self, name: &str) -> Option<&ModuleInfo> {
+    // Imports and references change, but registered module names and positions
+    // are stable. Verify the last name before skipping normalization and hashing.
+    fn module_position(&self, name: &str) -> Option<usize> {
+        let last = self.last_module.get();
+        if self
+            .module_info
+            .get(last)
+            .is_some_and(|info| info.name == name)
+        {
+            return Some(last);
+        }
         let idx = *lookup_symbol_key(&self.module_index, name)?;
+        self.last_module.set(idx);
+        Some(idx)
+    }
+
+    fn module_info(&self, name: &str) -> Option<&ModuleInfo> {
+        let idx = self.module_position(name)?;
         Some(&self.module_info[idx])
     }
 
     fn module_info_mut(&mut self, name: &str) -> Option<&mut ModuleInfo> {
-        let idx = *lookup_symbol_key(&self.module_index, name)?;
+        let idx = self.module_position(name)?;
         Some(&mut self.module_info[idx])
     }
 
@@ -1155,6 +1162,28 @@ mod tests {
                 .is_none());
             assert_eq!(table.lookup(&name.to_uppercase()), None);
         }
+    }
+
+    #[test]
+    fn module_lookup_tracks_the_requested_name_across_misses_and_appends() {
+        let mut table = SymbolTable::new();
+        assert!(table.module("Core").is_none());
+        for name in ["Core", "Core.IO", "é.IO"] {
+            assert_eq!(table.register_module(name), SymbolTableResult::Ok);
+        }
+        for (query, expected) in [
+            ("CORE.IO", "Core.IO"),
+            ("Core", "Core"),
+            ("é.io", "é.IO"),
+            ("CORE", "Core"),
+        ] {
+            assert_eq!(table.module(query).unwrap().name, expected);
+            assert!(table.module("É.io").is_none());
+            assert_eq!(table.module(query).unwrap().name, expected);
+        }
+        assert_eq!(table.register_module("É.io"), SymbolTableResult::Ok);
+        assert_eq!(table.module("É.IO").unwrap().name, "É.io");
+        assert_eq!(table.module("é.IO").unwrap().name, "é.IO");
     }
 
     #[test]

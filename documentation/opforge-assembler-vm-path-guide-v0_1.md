@@ -139,6 +139,11 @@ The [engine](../crates/opforge-engine/src/lib.rs) uses
 source profile, include roots and defines, and records the physical origins
 and dependencies of the expanded lines.
 
+After preprocessing, [the engine](../crates/opforge-engine/src/lib.rs) reads
+the sorted file list and takes ownership of the expanded lines and matching
+origins. [Active includes](../crates/opforge-asm/src/active_sources.rs) use
+the same consuming operation after successful preprocessing.
+
 ### 4.3 Module graph loading and module-item scanning
 
 The [graph loader](../crates/opforge-engine/src/source_graph.rs) starts
@@ -146,6 +151,19 @@ from the prepared source. `load_module_graph_contextual` also handles
 dependencies discovered during assembly. A discovery pass can observe
 new imports from active macro invocations. Each retry starts with the
 original prepared source.
+
+The [source graph](../crates/opforge-engine/src/source_graph.rs) scans
+the prepared root for active module declarations once. Entry selection,
+the module index and graph discovery share those names and positions.
+They refer to the supplied prepared text, which can differ from the file
+on disk. Expanded module contents still undergo their own checks.
+
+Declaration discovery scans from the start through the last possible
+`.module`. Import discovery does the same for `.use`. A dot, optional
+whitespace and a matching name prefix suffice to retain a row. Quoted
+and commented occurrences can only extend the scan. The shared parser
+determines actual declarations and imports in their original conditional
+and lexical context.
 
 `scan_module_starts_from_processing` and `parse_graph_line` use the host
 parser during discovery. Potential imports affect scheduling. Only
@@ -159,6 +177,11 @@ its physical source locations attached through expansion.
 Prepared and executing [source maps](../crates/opforge-types/src/source_map.rs)
 share the initial origin list. Appending lines during execution makes the
 list private to that execution and preserves earlier line numbers.
+
+A [source origin](../crates/opforge-types/src/source_map.rs) stores a shared
+structured action only for generated macro operations. Ordinary physical
+lines keep their existing file, line, syntax and binary lookup context.
+Cloning a map and replacing an action leaves the earlier map unchanged.
 
 ### 4.4 Macro expansion and combined source creation
 
@@ -174,6 +197,16 @@ private binding belongs to that copy. The [assembler hooks](../crates/opforge-as
 use the [statement VM](../crates/opforge-vm/src/statement_invocation_source.rs)
 to select an invocation before substitution.
 
+[Macro expansion](../crates/opforge-core/src/macro_processor.rs) reads the
+label, indentation and dotted name once per line. Built-in macro directives
+allow whitespace after the dot. An invocation requires its name immediately
+after the dot. Statement parsing still uses the registered statement hooks.
+
+The [Desktop preprocessor](../crates/opforge-asm/src/preprocess.rs) records
+statement definitions and invocations as ordered events, including checks
+that end in errors. `take_runtime_processing_traces` converts those events
+into processor requests and empties the event list.
+
 ### 4.5 Session preparation and runtime-model setup
 
 [`prepare_assembly_session`](../crates/opforge-engine/src/lib.rs) returns
@@ -181,6 +214,36 @@ prepared lines, a source map, dependencies and module metadata.
 `run_assembly_with_prepared` creates the assembler and installs the runtime
 line router and package model. After layout it plans outputs, runs the
 second pass and emits the requested artifacts.
+
+For bundled Desktop builds the [assembler build script](../crates/opforge-asm/build.rs)
+serializes the [built-in registry](../crates/opforge-families/src/lib.rs) with
+the same [package builder](../crates/opforge-vm/src/builder.rs) used at runtime.
+The embedded package includes every registered target. The distribution
+export applies its own eligibility rules. Registering another CPU or family
+invalidates the [registry identity](../crates/opforge-registry/src/registry.rs).
+The [assembler bootstrap](../crates/opforge-asm/src/runtime_model.rs) then
+builds the package for that registry. Explicit package paths, family
+directories and unbundled installations retain their own selection and
+error handling.
+
+The AmigaOS runtime starts from the same semantic definitions. Its native
+tables have a different representation and target coverage. Desktop
+continues to load and validate the full portable package. Neither build
+needs an additional runtime package format for this optimization.
+
+[Package validation](../crates/opforge-package/src/package/codec.rs)
+checks program IDs in input order. The uniqueness key includes the owner
+kind and the ASCII case-folded owner and program names. Full-schema records
+are already checked while decoding. Compact records and the package
+producer apply the same validation before checking an ID for duplication.
+The loader reuses the semantic programs checked for compact operand records.
+
+Within an [execution model](../crates/opforge-vm/src/execution_model.rs),
+each requested CPU or alias can reuse its default hierarchy and expression
+budgets after the first resolution. A request for another dialect goes
+through normal resolution. A missing or blocked default still allows an
+explicit valid dialect. A cache entry holds neither evaluated values nor
+line-specific errors.
 
 ### 4.6 Pass 1 and pass 2 are host-owned
 
@@ -190,12 +253,49 @@ checks structural errors such as unclosed conditionals, and collects requested
 traces and lockstep reports. Reusing the syntax of a line still requires
 evaluating it in the current pass, scope and address context.
 
+The engine calls `layout_for_emission`. During retries it can track each
+section's append length without retaining a discarded copy of its payload.
+The [address update](../crates/opforge-asm/src/line.rs) checks relocation
+bases and offsets against the append position, which may differ from
+the program counter. Reopening a section resumes its own count. After
+stabilization the measured lengths serve as capacity hints for emission.
+The public `pass1` and `pass1_if_graph_closed` methods retain the usual
+section data for callers that inspect the result before `pass2`.
+
+The [scope stack](../crates/opforge-core/src/scope.rs) records segment
+boundaries in one dotted path. A [symbol lookup](../crates/opforge-types/src/symbol.rs)
+can use a borrowed prefix and leaf. Lookup folds ASCII case in the same
+way for short and long keys. A dotted import owns its qualifier even if a
+forward target is missing. Bare names retain their lexical, global and
+import precedence, including shadowing by forward block declarations.
+
+An [import lookup](../crates/opforge-types/src/symbol.rs) can borrow an
+existing entry’s canonical full name when resolving an expression. A forward
+reference still carries its qualified spelling. The same alias and ambiguity
+rules select the target. Visibility checks still run when reading the binding.
+
+[Deferred references](../crates/opforge-asm/src/asmline_references.rs)
+share the use-site scope when consecutive uses have the same owner,
+module and section. An imported prefix is fixed at the use site. After
+layout, resolution tests the longest possible member owner first and
+walks each lexical path from inner to outer scope. This preserves the
+order in which forward declarations can claim a reference.
+
+For reachable block layout the [symbol table](../crates/opforge-types/src/symbol.rs)
+starts with explicit output roots, references in modules that are not
+imported and unowned references from sections that are emitted directly.
+Sorting preserves the input order of names that tie under ASCII folding.
+For roots collected from a hash table, that order can vary between
+independently constructed tables. An ordered map records the first visit
+and returns units in key order with each chosen spelling and importer.
+
 ### 4.7 The line hot path
 
 In [line processing](../crates/opforge-asm/src/line.rs), `AsmLine::process`
 resets per-line state and calls `parse_runtime_line`. The runtime parse cache
 groups entries by CPU, package, parser options, trace setting and route.
-Within a group, both the line number and source text must match. A miss goes
+Within a group the key pairs a line number with the complete source
+spelling stored as an immutable boxed string. A miss goes
 through the active execution model and router. With the
 [`EngineRuntimeLineRouter`](../crates/opforge-engine/src/lib.rs) installed,
 the VM model tokenizes the line and routes the statement through the editor
@@ -206,13 +306,35 @@ route when available. A router without a cache key keeps the dedicated scan
 path even with caching disabled. A [prepared line](../crates/opforge-asm/src/prepared_line.rs)
 can supply the same immutable parse through `process_cached_runtime_parse`.
 Loop matches and family instruction routes allocate storage only when
-needed. Each execution
-retains its own diagnostic, processing trace and lockstep handling.
+needed. Each execution retains its own diagnostic, processing trace
+and lockstep handling.
 
 All successful paths meet in `process_parsed_line`. It collects the trace
-and lockstep report, records the end span and token, then passes the AST to
+and lockstep report, records the end span, then passes the AST to
 `process_ast_with_prepared`. A parser error records its own span and diagnostic
 before returning to the pass driver.
+
+[Cached parses](../crates/opforge-asm/src/line.rs) retain traces only when
+supplied and lockstep reports only when they have matches or divergences.
+An explicitly requested empty trace is still present. Replaying a cached
+line adds its events to the caller’s report on each pass.
+
+The parser keeps end-token text until it can report a syntax error. A
+successful cached parse retains the end span. Only a physical line can
+supply a prepared parse. Rewritten text goes through the context and
+spelling cache.
+
+The prepared line number comes from the source index. The loop cache
+distinguishes an unvisited opener from one with no matching end. The
+optional route can still be replaced after a change in CPU or mnemonic.
+
+The [address checks](../crates/opforge-asm/src/line.rs) apply the CPU address
+limit on every pass. A failed check formats the instruction or section
+name for its diagnostic.
+
+For a repeated fill, the [data writer](../crates/opforge-asm/src/line.rs)
+validates and encodes the first unit and repeats its bytes in target order.
+A zero count skips the unit fit check because no bytes will be written.
 
 ### 4.8 Tokenization
 
@@ -358,6 +480,21 @@ rejection and a malformed plan have distinct outcomes. Indirect register
 projections validate each source before testing the requested operand,
 tuple position, qualifier and register class.
 
+A [selection](../crates/opforge-vm/src/execution_model/selector_bridge.rs)
+can compile the first operand's expression once and reuse the program
+within that call. Every request evaluates it against live assembler state.
+Results, layout requests, diagnostics and the expression budget remain
+specific to that evaluation.
+
+A selection remembers two register names of up to eight bytes and their
+scoped package lookups, including misses. Keys use the exact bytes and length.
+Longer names use the ordinary lookup. The next selection starts empty,
+so CPU, dialect or package changes cannot inherit a previous result.
+
+The selector groups register projections by source prefix. The ordered
+input list still controls when each source runs, including validation of
+malformed fields, register classes and mask mappings.
+
 The [runtime model](../crates/opforge-vm/src/runtime_model_core.rs) looks up
 the selected program and `execute_encoding_program` runs its bytecode.
 
@@ -374,19 +511,30 @@ the [resource cache](../crates/opforge-asm/src/binary_resources.rs) to
 the current line. File acquisition, span checks and dependencies still follow
 source activity.
 
-The [flat image](../crates/opforge-types/src/image.rs) preserves the order
-of address and byte records. During pass two a fixed buffer groups adjacent
-writes and flushes before gaps or overlaps. Range queries scan complete
-records in blocks. For raw output, `binary_payload` starts with the fill
-byte and applies records directly to the destination buffer in write order.
-Later writes replace earlier bytes at overlapping addresses.
+After the last assembly pass, the [engine](../crates/opforge-engine/src/lib.rs)
+remaps diagnostics to physical sources and retains requested dependency
+paths. It then releases the cached input bytes and prepared parses before
+allocating output payloads. Direct calls to the assembler’s pass methods
+still support inspecting the source map or retrying failed output.
+
+The temporary [image](../crates/opforge-types/src/image.rs) stores short
+writes as address and value pairs. A contiguous append of at least 8 KiB
+stores the bytes directly with one in-memory record giving its position,
+address and length. Reads merge both kinds of writes in their original order.
+The last write to any address wins. The backing file remains private to one
+assembly and all output formats retain their existing layouts.
+
+During pass two a fixed buffer groups adjacent writes and flushes before
+gaps or overlaps. For raw output, `binary_payload` starts with the fill
+byte and applies both forms of write directly to the destination buffer.
+
 When a listing is requested, the footer receives the entries and any Hunk
 addend adjustments. With listings disabled, the engine still checks the
 backing file before reporting source and subsequent output errors.
 [Hunk encoding](../crates/opforge-vm/src/output_hunk.rs) uses section
 addends and relocation records independently of the placed flat bytes.
-The emitter borrows initialized bytes from each source section. The linker owns its patched bytes. The
-public Hunk input types continue to own their byte vectors.
+The emitter borrows initialized bytes from each source section. The linker
+owns its patched bytes. Public Hunk inputs own their byte vectors.
 
 ## 5. How Rust Coordinates the Different VMs
 

@@ -132,21 +132,24 @@ includes introduced during execution or binary dependency capture.
 In [engine orchestration](../../crates/opforge-engine/src/lib.rs), read
 `run_assembly`, `run_prepared_assembly` and the private `run_assembly_with_prepared`.
 The latter constructs `asm::engine::Assembler::with_cpu_and_registry`, installs
-`make_runtime_line_router`, installs source resources and calls `pass1`.
+`make_runtime_line_router`, installs source resources and calls `layout_for_emission`.
 It resolves the output plan and subsequently calls `pass2` with a listing writer.
-Diagnostics are remapped through the acquired source map or prepared source map.
+The engine remaps diagnostics through the acquired or prepared source map,
+collects requested dependencies and releases cached inputs before writing
+image and linker output.
 
 In [internal `Assembler`](../../crates/opforge-asm/src/engine.rs), read the struct,
-`pass1`, `run_layout_pass`, and then `pass2`. “Two pass” describes the public pass
-interfaces, not exactly two walks over the input. `pass1` can retry layout until
-symbols/sections stabilize and can finish reachable-block relayout. The current
-`MAX_LAYOUT_STABILIZATION_PASSES` is eight. A forward reference, an instruction
-whose width changes, and a pruned block can therefore affect more than one scan.
+`layout_for_emission`, `pass1`, `run_layout_pass` and `pass2`. Layout may repeat
+until symbols and sections stabilize, including reachable-block relayout.
+The engine records section lengths during layout and reserves the final
+buffers for emission. Direct `pass1` callers can inspect the bytes after layout.
+The limit `MAX_LAYOUT_STABILIZATION_PASSES` is eight. Forward references,
+instructions that change width and pruned blocks can affect multiple scans.
 
 For one line, start with [`AsmLine::process`](../../crates/opforge-asm/src/line.rs).
 Both it and `process_cached_runtime_parse` call `begin_line` to reset diagnostics
 and output state. Fresh and cached results meet in `process_parsed_line`, which
-records traces and end tokens before `process_ast_with_prepared` resolves shared
+records traces and end spans before `process_ast_with_prepared` resolves shared
 constructs. Follow
 [`process_directive_ast`](../../crates/opforge-asm/src/asmline_directives.rs) for
 a data directive and [`process_instruction_ast`](../../crates/opforge-asm/src/asmline_instruction.rs)
@@ -200,7 +203,12 @@ constructors accept a registry, package bytes or decoded hierarchy chunks.
 validation. Successful decoding is a different responsibility from executing a
 program. Keep integrity and bounds checks even when execution contracts change.
 
-Package generation is a separate host-tool path: [build_vm_package](../../crates/opforge-cli/src/bin/build_vm_package.rs)
+For the bundled Desktop registry, [the assembler build script](../../crates/opforge-asm/build.rs)
+prepares the complete runtime package. [Runtime model selection](../../crates/opforge-asm/src/runtime_model.rs)
+checks registry identity before using those bytes. Custom registries still
+use the builder. Package paths and family directories remain explicit inputs.
+
+For distribution, [build_vm_package](../../crates/opforge-cli/src/bin/build_vm_package.rs)
 exports a common package and separate CPU packages in each family directory
 when given `--family-dir DIR`.
 The positional output path still writes one combined hierarchy with
@@ -242,7 +250,7 @@ switches or family-specific operand cases.
 | `SourceMap`, `SourceOrigin` | [Source mapping](../../crates/opforge-types/src/source_map.rs): physical/generated origin and resource context for expanded lines |
 | Internal `Assembler` | Owns symbols, image, section/region maps, diagnostics, registry, replay observations and runtime caches |
 | `AsmLayoutState`, `AsmSymbolScopeState`, `AsmOutputState` | [Line state](../../crates/opforge-asm/src/state.rs): grouped execution responsibilities |
-| `ImageStore` | [Image backing](../../crates/opforge-types/src/image.rs) stores five-byte address and value records in a temporary file |
+| `ImageStore` | [Image backing](../../crates/opforge-types/src/image.rs) combines five-byte address and value records with indexed contiguous writes in a private temporary file |
 
 The borrowed public `Assembler<'a>` and `PreparedAssembly<'a>` keep configuration
 references valid for `'a`. Their referenced providers/options must outlive use.
@@ -265,9 +273,10 @@ combines that metadata with caller overrides. Its `emit_linker_outputs`,
 `emit_dependency_file` handle artifact orchestration through an `OutputSink`.
 [VM output bridge](../../crates/opforge-vm/src/vm_opasm.rs) exposes payload builders
 for binary, Intel HEX, S-record and linker outputs plus label/dependency rendering.
-In `ImageStore`, slice writes use bounded batches. Raw entries retain their write
-order. Binary output applies writes in sequence, while HEX and S-record output
-share `sorted_entries`. All three formats keep the last byte written at an address.
+In `ImageStore`, writes of at least 8 KiB use one index entry and the raw bytes.
+Shorter writes retain address and byte pairs. Binary output applies both kinds
+in order. HEX and S-record output share `sorted_entries`. All three formats keep
+the last byte written at an address.
 Study one requested format through to the sink. Listing text and image payloads
 follow different paths. A successful parse alone does not prove output correctness.
 
@@ -298,7 +307,7 @@ file. They do not require building the workspace.
 ```sh
 rg -n 'pub fn (assemble|prepare|check)' crates/opforge-lib/src/lib.rs
 rg -n 'prepare_assembly_session|run_assembly_with_prepared' crates/opforge-engine/src/lib.rs
-rg -n 'fn (pass1|pass2|run_layout_pass)' crates/opforge-asm/src/engine.rs
+rg -n 'fn (layout_for_emission|pass1|pass2|run_layout_pass)' crates/opforge-asm/src/engine.rs
 rg -n 'process_directive_ast|process_instruction_ast|starts_with' crates/opforge-asm/src/line.rs
 rg -n 'trait (FamilyModule|CpuModule)|struct ResolvedPipeline' crates/opforge-registry/src/registry.rs
 rg -n 'register_mos6502_family_stack|M6502CpuModule' crates/opforge-families/src

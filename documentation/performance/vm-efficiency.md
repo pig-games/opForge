@@ -2063,3 +2063,114 @@ are concrete aliases for the owned forms with the same fields.
 
 The package format, CPU rules, native 68020 sources and layout convergence
 checks are unchanged. These results make no performance claim for AmigaOS.
+
+## Desktop Rust package preparation and assembly costs
+
+This second series starts at `92e50dc2` and ends at `8aeb19e5`.
+The previous section ends with the implementation used for this baseline.
+The baseline was measured again alongside the new builds on Apple M4 Max
+with rustc 1.100.1 (20ddd0171 2026-11-25). Compare the paired runs here when
+estimating the effect of this series.
+
+The measurements use fresh processes and locked release builds with
+one warmup, eight measured rounds per input and five for the self-build.
+The order rotates between rounds. Each cell gives the median and median
+absolute deviation. Elapsed and CPU times are in milliseconds. CPU sums
+child user and system time. Memory is the process peak resident size in
+MiB. Paired elapsed reductions are medians of the fractional change for
+each round. Parentheses show how often the new build was faster.
+
+### Bundled Desktop
+
+| Input | Elapsed before | Elapsed after | Reduction | CPU before | CPU after | MiB before | MiB after | vasm elapsed | vasm CPU |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| One NOP | 65.64 ± 0.83 | 26.38 ± 0.53 | +59.5% (8/8) | 51.77 ± 0.49 | 12.94 ± 0.09 | 35.88 ± 0.48 | 20.44 ± 0.03 | 2.85 ± 0.02 | 1.63 ± 0.04 |
+| 6502 | 73.01 ± 0.26 | 30.33 ± 0.49 | +58.4% (8/8) | 61.58 ± 0.21 | 19.71 ± 0.11 | 36.48 ± 0.31 | 21.64 ± 0.05 | — | — |
+| Z80 | 74.94 ± 0.23 | 32.44 ± 0.54 | +56.6% (8/8) | 63.50 ± 0.29 | 21.51 ± 0.07 | 36.82 ± 0.12 | 22.27 ± 0.04 | — | — |
+| 68000 | 74.83 ± 0.34 | 32.26 ± 0.16 | +56.9% (8/8) | 63.66 ± 0.33 | 20.72 ± 0.05 | 36.63 ± 0.09 | 21.72 ± 0.02 | 3.74 ± 0.06 | 2.54 ± 0.04 |
+| 65,536 lines | 661.14 ± 3.59 | 446.57 ± 2.71 | +32.6% (8/8) | 647.93 ± 4.16 | 433.46 ± 2.45 | 150.55 ± 0.91 | 86.31 ± 0.04 | 40.70 ± 0.15 | 39.19 ± 0.17 |
+| 8,192 instructions | 198.37 ± 0.88 | 118.18 ± 1.20 | +40.1% (8/8) | 185.91 ± 1.21 | 106.69 ± 0.44 | 49.70 ± 0.20 | 29.45 ± 0.10 | 13.92 ± 0.11 | 12.68 ± 0.16 |
+| Scoped symbols | 133.17 ± 0.75 | 71.34 ± 0.17 | +46.5% (8/8) | 121.75 ± 0.66 | 60.23 ± 0.16 | 41.63 ± 0.12 | 25.41 ± 0.02 | — | — |
+| Imported operands | 228.29 ± 1.82 | 115.77 ± 1.00 | +49.5% (8/8) | 221.06 ± 1.44 | 109.01 ± 0.66 | 40.15 ± 0.20 | 24.30 ± 0.03 | — | — |
+| Statement expansion | 76.66 ± 0.13 | 34.08 ± 0.45 | +55.7% (8/8) | 65.22 ± 0.16 | 22.63 ± 0.14 | 36.65 ± 0.07 | 21.45 ± 0.02 | — | — |
+| Converted | 425.95 ± 1.73 | 299.23 ± 1.41 | +29.8% (8/8) | 413.97 ± 1.49 | 286.44 ± 1.34 | 497.52 ± 0.45 | 384.41 ± 0.05 | 67.55 ± 0.45 | 61.84 ± 0.44 |
+| Motorola | 1426.59 ± 4.36 | 1062.02 ± 2.21 | +25.5% (8/8) | 1413.79 ± 2.51 | 1049.51 ± 2.87 | 653.04 ± 5.30 | 386.14 ± 0.38 | 68.96 ± 0.87 | 63.34 ± 0.99 |
+| Self-build | 13384.73 ± 40.41 | 9193.83 ± 10.21 | +31.3% (5/5) | 13374.42 ± 41.85 | 9185.35 ± 7.67 | 546.70 ± 0.56 | 434.84 ± 5.20 | — | — |
+| 32 MiB raw binary | 186.87 ± 1.50 | 48.58 ± 0.36 | +74.2% (8/8) | 144.71 ± 0.58 | 26.46 ± 0.15 | 75.91 ± 0.07 | 60.57 ± 0.06 | 8.68 ± 0.05 | 6.40 ± 0.08 |
+| 64 MiB Hunk includes | 277.63 ± 5.01 | 72.33 ± 2.31 | +75.1% (8/8) | 201.36 ± 1.08 | 41.02 ± 0.25 | 172.25 ± 0.28 | 156.81 ± 0.02 | — | — |
+| 2,561 relocations | 137.38 ± 0.45 | 74.45 ± 0.77 | +45.5% (8/8) | 129.77 ± 0.28 | 67.82 ± 0.44 | 38.55 ± 0.11 | 23.35 ± 0.12 | — | — |
+| HEX and S-record | 78.26 ± 1.67 | 36.41 ± 0.91 | +53.1% (8/8) | 56.71 ± 0.63 | 16.59 ± 0.12 | 36.43 ± 0.03 | 21.66 ± 0.05 | 28.01 ± 0.61 | 25.20 ± 0.61 |
+
+### VM-only with a combined package file
+
+| Input | Elapsed before | Elapsed after | Reduction | CPU before | CPU after | MiB before | MiB after |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| One NOP | 30.34 ± 0.56 | 25.81 ± 1.39 | +16.3% (8/8) | 16.99 ± 0.19 | 12.86 ± 0.49 | 20.48 ± 0.02 | 20.43 ± 0.12 |
+| 6502 | 36.47 ± 0.60 | 30.42 ± 0.48 | +16.7% (8/8) | 25.92 ± 0.14 | 19.23 ± 0.08 | 22.25 ± 0.07 | 21.87 ± 0.06 |
+| Z80 | 38.28 ± 0.07 | 31.30 ± 0.53 | +17.4% (8/8) | 26.91 ± 0.11 | 20.40 ± 0.10 | 22.33 ± 0.04 | 22.04 ± 0.04 |
+| 65,536 lines | 603.54 ± 1.05 | 434.79 ± 1.95 | +28.0% (8/8) | 590.01 ± 1.29 | 422.19 ± 2.04 | 140.36 ± 0.20 | 86.34 ± 0.27 |
+| 8,192 instructions | 156.89 ± 0.36 | 118.00 ± 1.18 | +24.8% (8/8) | 145.20 ± 0.74 | 105.58 ± 0.43 | 37.62 ± 0.05 | 29.58 ± 0.36 |
+| Scoped symbols | 96.83 ± 0.52 | 71.19 ± 0.15 | +26.6% (8/8) | 85.42 ± 0.31 | 60.25 ± 0.09 | 27.41 ± 0.09 | 25.03 ± 0.07 |
+| Imported operands | 189.64 ± 1.00 | 112.35 ± 0.64 | +40.6% (8/8) | 182.75 ± 1.26 | 105.42 ± 0.74 | 26.23 ± 0.10 | 24.35 ± 0.08 |
+| Converted | 385.03 ± 1.14 | 299.45 ± 1.78 | +22.3% (8/8) | 370.59 ± 1.88 | 285.63 ± 1.25 | 492.75 ± 0.61 | 384.10 ± 0.23 |
+| Self-build | 13149.35 ± 19.58 | 9080.79 ± 5.27 | +31.0% (5/5) | 13139.07 ± 19.99 | 9069.77 ± 4.19 | 531.20 ± 3.23 | 421.31 ± 6.55 |
+| 32 MiB raw binary | 150.65 ± 3.61 | 49.03 ± 1.10 | +67.8% (8/8) | 108.00 ± 0.58 | 26.66 ± 0.12 | 60.47 ± 0.03 | 60.58 ± 0.08 |
+| 64 MiB Hunk includes | 236.72 ± 4.15 | 70.51 ± 2.81 | +70.1% (8/8) | 165.92 ± 1.62 | 41.20 ± 0.30 | 156.73 ± 0.07 | 156.79 ± 0.07 |
+
+The original and converted ApolloInvaders builds emit the same
+147,704,096-byte opForge file. Both vasm comparisons use the original.
+The comparison covers 26 loadable hunks and 1,732 relocations. Conversion
+time is excluded. The paired HEX and S-record comparison sums two vasm
+processes. A dash means that the input lacks a comparable vasm run.
+VM-only still reports `asm402` at line 59 on the original. This failure
+is a separate diagnostic check. The earlier figure near 370 ms measured
+**CPU time** on the converted source using VM-only with the external file.
+
+### What the measurements cover
+
+[Desktop execution](../opforge-assembler-vm-path-guide-v0_1.md) uses the
+same package definitions and VM execution contracts. The normal Desktop
+build prepares its full bundled package ahead of time. Custom registries
+and external packages keep their own selection and validation rules.
+The AmigaOS binary source package contains a narrower representation of
+the rules. Desktop still needs the complete portable descriptions.
+
+The original game requests five layout retries. The last two size changes
+each shorten a single instruction by two bytes. Each moves thousands of
+following addresses. The final unchanged pass still verifies convergence.
+The engine counts section lengths during discarded layouts and reserves
+the corresponding storage for emission. Large image writes use one index
+entry and a contiguous byte range in the temporary file.
+
+The self-build measures Rust assembling the 421 AmigaOS source files.
+The host checks compare the source tree, 20 generated support files and
+the assembled outputs. No AmigaOS execution times are inferred from them.
+The independent opt-in vasm fixture tests retain the baseline discrepancies
+in 11 of 65 fixtures across three suites.
+
+### Both Desktop optimization passes
+
+A separate comparison reran all three bundled releases in rotation,
+with five measured rounds per input and four for the self-build. These
+are elapsed milliseconds. The reduction compares the last release to
+the first. The last column gives the share of the original time gap to
+vasm closed by the two passes, calculated per round. It divides the
+opForge time saved by the difference between the original opForge
+time and vasm time. As above, the table shows medians and median
+absolute deviations.
+
+| Input | `bcd8318b` | `92e50dc2` | `8aeb19e5` | Reduction | vasm | Gap closed |
+| --- | --- | --- | --- | --- | --- | --- |
+| Converted | 579.27 ± 3.29 | 428.17 ± 1.33 | 301.52 ± 0.42 | +47.9% (5/5) | 69.81 ± 0.09 | 54.50 ± 0.41% |
+| Motorola | 1917.41 ± 7.83 | 1427.28 ± 5.15 | 1058.94 ± 1.36 | +44.4% (5/5) | 69.69 ± 0.43 | 46.13 ± 0.19% |
+| Self-build | 20441.45 ± 83.48 | 13290.18 ± 39.25 | 9075.14 ± 51.59 | +55.7% (4/4) | — | — |
+| 8,192 instructions | 302.86 ± 2.49 | 199.92 ± 0.66 | 121.62 ± 0.63 | +59.6% (5/5) | 14.53 ± 0.18 | 62.71 ± 0.38% |
+| 32 MiB raw binary | 525.67 ± 2.70 | 193.90 ± 2.87 | 52.17 ± 2.38 | +90.3% (5/5) | 9.14 ± 0.13 | 91.82 ± 0.37% |
+| 64 MiB Hunk includes | 812.51 ± 0.96 | 281.13 ± 10.82 | 78.30 ± 4.43 | +90.4% (5/5) | — | — |
+
+From the middle revision to the last, the bundled executables grew by
+about 516 KiB for Desktop and 532 KiB for VM-only. In the longer second
+series the median peak resident size fell in all 27 Desktop workloads.
+In VM-only, six of 26 successful workloads used between 0.02 and 0.16 MiB
+more resident memory. Both games and the self-build used less memory
+in every configuration that assembled them successfully.

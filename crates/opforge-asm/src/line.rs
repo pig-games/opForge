@@ -1342,10 +1342,11 @@ impl<'a> AsmLine<'a> {
         if !planned || !self.active_sources.completed_modules.contains(&module) {
             return Err("INCLUDE introducing .module/.use requires module discovery support; active includes currently execute within the current module".into());
         }
-        if self.module_parameters.get(&module).map_or_else(
-            || !parameters.is_empty(),
-            |scheduled| *scheduled != parameters,
-        ) {
+        if self
+            .module_parameters
+            .get(&module)
+            .map_or(!parameters.is_empty(), |scheduled| *scheduled != parameters)
+        {
             return Err(format!(
                 "conflicting .use parameters for module: {}",
                 import.module_id

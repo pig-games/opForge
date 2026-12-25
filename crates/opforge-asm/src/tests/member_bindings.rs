@@ -282,3 +282,41 @@ fn member_bindings_forward_guard_removes_inactive_longer_owner_and_references() 
     let source = ".module provider\n.pub\nroutine .block\nInfo .struct\nvalue .byte ?\n.endstruct\nsaved .const Info {value:7}\n.byte 11\n.bend\nother .block\n.if !enabled\nprovider.routine.saved.value .const 66\n.endif\nenabled .const 1\n.byte 22\n.bend\n.endmodule\n.module app\n.use provider\n.byte provider.routine.saved.value\n.endmodule";
     assert_eq!(bytes(source), [11, 7]);
 }
+
+#[test]
+fn member_bindings_renamed_import_and_lexical_values_keep_their_precedence() {
+    use types::asm_value::AsmValue;
+    let mut symbols = SymbolTable::new();
+    let registry = default_registry();
+    let mut asm = make_asm_line(&mut symbols, &registry);
+    for line in [
+        ".module app",
+        ".use math (sum as total)",
+        ".use math as lib",
+        "inner .block",
+    ] {
+        assert_eq!(
+            process_line(&mut asm, line, 0, 1),
+            LineStatus::Ok,
+            "{line} {:?}",
+            asm.error()
+        );
+    }
+    let value = |byte| AsmValue::String(vec![byte]);
+    asm.set_value_symbol("math.sum", value(1));
+    for size in [0, 16] {
+        for n in 0..size {
+            asm.set_value_symbol(&format!("filler{n}"), value(0));
+        }
+        assert_eq!(asm.value_symbol("ToTaL"), Some(value(1)));
+        asm.set_value_symbol("app.INNER.total", value(2));
+        assert_eq!(asm.value_symbol("TOTAL"), Some(value(2)));
+        asm.set_value_symbol("app.inner.ToTaL", AsmValue::Scalar(0));
+        assert_eq!(asm.value_symbol("total"), Some(value(1)));
+        asm.set_value_symbol("app.lib.sum", value(3));
+        assert_eq!(asm.value_symbol("LiB.SuM"), Some(value(1)));
+        asm.set_value_symbol("app.inner.éNtry", value(4));
+        assert_eq!(asm.value_symbol("éNTRY"), Some(value(4)));
+        assert_eq!(asm.value_symbol("Éntry"), None);
+    }
+}

@@ -2092,8 +2092,27 @@ impl<'a> AsmLine<'a> {
         kind: ScopedLookup,
         lookup: impl Fn(SymbolKey<'_>) -> Option<T>,
     ) -> Result<Option<T>, AsmError> {
-        if matches!(kind, ScopedLookup::Value) && self.value_symbols.is_empty() {
-            return Ok(None);
+        let imported = || {
+            Ok(self
+                .resolve_imported_name(name)?
+                .and_then(|target| lookup(SymbolKey::Full(&target))))
+        };
+        if matches!(kind, ScopedLookup::Value) {
+            if self.value_symbols.is_empty() {
+                return Ok(None);
+            }
+            // Lexical scopes only prefix the spelling. In a tiny value table,
+            // rule out every depth at once. An import can rename the item.
+            // Bound the scan by capacity even after entries were removed.
+            if self.value_symbols.capacity() <= 8
+                && !self.value_symbols.keys().any(|key| {
+                    key.len() >= name.len()
+                        && key.as_bytes()[key.len() - name.len()..]
+                            .eq_ignore_ascii_case(name.as_bytes())
+                })
+            {
+                return imported();
+            }
         }
         let dotted = name.contains('.');
         if dotted {
@@ -2126,9 +2145,7 @@ impl<'a> AsmLine<'a> {
         if dotted || global.is_some() {
             return Ok(global);
         }
-        Ok(self
-            .resolve_imported_name(name)?
-            .and_then(|imported| lookup(SymbolKey::Full(&imported))))
+        imported()
     }
 
     fn find_scoped_entry(&self, name: &str) -> Result<Option<&SymbolTableEntry>, AsmError> {

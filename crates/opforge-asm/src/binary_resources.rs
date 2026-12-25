@@ -116,14 +116,11 @@ impl BinaryResources {
     }
 
     pub(crate) fn template_owner(&self, line: u32) -> Option<std::sync::Arc<str>> {
-        self.source_map
-            .origin_for_line(line)?
-            .template_owner
-            .clone()
+        self.origin(line)?.template_owner.clone()
     }
 
-    pub(crate) fn origin(&self, line: u32) -> Option<types::source_map::SourceOrigin> {
-        self.source_map.origin_for_line(line).cloned()
+    pub(crate) fn origin(&self, line: u32) -> Option<&types::source_map::SourceOrigin> {
+        self.source_map.origin_for_line(line)
     }
 
     pub(crate) fn intern_source(
@@ -163,17 +160,19 @@ impl BinaryResources {
 
     /// Profile that authorized this row, including reviewed template bodies.
     pub(crate) fn line_profile(&self, line: u32) -> types::source_map::SourceSyntax {
-        self.source_map
-            .origin_for_line(line)
+        self.origin(line)
             .map(|origin| origin.reviewed_statement.unwrap_or(origin.syntax))
             .unwrap_or_default()
     }
 
     pub(crate) fn line_syntax(&self, line: u32) -> types::source_map::SourceSyntax {
-        self.source_map
-            .origin_for_line(line)
+        self.origin(line)
             .map(|origin| origin.syntax)
             .unwrap_or_default()
+    }
+
+    pub(crate) fn source_max_depth(&self) -> usize {
+        self.source_map.source_max_depth
     }
 
     pub(crate) fn source_config(&self) -> (usize, Vec<String>, types::source_map::SourceSyntax) {

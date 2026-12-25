@@ -1824,18 +1824,23 @@ impl<'a> AsmLine<'a> {
                             .as_mut()
                             .filter(|_| section.kind == SectionKind::Code)
                         {
-                            let origin = self.binary_resources.as_ref().and_then(|resources| {
-                                resources.borrow().origin(self.current_line_num)
-                            });
-                            if let Some(origin) = origin.filter(|origin| !origin.is_generated()) {
-                                if let Some(file) = origin.file.filter(|file| !file.is_empty()) {
-                                    debug.lines.entry(file).or_default().push(
-                                        vm::output_model::HunkSourceLine {
-                                            line: origin.line,
-                                            offset: base_offset,
-                                        },
-                                    );
-                                }
+                            if let Some((file, line)) =
+                                self.binary_resources.as_ref().and_then(|resources| {
+                                    let map = resources.borrow();
+                                    let origin = map
+                                        .origin(self.current_line_num)
+                                        .filter(|origin| !origin.is_generated())?;
+                                    let file =
+                                        origin.file.as_ref().filter(|file| !file.is_empty())?;
+                                    Some((file.clone(), origin.line))
+                                })
+                            {
+                                debug.lines.entry(file).or_default().push(
+                                    vm::output_model::HunkSourceLine {
+                                        line,
+                                        offset: base_offset,
+                                    },
+                                );
                             }
                         }
                     }

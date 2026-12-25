@@ -266,6 +266,7 @@ fn execute_lines_with_base<C: RepetitionPass>(
                         .map(|offset| {
                             resources
                                 .origin(line_num + offset)
+                                .cloned()
                                 .expect("acquired source origin")
                         })
                         .collect();
@@ -412,8 +413,8 @@ fn execute_lines_with_base<C: RepetitionPass>(
                                 if let (Some(origin), Ok(reader)) =
                                     (borrowed.origin(line_num), borrowed.include_reader())
                                 {
-                                    if let Some(root) = origin.file.and_then(|file| {
-                                        reader.canonicalize(std::path::Path::new(&file)).ok()
+                                    if let Some(root) = origin.file.as_deref().and_then(|file| {
+                                        reader.canonicalize(std::path::Path::new(file)).ok()
                                     }) {
                                         asm_line.active_sources.include_stack.push(root);
                                         root_frame = true;
@@ -951,7 +952,7 @@ fn emit_source_error<C: RepetitionPass>(
     .with_source(Some(source.to_string()));
     if let Some(resources) = asm_line.source_resources() {
         if let Some(origin) = resources.borrow().origin(line) {
-            diagnostic.file = origin.file;
+            diagnostic.file.clone_from(&origin.file);
             diagnostic.line = origin.line;
         }
     }

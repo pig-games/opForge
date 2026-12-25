@@ -3035,21 +3035,26 @@ qualified_share={:.2}%",
         }
 
         let listing_started_at = Instant::now();
-        let origin = asm_line
-            .source_resources()
-            .and_then(|resources| resources.borrow().origin(line_num));
-        if listing.is_enabled() && !origin.as_ref().is_some_and(|origin| origin.is_generated()) {
-            let listing_bytes = asm_line.listing_bytes();
-            listing.write_line(ListingLine {
-                addr: line_addr,
-                bytes: &listing_bytes,
-                status,
-                aux: asm_line.aux_value(),
-                line_num: origin.as_ref().map_or(line_num, |origin| origin.line),
-                source: src,
-                section: asm_line.current_section_name(),
-                cond: asm_line.cond_last(),
-            })?;
+        if listing.is_enabled() {
+            let origin = asm_line.source_resources().and_then(|resources| {
+                resources
+                    .borrow()
+                    .origin(line_num)
+                    .map(|origin| (origin.is_generated(), origin.line))
+            });
+            if let (false, physical_line) = origin.unwrap_or((false, line_num)) {
+                let listing_bytes = asm_line.listing_bytes();
+                listing.write_line(ListingLine {
+                    addr: line_addr,
+                    bytes: &listing_bytes,
+                    status,
+                    aux: asm_line.aux_value(),
+                    line_num: physical_line,
+                    source: src,
+                    section: asm_line.current_section_name(),
+                    cond: asm_line.cond_last(),
+                })?;
+            }
         }
         phase_profile::record_direct(
             PhaseBucket::Pass2ListingGeneration,
@@ -3147,7 +3152,7 @@ qualified_share={:.2}%",
             if resources.is_acquired_line(line_num) {
                 diagnostic.source = asm_line.current_source_text().map(str::to_string);
                 if let Some(origin) = resources.origin(line_num) {
-                    diagnostic.file = origin.file;
+                    diagnostic.file.clone_from(&origin.file);
                     diagnostic.line = origin.line;
                 }
             }

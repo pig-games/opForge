@@ -150,9 +150,11 @@ impl PreprocessFileLoader for AcquiredFile {
 
 impl AsmLine<'_> {
     fn structured_action(&self, line: u32) -> Option<StructuredScopeAction> {
-        self.source_resources()
-            .and_then(|resources| resources.borrow().origin(line))
-            .and_then(|origin| origin.structured_scope().cloned())
+        self.source_resources()?
+            .borrow()
+            .origin(line)?
+            .structured_scope()
+            .cloned()
     }
 
     pub(crate) fn resolve_structured_inspection(
@@ -160,9 +162,9 @@ impl AsmLine<'_> {
         line: u32,
         source: &str,
     ) -> Result<Option<Arc<RuntimeSource>>, String> {
-        if self.structured_action(line) != Some(StructuredScopeAction::InspectLine)
-            || !source.contains("$<opforge:local:")
+        if !source.contains("$<opforge:local:")
             || self.cond_stack.skipping()
+            || self.structured_action(line) != Some(StructuredScopeAction::InspectLine)
         {
             return Ok(None);
         }
@@ -185,6 +187,7 @@ impl AsmLine<'_> {
         let origin = resources
             .borrow()
             .origin(line)
+            .cloned()
             .unwrap_or_else(|| SourceOrigin::new(None, line));
         let key = (line, format!("inspection:{resolved}"));
         let expanded = resources
@@ -319,7 +322,10 @@ impl AsmLine<'_> {
         }
         let site = AcquiredGraphSite {
             owner: self.symbol_scope.module_active.clone(),
-            origin: resources.origin(line).expect("acquired source origin"),
+            origin: resources
+                .origin(line)
+                .expect("acquired source origin")
+                .clone(),
             lines: lines.to_vec(),
         };
         if let Some(probe) = &mut self.active_sources.graph_probe {
@@ -370,10 +376,10 @@ impl AsmLine<'_> {
             return Ok(None);
         };
         let physical = resources.borrow();
-        let Some((family, adapter)) = self.source_translation(physical.line_syntax(line)) else {
+        let Some(origin) = physical.origin(line) else {
             return Ok(None);
         };
-        let Some(origin) = physical.origin(line) else {
+        let Some((family, adapter)) = self.source_translation(origin.syntax) else {
             return Ok(None);
         };
         let key = (
@@ -468,6 +474,7 @@ impl AsmLine<'_> {
         let origin = resources
             .borrow()
             .origin(line)
+            .cloned()
             .ok_or("INCLUDE source origin unavailable")?;
         let context = origin
             .binary_context
@@ -598,7 +605,7 @@ impl AsmLine<'_> {
         let module = self.active_sources.current_module.clone();
         let max_depth = self
             .source_resources()
-            .map(|resources| resources.borrow().source_config().0)
+            .map(|resources| resources.borrow().source_max_depth())
             .unwrap_or(64);
         let selection = adapter
             .filter(|_| origins[0].template_owner.is_none())
@@ -683,7 +690,7 @@ impl AsmLine<'_> {
         let module = self.active_sources.current_module.clone();
         let max_depth = self
             .source_resources()
-            .map(|resources| resources.borrow().source_config().0)
+            .map(|resources| resources.borrow().source_max_depth())
             .unwrap_or(64);
         let processor = self
             .active_sources
@@ -730,6 +737,7 @@ impl AsmLine<'_> {
         let origin = resources
             .borrow()
             .origin(line)
+            .cloned()
             .unwrap_or_else(|| SourceOrigin::new(None, line));
         let (code, _) = opcore::text_utils::split_comment(source);
         let mut words = code.split_whitespace();
@@ -809,6 +817,7 @@ impl AsmLine<'_> {
                 origins.push(
                     resources
                         .origin(line + offset)
+                        .cloned()
                         .unwrap_or_else(|| SourceOrigin::new(None, line + offset)),
                 );
             }
@@ -818,7 +827,7 @@ impl AsmLine<'_> {
         if lines.len() == 1 && lines[0] == source {
             return Ok(None);
         }
-        let max_depth = resources.borrow().source_config().0;
+        let max_depth = resources.borrow().source_max_depth();
         if self.active_sources.expansion_depth >= max_depth {
             return Err(format!(
                 "Source expansion exceeded maximum depth ({max_depth})"
@@ -842,6 +851,7 @@ impl AsmLine<'_> {
                 resources
                     .borrow()
                     .origin(first_line + index as u32)
+                    .cloned()
                     .unwrap_or_else(|| SourceOrigin::new(None, first_line + index as u32))
             })
             .collect();

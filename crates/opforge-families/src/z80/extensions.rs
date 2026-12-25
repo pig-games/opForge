@@ -876,36 +876,6 @@ pub fn lookup_in_table<'a>(
     None
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_jr() {
-        let entry = lookup_extension("JR", None, None);
-        assert!(entry.is_some());
-        assert_eq!(entry.unwrap().opcode, 0x18);
-
-        let entry = lookup_extension("JR", Some("NZ"), None);
-        assert!(entry.is_some());
-        assert_eq!(entry.unwrap().opcode, 0x20);
-    }
-
-    #[test]
-    fn test_djnz() {
-        let entry = lookup_extension("DJNZ", None, None);
-        assert!(entry.is_some());
-        assert_eq!(entry.unwrap().opcode, 0x10);
-    }
-
-    #[test]
-    fn test_block_ops() {
-        assert!(lookup_extension("LDIR", None, None).is_some());
-        assert!(lookup_extension("LDDR", None, None).is_some());
-        assert!(lookup_extension("CPIR", None, None).is_some());
-    }
-}
-
 pub(super) struct AbsoluteLoadForm {
     pub register: &'static str,
     pub prefix: Option<u8>,
@@ -957,3 +927,33 @@ pub(super) const ABSOLUTE_LOAD_FORMS: &[AbsoluteLoadForm] = &[
         store: 0x22,
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_jr() {
+        let entry = lookup_extension("JR", None, None);
+        assert!(entry.is_some());
+        assert_eq!(entry.unwrap().opcode, 0x18);
+
+        let entry = lookup_extension("JR", Some("NZ"), None);
+        assert!(entry.is_some());
+        assert_eq!(entry.unwrap().opcode, 0x20);
+    }
+
+    #[test]
+    fn test_djnz() {
+        let entry = lookup_extension("DJNZ", None, None);
+        assert!(entry.is_some());
+        assert_eq!(entry.unwrap().opcode, 0x10);
+    }
+
+    #[test]
+    fn test_block_ops() {
+        assert!(lookup_extension("LDIR", None, None).is_some());
+        assert!(lookup_extension("LDDR", None, None).is_some());
+        assert!(lookup_extension("CPIR", None, None).is_some());
+    }
+}

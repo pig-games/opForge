@@ -161,7 +161,8 @@ fn decode_statement_result(
     lexemes: &[u8],
     expression_slots: &HashMap<u32, Expr>,
 ) -> Result<LineAst, String> {
-    if !bytes.len().is_multiple_of(RESULT_RECORD_SIZE) {
+    let (records, tail) = bytes.as_chunks::<RESULT_RECORD_SIZE>();
+    if !tail.is_empty() {
         return Err("result buffer is not aligned to result record size".to_string());
     }
 
@@ -171,7 +172,7 @@ fn decode_statement_result(
     let mut mnemonic: Option<String> = None;
     let mut operands = Vec::new();
 
-    for record in bytes.chunks_exact(RESULT_RECORD_SIZE) {
+    for record in records {
         let kind = read_u16(record, 0)?;
         let span = span_from_record(record)?;
         match kind {

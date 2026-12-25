@@ -519,6 +519,22 @@ impl OutputSink for MemoryOutputSink {
     }
 }
 
+#[derive(Debug)]
+struct OwnedBinaryReader<P>(P);
+impl<P: SourceProvider + std::fmt::Debug> types::binary_resource::BinaryResourceReader
+    for OwnedBinaryReader<P>
+{
+    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.0.read_bytes(path)
+    }
+    fn is_file(&self, path: &Path) -> bool {
+        self.0.is_file(path).unwrap_or(false)
+    }
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.0.canonicalize(path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -674,21 +690,5 @@ mod tests {
         assert_eq!(bytes, vec![0xff, 0x00, 0x41]);
 
         assert_eq!(sink.text("/virtual/missing.bin"), Ok(None));
-    }
-}
-
-#[derive(Debug)]
-struct OwnedBinaryReader<P>(P);
-impl<P: SourceProvider + std::fmt::Debug> types::binary_resource::BinaryResourceReader
-    for OwnedBinaryReader<P>
-{
-    fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.0.read_bytes(path)
-    }
-    fn is_file(&self, path: &Path) -> bool {
-        self.0.is_file(path).unwrap_or(false)
-    }
-    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        self.0.canonicalize(path)
     }
 }

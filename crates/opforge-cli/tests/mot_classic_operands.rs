@@ -97,10 +97,9 @@ fn pointer_immediate_and_memory_move_keep_independent_hunk_fixups() {
         String::from_utf8_lossy(&result.stderr)
     );
     let output = fs::read(dir.path().join("out.hunk")).unwrap();
-    let words: Vec<_> = output
-        .chunks_exact(4)
-        .map(|w| u32::from_be_bytes(w.try_into().unwrap()))
-        .collect();
+    let (records, tail) = output.as_chunks::<4>();
+    assert!(tail.is_empty(), "partial Hunk word: {tail:02x?}");
+    let words: Vec<_> = records.iter().copied().map(u32::from_be_bytes).collect();
     // Pinned vasm: one 100-byte CODE hunk; address fields contain section
     // offsets 32 and 98+64. The scalar difference has no relocation.
     assert_eq!(&words[6..8], [1001, 25]);

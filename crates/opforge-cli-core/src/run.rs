@@ -324,10 +324,16 @@ mod tests {
             let dir = unique_temp_dir("cli-core-source-output");
             let source = dir.join("main.asm");
             let output = dir.join(format!("source-selected.{extension}"));
+            // Both directives read assembly string literals with escape sequences.
+            let path = output
+                .to_str()
+                .unwrap()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
             let directives = if extension == "hex" {
-                format!(".meta.output.hex \"{}\"\n.byte $42\n", output.display())
+                format!(".meta.output.hex \"{path}\"\n.byte $42\n")
             } else {
-                format!(".region rom, $1000, $10ff\n.section code, kind=code\n.byte $42\n.endsection\n.place code in rom\n.output \"{}\", format=bin, sections=code\n", output.display())
+                format!(".region rom, $1000, $10ff\n.section code, kind=code\n.byte $42\n.endsection\n.place code in rom\n.output \"{path}\", format=bin, sections=code\n")
             };
             write_text(&source, &format!(".module main\n{directives}.endmodule\n"));
             let cli = Cli::parse_from(["opforge", "-i", source.to_str().expect("source path")]);

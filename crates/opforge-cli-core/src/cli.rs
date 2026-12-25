@@ -2375,7 +2375,7 @@ mod tests {
     fn resolve_output_path_relative_name_is_anchored_to_input_directory() {
         assert_eq!(
             resolve_output_path("src/main", Some("out".to_string()), "hex"),
-            Some("src/out.hex".to_string())
+            Some(Path::new("src").join("out.hex").display().to_string())
         );
     }
 
@@ -2535,10 +2535,9 @@ mod tests {
         fs::write(&module, ".module math\n.endmodule\n").unwrap();
         let config = formatter_test_cli_config(vec![dir.clone()], dir);
         let files = resolve_formatter_project_paths(&config).unwrap();
-        assert!(
-            files.contains(&root) && files.contains(&module),
-            "{files:?}"
-        );
+        let mut expected = [root.canonicalize().unwrap(), module.canonicalize().unwrap()];
+        expected.sort();
+        assert_eq!(files, expected);
     }
 
     #[test]

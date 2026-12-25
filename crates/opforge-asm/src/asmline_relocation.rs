@@ -12,15 +12,26 @@ impl AsmLine<'_> {
         &'s self,
         name: &'s str,
     ) -> Option<&'s str> {
-        match self.resolve_scoped_entry(name) {
-            Ok(Some(entry)) => Some(&entry.name),
-            Ok(None) => Some(
-                self.symbols
-                    .entry(name)
-                    .map_or(name, |entry| entry.name.as_str()),
-            ),
-            Err(_) => self.symbols.entry(name).map(|entry| entry.name.as_str()),
-        }
+        self.relocation_binding(name).map(|(resolved, _)| resolved)
+    }
+
+    /// Keep the binding for target classification even if a private read
+    /// forces relocation metadata to use the global spelling.
+    pub(super) fn relocation_binding<'s>(
+        &'s self,
+        name: &'s str,
+    ) -> Option<(&'s str, Option<&'s SymbolTableEntry>)> {
+        let _scope = self.pass_symbol_lookup_scope();
+        let scoped = self.find_scoped_entry(name);
+        let resolved = match scoped {
+            Ok(Some(entry)) if self.entry_is_visible(entry) => entry.name.as_str(),
+            Ok(None) => self
+                .symbols
+                .entry(name)
+                .map_or(name, |entry| entry.name.as_str()),
+            Ok(Some(_)) | Err(_) => self.symbols.entry(name)?.name.as_str(),
+        };
+        Some((resolved, scoped.ok().flatten()))
     }
 
     pub(super) fn resolved_symbol_section_name(&self, resolved_name: &str) -> Option<String> {
@@ -268,5 +279,53 @@ impl AsmLine<'_> {
         self.layout
             .symbol_relocations
             .insert(name.into(), provenance);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relocation_target_checks_keep_the_scoped_binding_on_a_private_read() {
+        let mut symbols = SymbolTable::new();
+        assert_eq!(
+            symbols.add("Global", 3, true, SymbolVisibility::Public, None),
+            SymbolTableResult::Ok
+        );
+        assert_eq!(
+            symbols.add(
+                "inner.global",
+                7,
+                false,
+                SymbolVisibility::Private,
+                Some("inner")
+            ),
+            SymbolTableResult::Ok
+        );
+        let registry = ModuleRegistry::new();
+        let mut line = AsmLine::new(&mut symbols, &registry);
+        line.symbol_scope.scope_stack.push_named("inner").unwrap();
+
+        // A private read falls back to the global spelling for relocations.
+        // Without relocation metadata the scoped entry still decides target status.
+        assert!(line.resolve_scoped_entry("GLOBAL").is_err());
+        assert_eq!(
+            line.resolve_symbol_name_for_relocation("GLOBAL"),
+            Some("Global")
+        );
+        assert!(line.symbol_is_target_reference("GLOBAL"));
+        line.layout
+            .symbol_relocations
+            .insert("Global".into(), SymbolRelocation::Absolute);
+        assert!(!line.symbol_is_target_reference("GLOBAL"));
+
+        assert!(!line.symbol_is_target_reference("next"));
+        line.layout
+            .symbol_relocations
+            .insert("next".into(), SymbolRelocation::Section("data".into()));
+        assert!(line.symbol_is_target_reference("next"));
+        line.push_loop_var("next", 6);
+        assert!(!line.symbol_is_target_reference("next"));
     }
 }

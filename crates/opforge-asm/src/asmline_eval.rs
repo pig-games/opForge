@@ -888,13 +888,13 @@ impl<'a> AssemblerContext for AsmLine<'a> {
         if self.lookup_loop_var(name).is_some() {
             return false;
         }
-        let Some(resolved) = self.resolve_symbol_name_for_relocation(name) else {
+        let Some((resolved, scoped)) = self.relocation_binding(name) else {
             return false;
         };
         if let Some(provenance) = self.layout.symbol_relocations.get(resolved) {
             return !matches!(provenance, crate::state::SymbolRelocation::Absolute);
         }
-        self.lookup_scoped_entry(name).is_some_and(|entry| {
+        scoped.is_some_and(|entry| {
             !entry.rw
                 && !self
                     .layout

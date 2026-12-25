@@ -864,16 +864,20 @@ impl<'a> AssemblerContext for AsmLine<'a> {
     }
 
     fn expression_supports_position_projection(&self, expr: &Expr) -> bool {
-        !self.in_section()
-            || self.pass <= 1
-            || self.expr_is_absolute_constant_symbol_expr(expr)
-            || self
-                .hunk_abs32_target_section_for_expr(expr)
-                .is_some_and(|target| {
-                    self.current_section_name().is_some_and(|current| {
-                        target.eq_ignore_ascii_case(&self.hunk_output_section(current))
-                    })
-                })
+        use crate::state::SymbolRelocation;
+        let Some(current) = self.current_section_name() else {
+            return true;
+        };
+        if self.pass <= 1 {
+            return true;
+        }
+        match self.expression_relocation(expr, OutputFixupSource::Instruction) {
+            SymbolRelocation::Absolute => true,
+            SymbolRelocation::Section(target) => {
+                target.eq_ignore_ascii_case(&self.hunk_output_section(current))
+            }
+            SymbolRelocation::Unsupported => false,
+        }
     }
 
     fn absolute_relocation(

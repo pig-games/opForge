@@ -3116,8 +3116,16 @@ impl<'a> AsmLine<'a> {
     }
 
     fn expr_is_absolute_constant_symbol_expr(&self, expr: &Expr) -> bool {
-        if let Some(provenance) = self.typed_expression_provenance(expr) {
-            return provenance == crate::state::SymbolRelocation::Absolute;
+        self.expr_is_absolute_with_provenance(expr, self.typed_expression_provenance(expr).as_ref())
+    }
+
+    fn expr_is_absolute_with_provenance(
+        &self,
+        expr: &Expr,
+        typed: Option<&crate::state::SymbolRelocation>,
+    ) -> bool {
+        if let Some(provenance) = typed {
+            return matches!(provenance, crate::state::SymbolRelocation::Absolute);
         }
         match expr {
             Expr::Number(_, _) | Expr::String(_, _) => true,

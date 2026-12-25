@@ -66,7 +66,16 @@ impl AsmLine<'_> {
     }
 
     fn hunk_abs32_target_section(&self, expr: &Expr, source: OutputFixupSource) -> Option<String> {
-        if let Some(provenance) = self.typed_expression_provenance(expr) {
+        self.hunk_abs32_target_with_provenance(expr, source, self.typed_expression_provenance(expr))
+    }
+
+    fn hunk_abs32_target_with_provenance(
+        &self,
+        expr: &Expr,
+        source: OutputFixupSource,
+        typed: Option<SymbolRelocation>,
+    ) -> Option<String> {
+        if let Some(provenance) = typed {
             return match provenance {
                 SymbolRelocation::Section(section) => Some(self.hunk_output_section(&section)),
                 _ => None,
@@ -205,16 +214,24 @@ impl AsmLine<'_> {
     }
 
     pub(super) fn record_symbol_relocation(&mut self, name: &str, expr: &Expr) {
-        let provenance = self.expression_relocation(expr);
+        let provenance = self.expression_relocation(expr, OutputFixupSource::Data);
         self.layout
             .symbol_relocations
             .insert(name.into(), provenance);
     }
 
-    fn expression_relocation(&self, expr: &Expr) -> SymbolRelocation {
-        if self.expr_is_absolute_constant_symbol_expr(expr) {
-            SymbolRelocation::Absolute
-        } else if let Some(section) = self.hunk_abs32_target_section_for_data_expr(expr) {
+    pub(super) fn expression_relocation(
+        &self,
+        expr: &Expr,
+        source: OutputFixupSource,
+    ) -> SymbolRelocation {
+        // Both questions concern this same operand at this address. Children
+        // and subsequent operands still resolve against their own live context.
+        let typed = self.typed_expression_provenance(expr);
+        if self.expr_is_absolute_with_provenance(expr, typed.as_ref()) {
+            return SymbolRelocation::Absolute;
+        }
+        if let Some(section) = self.hunk_abs32_target_with_provenance(expr, source, typed) {
             SymbolRelocation::Section(section)
         } else {
             SymbolRelocation::Unsupported
@@ -229,8 +246,11 @@ impl AsmLine<'_> {
         span: Span,
     ) {
         use SymbolRelocation::{Absolute, Section, Unsupported};
-        let left = self.expression_relocation(&Expr::Identifier(name.into(), span));
-        let right = self.expression_relocation(rhs);
+        let left = self.expression_relocation(
+            &Expr::Identifier(name.into(), span),
+            OutputFixupSource::Data,
+        );
+        let right = self.expression_relocation(rhs, OutputFixupSource::Data);
         let provenance = match (left, right) {
             (Absolute, Absolute) => Absolute,
             (Section(section), Absolute) if matches!(op, AssignOp::Add | AssignOp::Sub) => {

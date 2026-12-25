@@ -114,3 +114,44 @@ fn hunk_data_offsets_cross_section_difference_remains_unsupported() {
         error.message()
     );
 }
+
+#[test]
+fn hunk_position_proof_follows_the_live_operand_section() {
+    use types::asm_value::{AsmValue, ScalarProvenance};
+    let mut symbols = SymbolTable::new();
+    let registry = default_registry();
+    let mut asm = make_asm_line(&mut symbols, &registry);
+    let expr = Expr::Identifier("addr".into(), Span::default());
+    let assign = |asm: &mut AsmLine<'_>, provenance| {
+        asm.set_value_symbol(
+            "ADDR",
+            AsmValue::RelocatableScalar {
+                value: 7,
+                provenance,
+            },
+        );
+    };
+    assign(&mut asm, ScalarProvenance::Unsupported);
+    assert_eq!(
+        process_line(&mut asm, ".section code, kind=code", 0, 1),
+        LineStatus::Ok
+    );
+    assert!(asm.expression_supports_position_projection(&expr));
+    process_line(&mut asm, "", 0, 2);
+    assert_eq!(asm.pass(), 2);
+    assert_eq!(asm.current_section_name(), Some("code"));
+    for (provenance, expected) in [
+        (ScalarProvenance::Unsupported, false),
+        (ScalarProvenance::Section("Code".into()), true),
+        (ScalarProvenance::Section("data".into()), false),
+        (ScalarProvenance::Absolute, true),
+        (ScalarProvenance::Unsupported, false),
+    ] {
+        assign(&mut asm, provenance.clone());
+        assert_eq!(
+            asm.expression_supports_position_projection(&expr),
+            expected,
+            "{provenance:?}"
+        );
+    }
+}

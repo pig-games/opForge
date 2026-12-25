@@ -870,6 +870,18 @@ impl RuntimeModelCore {
         };
         let owner_order = self.scoped_owner_lookup_order(resolved);
 
+        self.encode_selected_candidates(owner_order, mnemonic_id, candidates)
+    }
+
+    pub(crate) fn encode_selected_candidates(
+        &self,
+        owner_order: ScopedOwnerOrder,
+        mnemonic_id: u32,
+        candidates: &[VmEncodeCandidate],
+    ) -> Result<
+        Option<(Vec<u8>, crate::runtime_model_types::VmInstructionEffects)>,
+        RuntimeBridgeError,
+    > {
         for candidate in candidates {
             let Some(mode_id) = self.interned_id(&lowercase_key(&candidate.mode_key)) else {
                 continue;

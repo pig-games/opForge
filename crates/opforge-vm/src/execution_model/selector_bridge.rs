@@ -160,6 +160,14 @@ pub(super) fn take_selector_groups(
         .collect()
 }
 
+// Only package selection has already resolved the mnemonic and owner IDs.
+// A family resolver may supply a different mnemonic for the encoding table.
+pub(super) struct PackageSelection {
+    pub(super) owners: ScopedOwnerOrder,
+    pub(super) mnemonic_id: u32,
+    pub(super) candidates: Vec<VmEncodeCandidate>,
+}
+
 pub(super) struct SelectorInput<'a> {
     pub(super) shape_key: std::borrow::Cow<'a, str>,
     pub(super) expr0: Option<&'a Expr>,
@@ -529,7 +537,9 @@ impl HierarchyExecutionModel {
             extra_exprs: &[],
             force: family_input.force.map(selector_operand_force_from_mos6502),
         };
-        self.select_candidates_from_package_shape(resolved, mnemonic, input, ctx)
+        Ok(self
+            .select_candidates_from_package_shape(resolved, mnemonic, input, ctx)?
+            .map(|selection| selection.candidates))
     }
 
     pub(super) fn select_candidates_from_package_shape(
@@ -538,7 +548,7 @@ impl HierarchyExecutionModel {
         mnemonic: &str,
         input: SelectorInput<'_>,
         ctx: &dyn AssemblerContext,
-    ) -> Result<Option<Vec<VmEncodeCandidate>>, RuntimeBridgeError> {
+    ) -> Result<Option<PackageSelection>, RuntimeBridgeError> {
         let expr_ctx = SelectorExprContext::new(self, resolved, ctx, input.expr0);
         if input.shape_key.is_empty() {
             return Ok(None);
@@ -665,8 +675,13 @@ impl HierarchyExecutionModel {
             }
         }
 
+        let selected = |candidates| PackageSelection {
+            owners: expr_ctx.owners,
+            mnemonic_id,
+            candidates,
+        };
         if !candidates.is_empty() {
-            return Ok(Some(candidates));
+            return Ok(Some(selected(candidates)));
         }
 
         if let Some(force) = input.force {
@@ -709,10 +724,10 @@ impl HierarchyExecutionModel {
                         ))
                     });
                 if has_program {
-                    return Ok(Some(vec![VmEncodeCandidate {
+                    return Ok(Some(selected(vec![VmEncodeCandidate {
                         mode_key: implied_mode.to_string(),
                         operand_bytes: Vec::new(),
-                    }]));
+                    }])));
                 }
             }
         }

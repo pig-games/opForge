@@ -2886,6 +2886,37 @@ mod member_target_tests {
     }
 
     #[test]
+    fn package_selection_preserves_the_program_for_implied_instructions() {
+        let mut registry = registry::registry::ModuleRegistry::new();
+        families::register_mos6502_family_stack(&mut registry);
+        let model = super::super::HierarchyExecutionModel::from_registry(&registry).unwrap();
+        let resolved = model.resolve_pipeline("m6502", None).unwrap();
+        let input = SelectorInput {
+            shape_key: "implied".into(),
+            expr0: None,
+            expr1: None,
+            extra_exprs: &[],
+            force: None,
+        };
+        let selected = model
+            .select_candidates_from_package_shape(&resolved, "NoP", input, &Context::default())
+            .unwrap()
+            .unwrap();
+        let direct = model
+            .core
+            .encode_candidates_with_effects(&resolved, "NOP", &selected.candidates)
+            .unwrap()
+            .unwrap();
+        assert_eq!(direct.0, vec![0xea]);
+        let encoded = model
+            .core
+            .encode_selected_candidates(selected.owners, selected.mnemonic_id, &selected.candidates)
+            .unwrap()
+            .unwrap();
+        assert_eq!(encoded, direct);
+    }
+
+    #[test]
     fn selector_programs_follow_the_same_owner_order_as_direct_execution() {
         use crate::hierarchy::ScopedOwner;
         use package::{

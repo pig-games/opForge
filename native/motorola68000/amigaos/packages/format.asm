@@ -247,6 +247,7 @@ RoleReserved	.word ?
 RoleInputs	.long ?  ; flat Projection table; zero when RoleCount is zero
 .endstruct
 ROW_BYTES = Row.RoleInputs+4
+REGISTER_BYTES = 6; name, class and value words
 
 ; Each value diagnostic stores lengths for two literal/decimal/literal templates.
 DIAGNOSTIC_LENGTHS = 4

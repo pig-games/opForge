@@ -7,6 +7,6 @@ LOCAL_PENDING_LEX_LEN           = 16
 LOCAL_TEMP_U32                  = 20
 LOCAL_OPCODE_CURSOR             = 24
 LOCAL_PROGRAM_BYTES             = 28
-LOCAL_PROGRAM_END               = 32
+LOCAL_PROGRAM_BASE              = 32
 LOCAL_CODE_END                  = 36
 LOCAL_SIZE                      = 40

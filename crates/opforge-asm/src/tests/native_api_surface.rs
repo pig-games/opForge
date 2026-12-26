@@ -70,21 +70,21 @@ fn motorola68020_tokvm_interpreter_records_operand_aware_vm_failures() {
     assert!(
         tokvm_source_contains(
             &source,
-            ".word opcodeJumpIfClass-TkvmOpcodeDispatchTable\n        .word opcodeFail-TkvmOpcodeDispatchTable\n        .word opcodeEmitFailure-TkvmOpcodeDispatchTable"
+            ".long opcodeJumpIfClass\n        .long opcodeFail\n        .long opcodeEmitFailure"
         ),
         "expected the dispatch table to route Fail and EmitDiag into dedicated native handlers"
     );
     assert!(
         tokvm_source_contains(
             &source,
-            "opcodeFail:\n        cmpa.l a1, a0\n        bcc invalidProgramAtCursor\n        moveq #0, d0\n        move.b (a0)+, d0\n        move.w #abi.FAILURE_FAIL, state.TkvmLastFailureKind\n        move.w d0, state.TkvmLastFailureOperand\n        bra vmFailureAtCursor"
+            "opcodeFail:\n        cmpa.l a3, a0\n        bcc invalidProgramAtCursor\n        moveq #0, d0\n        move.b (a0)+, d0\n        move.w #abi.FAILURE_FAIL, state.TkvmLastFailureKind\n        move.w d0, state.TkvmLastFailureOperand\n        bra vmFailureAtCursor"
         ),
         "expected Fail to read one inline reason operand and report VM failure"
     );
     assert!(
         tokvm_source_contains(
             &source,
-            "opcodeEmitFailure:\n        cmpa.l a1, a0\n        bcc invalidProgramAtCursor\n        moveq #0, d0\n        move.b (a0)+, d0\n        move.w #abi.FAILURE_EMIT_DIAG, state.TkvmLastFailureKind\n        move.w d0, state.TkvmLastFailureOperand\n        bra vmFailureAtCursor"
+            "opcodeEmitFailure:\n        cmpa.l a3, a0\n        bcc invalidProgramAtCursor\n        moveq #0, d0\n        move.b (a0)+, d0\n        move.w #abi.FAILURE_EMIT_DIAG, state.TkvmLastFailureKind\n        move.w d0, state.TkvmLastFailureOperand\n        bra vmFailureAtCursor"
         ),
         "expected EmitDiag to read one inline diagnostic-slot operand and report VM failure"
     );

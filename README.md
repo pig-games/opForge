@@ -167,12 +167,24 @@ Prerequisites:
 - Rust toolchain (`cargo`, `rustc`)
 - `cargo-audit` for security checks when running the audit lane (`cargo install cargo-audit`)
 
-Build and install locally:
+To build the optimized PC edition from source for normal use:
 
 ```sh
-make build
-cargo install --path crates/opforge-cli --bin opforge
+make release
 ```
+
+The command-line executable is at `target/release/opforge` (or
+`target/release/opforge.exe` on Windows).
+
+To install the command-line executable in Cargo's bin directory instead:
+
+```sh
+cargo install --locked --path crates/opforge-cli --bin opforge
+```
+
+Cargo builds an optimized release executable for installation, so there is no
+need to run `make release` first. Use `make build` for unoptimized debug builds
+when developing with or on opForge; see [Development Shortcuts](#development-shortcuts).
 
 For AmigaOS, extract the `opforge-<ref>-amigaos-m68k.lha` release archive
 with LhA and double-click **Install-opForge** in the extracted drawer.
@@ -264,6 +276,10 @@ Embedding documentation:
   [native simplification status](documentation/plans/native-structural-evolution.md).
 
 ## Development Shortcuts
+
+For development and debugging, `make build` runs Clippy and builds the
+unoptimized debug artifacts. Use `make release` when you need an optimized
+build, for example when measuring performance.
 
 Common local commands:
 

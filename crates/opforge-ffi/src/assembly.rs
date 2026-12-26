@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Frozen v2 request and synchronous source and output adapters.
+//! Assembly request and synchronous source and output adapters.
 use super::*;
 use api::io::{BinaryResourceReader, SourceProvider};
 use std::io;
@@ -29,21 +29,6 @@ pub type OpforgeSourceCallback = unsafe extern "C" fn(
     reply: *mut OpforgeSourceReply,
     user_data: *mut c_void,
 ) -> u32;
-
-#[repr(C)]
-pub struct OpforgeAsmRequestV2 {
-    pub base: OpforgeAsmRequest,
-    pub syntax: u32,
-    pub syntax_aliases: OpforgeStringList,
-    pub srec_name_override: *const c_char,
-    pub hunk_name_override: *const c_char,
-    pub hunk_object_name_override: *const c_char,
-    pub disable_runtime_traces: u8,
-    pub source: Option<OpforgeSourceCallback>,
-    pub source_user_data: *mut c_void,
-    pub outputs: *const OpforgeOutputCallbacks,
-    pub capture_outputs: u8,
-}
 
 #[derive(Clone, Debug)]
 struct Provider {
@@ -160,6 +145,13 @@ impl Delivery {
         let mut report = asm_report_from_workflow_result(run());
         if let Some(sink) = &self.sink {
             if report.status == OpforgeStatus::Ok {
+                if !self.capture && self.callbacks.is_none() && memory_output_sink_has_outputs(sink)
+                {
+                    report.status = OpforgeStatus::InvalidRequest;
+                    report.message = Some(cstring(
+                        "memory input produced outputs without capture or callbacks",
+                    ));
+                }
                 if self.capture {
                     report.outputs = sink
                         .files()
@@ -181,43 +173,46 @@ impl Delivery {
     }
 }
 
-fn build(request: *const OpforgeAsmRequestV2) -> Result<OpforgeAsmSession, FfiAsmReportError> {
-    let req =
-        unsafe { request.as_ref() }.ok_or_else(|| invalid_request_report("null v2 request"))?;
-    let (path, mut config) = build_grouped_high_level_config(&req.base)?;
+fn build(request: *const OpforgeAsmRequest) -> Result<OpforgeAsmSession, FfiAsmReportError> {
+    if request.is_null()
+        || unsafe { request.cast::<usize>().read() } != size_of::<OpforgeAsmRequest>()
+    {
+        return Err(invalid_request_report(
+            "null request or incorrect struct_size",
+        ));
+    }
+    // SAFETY: the caller supplies an initialized request of the checked size.
+    let req = unsafe { &*request };
+    let (path, mut config) = build_grouped_high_level_config(req)?;
     if path.as_os_str().is_empty() {
         return Err(invalid_request_report("empty source.root_path"));
     }
-    config.source.syntax = match req.syntax {
-        OPFORGE_SYNTAX_OPFORGE => api::SourceSyntax::Opforge,
-        OPFORGE_SYNTAX_MOT => api::SourceSyntax::Mot,
-        _ => return Err(invalid_request_report("invalid source syntax")),
-    };
-    config.source.syntax_aliases =
-        parse_string_list(req.syntax_aliases, "syntax_aliases").map_err(invalid_request_report)?;
-    config.execution.collect_runtime_traces = req.disable_runtime_traces == 0;
-    let name = |ptr| {
-        opt_c_str(ptr)
-            .map(|s| s.map(str::to_owned))
-            .map_err(invalid_request_report)
-    };
-    config.output.list_name_override = name(req.base.output.list_name_override)?;
-    config.output.hex_name_override = name(req.base.output.hex_name_override)?;
-    config.output.srec_name_override = name(req.srec_name_override)?;
-    config.output.hunk_name_override = name(req.hunk_name_override)?;
-    config.output.hunk_object_name_override = name(req.hunk_object_name_override)?;
-    if let Some(callback) = req.source {
-        config.source.source_provider = Some(Arc::new(Provider {
-            callback,
-            context: req.source_user_data,
-        }));
+    let text = opt_c_str(req.source.text).map_err(invalid_request_report)?;
+    match (req.source.provider, text) {
+        (Some(_), Some(_)) => {
+            return Err(invalid_request_report(
+                "set only one of source.text and source.provider",
+            ))
+        }
+        (Some(callback), None) => {
+            config.source.source_provider = Some(Arc::new(Provider {
+                callback,
+                context: req.source.user_data,
+            }))
+        }
+        (None, Some(text)) => {
+            config.source.source_provider = Some(Arc::from(
+                MemorySourceProvider::new()
+                    .with_file(path.clone(), text.to_owned())
+                    .with_fs_fallback(),
+            ))
+        }
+        (None, None) => {}
     }
-    let callbacks = unsafe { req.outputs.as_ref() }.copied();
-    if callbacks.is_some_and(|c| c.write_file.is_none()) {
-        return Err(invalid_request_report("missing write_file callback"));
-    }
-    let capture = req.capture_outputs != 0;
-    let sink = (capture || callbacks.is_some()).then(MemoryOutputSink::new);
+    let callbacks = unsafe { req.output.callbacks.as_ref() }.copied();
+    let capture = req.output.capture_outputs != 0;
+    let sink = (capture || callbacks.is_some() || config.source.source_provider.is_some())
+        .then(MemoryOutputSink::new);
     if let Some(sink) = &sink {
         config.output.output_sink = Some(Arc::new(sink.clone()));
     }
@@ -233,16 +228,20 @@ fn build(request: *const OpforgeAsmRequestV2) -> Result<OpforgeAsmSession, FfiAs
 
 #[no_mangle]
 /// # Safety
-/// request is null or writable for one full v2 request.
-pub unsafe extern "C" fn opforge_asm_request_v2_init(request: *mut OpforgeAsmRequestV2) {
-    if !request.is_null() {
-        // All fields are integers, raw pointers or nullable function pointers.
-        unsafe { request.write_bytes(0, 1) };
+/// For a matching size, request must be null or writable for one request.
+pub unsafe extern "C" fn opforge_asm_request_init(
+    request: *mut OpforgeAsmRequest,
+    size: usize,
+) -> OpforgeStatus {
+    if request.is_null() || size != size_of::<OpforgeAsmRequest>() {
+        return OpforgeStatus::InvalidRequest;
     }
+    unsafe { request.write(OpforgeAsmRequest::default()) };
+    OpforgeStatus::Ok
 }
 
 fn one_shot(
-    request: *const OpforgeAsmRequestV2,
+    request: *const OpforgeAsmRequest,
     check: bool,
     name: &'static str,
 ) -> *mut OpforgeAsmReport {
@@ -262,42 +261,37 @@ fn one_shot(
 
 #[no_mangle]
 /// # Safety
-/// All request storage and callbacks must satisfy the v2 contract in opforge.h.
-pub unsafe extern "C" fn opforge_asm_assemble_v2(
-    request: *const OpforgeAsmRequestV2,
+/// All request storage and callbacks must satisfy the contract in opforge.h.
+pub unsafe extern "C" fn opforge_asm_assemble(
+    request: *const OpforgeAsmRequest,
 ) -> *mut OpforgeAsmReport {
-    one_shot(request, false, "opforge_asm_assemble_v2")
+    one_shot(request, false, "opforge_asm_assemble")
 }
 #[no_mangle]
 /// # Safety
-/// All request storage and callbacks must satisfy the v2 contract in opforge.h.
-pub unsafe extern "C" fn opforge_asm_check_v2(
-    request: *const OpforgeAsmRequestV2,
+/// All request storage and callbacks must satisfy the contract in opforge.h.
+pub unsafe extern "C" fn opforge_asm_check(
+    request: *const OpforgeAsmRequest,
 ) -> *mut OpforgeAsmReport {
-    one_shot(request, true, "opforge_asm_check_v2")
+    one_shot(request, true, "opforge_asm_check")
 }
 #[no_mangle]
 /// # Safety
 /// out must be writable. Keep callbacks and contexts valid for all descendants.
-pub unsafe extern "C" fn opforge_asm_session_create_v2(
-    request: *const OpforgeAsmRequestV2,
+pub unsafe extern "C" fn opforge_asm_session_create(
+    request: *const OpforgeAsmRequest,
     out: *mut *mut OpforgeAsmSession,
 ) -> *mut OpforgeAsmReport {
-    ffi_report_boundary("opforge_asm_session_create_v2", || {
+    ffi_report_boundary("opforge_asm_session_create", || {
         if out.is_null() {
             return into_report_handle(invalid_request_asm_report("null out_session"));
         }
         unsafe { out.write(std::ptr::null_mut()) };
+        ffi_test_maybe_panic("opforge_asm_session_create");
         into_ffi_asm_report(build(request).map(|session| {
             let report = OpforgeAsmReport::ok(Vec::new(), 0, 0, 0, 0);
             unsafe { out.write(into_session_handle(session)) };
             report
         }))
     })
-}
-
-#[cfg(feature = "panic-test-hooks")]
-#[no_mangle]
-pub extern "C" fn opforge_test_force_next_assemble_v2_panic() {
-    ffi_test_hooks::arm("opforge_asm_assemble_v2");
 }

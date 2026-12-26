@@ -6,9 +6,8 @@ mod release_ffi_support;
 use libloading::Library;
 use opforge::{
     OpforgeAsmDiagnosticsOptions, OpforgeAsmExecutionOptions, OpforgeAsmOutputOptions,
-    OpforgeAsmRequest, OpforgeAsmSourceOptions, OpforgeStatus, OpforgeStringList,
-    OPFORGE_DEFAULT_OUTPUTS_DISABLE, OPFORGE_EXECUTION_MODE_VM,
-    OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT, OPFORGE_OUTPUT_FORMAT_TEXT,
+    OpforgeAsmRequest, OpforgeAsmSourceOptions, OpforgeStatus, OPFORGE_DEFAULT_OUTPUTS_DISABLE,
+    OPFORGE_EXECUTION_MODE_VM, OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT, OPFORGE_OUTPUT_FORMAT_TEXT,
 };
 use std::env;
 use std::ffi::{CStr, CString};
@@ -31,8 +30,10 @@ const MODE_SESSION_SMOKE: &str = "session-smoke";
 type AssembleFileWithRequest =
     unsafe extern "C" fn(*const OpforgeAsmRequest) -> *mut std::ffi::c_void;
 type CheckFileWithRequest = AssembleFileWithRequest;
-type SessionCreateWithRequest =
-    unsafe extern "C" fn(*const OpforgeAsmRequest) -> *mut std::ffi::c_void;
+type SessionCreateWithRequest = unsafe extern "C" fn(
+    *const OpforgeAsmRequest,
+    *mut *mut std::ffi::c_void,
+) -> *mut std::ffi::c_void;
 type SessionPrepare = unsafe extern "C" fn(*const std::ffi::c_void) -> *mut std::ffi::c_void;
 type SessionRun = unsafe extern "C" fn(*const std::ffi::c_void) -> *mut std::ffi::c_void;
 type ReportStatus = unsafe extern "C" fn(*const std::ffi::c_void) -> OpforgeStatus;
@@ -54,47 +55,22 @@ fn make_temp_dir(name: &str) -> PathBuf {
     path
 }
 
-fn empty_string_list() -> OpforgeStringList {
-    OpforgeStringList {
-        items: std::ptr::null(),
-        count: 0,
-    }
-}
-
 fn basic_request(root_path: *const c_char) -> OpforgeAsmRequest {
     OpforgeAsmRequest {
+        struct_size: size_of::<OpforgeAsmRequest>(),
         source: OpforgeAsmSourceOptions {
             root_path,
-            output_base: std::ptr::null(),
-            defines: empty_string_list(),
-            include_paths: empty_string_list(),
-            module_paths: empty_string_list(),
-            pp_macro_depth: 0,
+            ..Default::default()
         },
         execution: OpforgeAsmExecutionOptions {
             execution_mode: OPFORGE_EXECUTION_MODE_VM,
-            cpu_override: std::ptr::null(),
-            max_loop_iterations: 0,
-            opasm_package_path: std::ptr::null(),
+            ..Default::default()
         },
         output: OpforgeAsmOutputOptions {
-            out_dir: std::ptr::null(),
             emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DISABLE,
             output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-            go_addr: std::ptr::null(),
-            bin_specs: empty_string_list(),
-            fill_byte: 0,
-            fill_byte_set: 0,
-            labels_file: std::ptr::null(),
             label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-            dependency_output_path: std::ptr::null(),
-            dependency_append: 0,
-            dependency_make_phony: 0,
-            outfile_override: std::ptr::null(),
-            list_name_override: std::ptr::null(),
-            hex_name_override: std::ptr::null(),
-            header_title: std::ptr::null(),
-            no_outputs: 0,
+            ..Default::default()
         },
         diagnostics: OpforgeAsmDiagnosticsOptions {
             debug_conditionals: 0,
@@ -119,7 +95,7 @@ fn assemble_ok_main() {
     unsafe {
         let library = Library::new(&library_path).expect("load release-ffi cdylib");
         let assemble = library
-            .get::<AssembleFileWithRequest>(b"opforge_asm_assemble_file_with_request\0")
+            .get::<AssembleFileWithRequest>(b"opforge_asm_assemble\0")
             .expect("load assemble entrypoint");
         let report_status = library
             .get::<ReportStatus>(b"opforge_asm_report_status\0")
@@ -157,7 +133,7 @@ fn check_ok_main() {
     unsafe {
         let library = Library::new(&library_path).expect("load release-ffi cdylib");
         let check = library
-            .get::<CheckFileWithRequest>(b"opforge_asm_check_file_with_request\0")
+            .get::<CheckFileWithRequest>(b"opforge_asm_check\0")
             .expect("load check entrypoint");
         let report_status = library
             .get::<ReportStatus>(b"opforge_asm_report_status\0")
@@ -195,7 +171,7 @@ fn session_check_ok_main() {
     unsafe {
         let library = Library::new(&library_path).expect("load release-ffi cdylib");
         let create = library
-            .get::<SessionCreateWithRequest>(b"opforge_asm_session_create_with_request\0")
+            .get::<SessionCreateWithRequest>(b"opforge_asm_session_create\0")
             .expect("load session create entrypoint");
         let prepare = library
             .get::<SessionPrepare>(b"opforge_asm_session_prepare\0")
@@ -222,7 +198,10 @@ fn session_check_ok_main() {
             .get::<OpaqueFree>(b"opforge_prepared_asm_session_free\0")
             .expect("load prepared free");
 
-        let session = create(&request);
+        let mut session = std::ptr::null_mut();
+        let creation = create(&request, &mut session);
+        assert_eq!(report_status(creation), OpforgeStatus::Ok);
+        report_free(creation);
         assert!(
             !session.is_null(),
             "expected session handle from release session create"
@@ -268,10 +247,10 @@ fn panic_boundary_main() {
     unsafe {
         let library = Library::new(&library_path).expect("load release-ffi cdylib");
         let force_panic = library
-            .get::<ForceNextPanic>(b"opforge_test_force_next_assemble_file_with_request_panic\0")
+            .get::<ForceNextPanic>(b"opforge_test_force_next_assemble_panic\0")
             .expect("load panic test hook");
         let assemble = library
-            .get::<AssembleFileWithRequest>(b"opforge_asm_assemble_file_with_request\0")
+            .get::<AssembleFileWithRequest>(b"opforge_asm_assemble\0")
             .expect("load assemble entrypoint");
         let report_status = library
             .get::<ReportStatus>(b"opforge_asm_report_status\0")
@@ -297,10 +276,7 @@ fn panic_boundary_main() {
             .to_str()
             .expect("panic report utf8");
         assert!(message.contains("internal libopforge panic"), "{message}");
-        assert!(
-            message.contains("opforge_asm_assemble_file_with_request"),
-            "{message}"
-        );
+        assert!(message.contains("opforge_asm_assemble"), "{message}");
 
         report_free(report);
     }

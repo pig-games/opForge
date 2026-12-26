@@ -55,6 +55,8 @@ pub const OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT: u32 = 0;
 pub const OPFORGE_LABEL_OUTPUT_FORMAT_VICE: u32 = 1;
 /// Emit ctags-compatible labels.
 pub const OPFORGE_LABEL_OUTPUT_FORMAT_CTAGS: u32 = 2;
+/// Select LabelOutputFormat::Default explicitly, including JSON label rendering.
+pub const OPFORGE_LABEL_OUTPUT_FORMAT_NATIVE: u32 = 3;
 
 type FfiAsmReportError = Box<OpforgeAsmReport>;
 
@@ -75,7 +77,7 @@ fn invalid_request_report(message: impl Into<String>) -> FfiAsmReportError {
 }
 
 #[repr(C)]
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 pub struct OpforgeStringList {
     /// Pointer to an array of `count` NUL-terminated UTF-8 string pointers.
     pub items: *const *const c_char,
@@ -84,7 +86,7 @@ pub struct OpforgeStringList {
 }
 
 #[repr(C)]
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 pub struct OpforgeAsmSourceOptions {
     /// Required source path. Must be a non-null NUL-terminated UTF-8 string.
     pub root_path: *const c_char,
@@ -92,18 +94,21 @@ pub struct OpforgeAsmSourceOptions {
     pub output_base: *const c_char,
     /// Optional preprocessor defines.
     pub defines: OpforgeStringList,
-    /// Optional include search roots. For the in-memory entry points, these are
-    /// filesystem-backed dependency roots consulted after the synthetic root source.
+    /// Optional include search roots.
     pub include_paths: OpforgeStringList,
-    /// Optional module search roots. For the in-memory entry points, these are
-    /// filesystem-backed dependency roots consulted after the synthetic root source.
+    /// Optional module search roots.
     pub module_paths: OpforgeStringList,
     /// Optional preprocessor recursion limit. Zero keeps the library default.
     pub pp_macro_depth: usize,
+    pub syntax: u32,
+    pub syntax_aliases: OpforgeStringList,
+    pub text: *const c_char,
+    pub provider: Option<OpforgeSourceCallback>,
+    pub user_data: *mut c_void,
 }
 
 #[repr(C)]
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 pub struct OpforgeAsmExecutionOptions {
     /// One of the `OPFORGE_EXECUTION_MODE_*` constants. Zero keeps the stable Rust facade default.
     pub execution_mode: u32,
@@ -113,10 +118,11 @@ pub struct OpforgeAsmExecutionOptions {
     pub max_loop_iterations: u32,
     /// Optional explicit `.opasm` runtime package path for the request.
     pub opasm_package_path: *const c_char,
+    pub disable_runtime_traces: u8,
 }
 
 #[repr(C)]
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 pub struct OpforgeAsmOutputOptions {
     /// Optional output directory. Null or empty keeps the library default.
     pub out_dir: *const c_char,
@@ -148,14 +154,19 @@ pub struct OpforgeAsmOutputOptions {
     pub list_name_override: *const c_char,
     /// Optional hex-file name override.
     pub hex_name_override: *const c_char,
+    pub srec_name_override: *const c_char,
+    pub hunk_name_override: *const c_char,
+    pub hunk_object_name_override: *const c_char,
     /// Optional listing header title.
     pub header_title: *const c_char,
     /// Non-zero to suppress all output emission even when output directives are present.
     pub no_outputs: u8,
+    pub callbacks: *const OpforgeOutputCallbacks,
+    pub capture_outputs: u8,
 }
 
 #[repr(C)]
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 pub struct OpforgeAsmDiagnosticsOptions {
     /// Non-zero to enable debug-conditional traces in diagnostics.
     pub debug_conditionals: u8,
@@ -166,10 +177,23 @@ pub struct OpforgeAsmDiagnosticsOptions {
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct OpforgeAsmRequest {
+    pub struct_size: usize,
     pub source: OpforgeAsmSourceOptions,
     pub execution: OpforgeAsmExecutionOptions,
     pub output: OpforgeAsmOutputOptions,
     pub diagnostics: OpforgeAsmDiagnosticsOptions,
+}
+
+impl Default for OpforgeAsmRequest {
+    fn default() -> Self {
+        Self {
+            struct_size: size_of::<Self>(),
+            source: Default::default(),
+            execution: Default::default(),
+            output: Default::default(),
+            diagnostics: Default::default(),
+        }
+    }
 }
 
 pub type OpforgeCreateDirCallback =
@@ -1263,6 +1287,7 @@ fn map_label_output_format(mode: u32) -> Result<LabelOutputFormat, String> {
         }
         OPFORGE_LABEL_OUTPUT_FORMAT_VICE => Ok(LabelOutputFormat::Vice),
         OPFORGE_LABEL_OUTPUT_FORMAT_CTAGS => Ok(LabelOutputFormat::Ctags),
+        OPFORGE_LABEL_OUTPUT_FORMAT_NATIVE => Ok(LabelOutputFormat::Default),
         _ => Err(format!("label_output_format value {mode} is invalid")),
     }
 }
@@ -1365,16 +1390,6 @@ fn build_grouped_high_level_config(
         Ok(_) => None,
         Err(err) => return Err(invalid_request_report(err)),
     };
-    let list_name_override = match opt_c_str(request.output.list_name_override) {
-        Ok(Some(text)) if !text.is_empty() => Some(text.to_string()),
-        Ok(_) => None,
-        Err(err) => return Err(invalid_request_report(err)),
-    };
-    let hex_name_override = match opt_c_str(request.output.hex_name_override) {
-        Ok(Some(text)) if !text.is_empty() => Some(text.to_string()),
-        Ok(_) => None,
-        Err(err) => return Err(invalid_request_report(err)),
-    };
     let header_title = match opt_c_str(request.output.header_title) {
         Ok(Some(text)) if !text.is_empty() => text.to_string(),
         Ok(_) => api::asm::OwnedOutputOptions::default().header_title,
@@ -1412,8 +1427,25 @@ fn build_grouped_high_level_config(
     config.output.label_output_format = label_output_format;
     config.output.dependency_output = dependency_output;
     config.output.outfile_override = outfile_override;
-    config.output.list_name_override = list_name_override;
-    config.output.hex_name_override = hex_name_override;
+    config.source.syntax = match request.source.syntax {
+        OPFORGE_SYNTAX_OPFORGE => api::SourceSyntax::Opforge,
+        OPFORGE_SYNTAX_MOT => api::SourceSyntax::Mot,
+        _ => return Err(invalid_request_report("invalid source syntax")),
+    };
+    config.source.syntax_aliases =
+        parse_string_list(request.source.syntax_aliases, "syntax_aliases")
+            .map_err(invalid_request_report)?;
+    config.execution.collect_runtime_traces = request.execution.disable_runtime_traces == 0;
+    let name = |ptr| {
+        opt_c_str(ptr)
+            .map(|s| s.map(str::to_owned))
+            .map_err(invalid_request_report)
+    };
+    config.output.srec_name_override = name(request.output.srec_name_override)?;
+    config.output.hunk_name_override = name(request.output.hunk_name_override)?;
+    config.output.hunk_object_name_override = name(request.output.hunk_object_name_override)?;
+    config.output.list_name_override = name(request.output.list_name_override)?;
+    config.output.hex_name_override = name(request.output.hex_name_override)?;
     config.output.header_title = header_title;
     config.output.no_outputs = request.output.no_outputs != 0;
 
@@ -1460,89 +1492,6 @@ fn diagnostic_counts(diagnostics: &[Diagnostic]) -> (usize, usize) {
         .filter(|diag| diag.severity() == Severity::Warning)
         .count();
     (error_count, warning_count)
-}
-
-fn build_high_level_assembler_session_with_request(
-    request: &OpforgeAsmRequest,
-) -> Result<api::asm::AssemblerSession, FfiAsmReportError> {
-    let (root_path, config) = build_grouped_high_level_config(request)?;
-    Ok(api::asm::AssemblerSession::with_config(root_path, config))
-}
-
-fn run_high_level_assembler_with_request(
-    request: &OpforgeAsmRequest,
-    check_only: bool,
-) -> Result<OpforgeAsmReport, FfiAsmReportError> {
-    let session = build_high_level_assembler_session_with_request(request)?;
-    let report = if check_only {
-        asm_report_from_workflow_result(session.check())
-    } else {
-        asm_report_from_workflow_result(session.assemble())
-    };
-    match report.status {
-        OpforgeStatus::Ok => Ok(report),
-        _ => Err(boxed_asm_report(report)),
-    }
-}
-
-fn run_high_level_assembler_in_memory_with_request(
-    request: &OpforgeAsmRequest,
-    source_text: *const c_char,
-    callbacks: *const OpforgeOutputCallbacks,
-    check_only: bool,
-) -> Result<OpforgeAsmReport, FfiAsmReportError> {
-    let (root_path, mut config) = build_grouped_high_level_config(request)?;
-    let source_text = match opt_c_str(source_text) {
-        Ok(Some(text)) => text.to_string(),
-        Ok(None) => return Err(invalid_request_report("source_text must not be null")),
-        Err(err) => return Err(invalid_request_report(err)),
-    };
-    let callbacks = callbacks_ref(callbacks);
-
-    let source_provider = MemorySourceProvider::new()
-        .with_file(root_path.clone(), source_text)
-        .with_fs_fallback();
-    let output_sink = MemoryOutputSink::new();
-    config.source.source_provider = Some(std::sync::Arc::from(source_provider));
-    config.output.output_sink = Some(std::sync::Arc::new(output_sink.clone()));
-
-    let session = api::asm::AssemblerSession::with_config(root_path, config);
-    let report = if check_only {
-        asm_report_from_workflow_result(session.check())
-    } else {
-        asm_report_from_workflow_result(session.assemble())
-    };
-
-    if report.status == OpforgeStatus::Ok
-        && callbacks.is_none()
-        && memory_output_sink_has_outputs(&output_sink)
-    {
-        return Err(invalid_request_from_report(
-            &report,
-            "in-memory run produced outputs but no output callbacks were provided",
-        ));
-    }
-
-    if report.status == OpforgeStatus::Ok {
-        if let Some(callbacks) = callbacks {
-            if let Err(err) = emit_memory_outputs_to_callbacks(callbacks, &output_sink) {
-                return Err(boxed_asm_report(OpforgeAsmReport::error(
-                    OpforgeStatus::AssembleError,
-                    report.diagnostics.clone(),
-                    report.error_count,
-                    report.warning_count,
-                    report.lockstep_match_count,
-                    report.lockstep_divergence_count,
-                    err,
-                )));
-            }
-        }
-    }
-
-    match report.status {
-        OpforgeStatus::Ok => Ok(report),
-        _ => Err(boxed_asm_report(report)),
-    }
 }
 
 fn into_report_handle(report: OpforgeAsmReport) -> *mut OpforgeAsmReport {
@@ -1635,8 +1584,8 @@ mod ffi_test_hooks {
     }
 
     #[cfg(feature = "panic-test-hooks")]
-    pub fn arm_assemble_file_with_request() {
-        PANIC_POINT.with(|slot| slot.set(Some("opforge_asm_assemble_file_with_request")));
+    pub fn arm_assemble() {
+        PANIC_POINT.with(|slot| slot.set(Some("opforge_asm_assemble")));
     }
 
     pub fn trigger(point: &'static str) {
@@ -1659,8 +1608,8 @@ fn ffi_test_maybe_panic(_point: &'static str) {}
 
 #[cfg(feature = "panic-test-hooks")]
 #[no_mangle]
-pub extern "C" fn opforge_test_force_next_assemble_file_with_request_panic() {
-    ffi_test_hooks::arm_assemble_file_with_request();
+pub extern "C" fn opforge_test_force_next_assemble_panic() {
+    ffi_test_hooks::arm_assemble();
 }
 
 fn report_ref<'a>(report: *const OpforgeAsmReport) -> Option<&'a OpforgeAsmReport> {
@@ -1736,17 +1685,6 @@ fn map_portable_token_kind(kind: &api::opcore::portable::PortableTokenKind) -> O
     portable_adapter::token_kind(kind)
 }
 
-fn callbacks_ref<'a>(
-    callbacks: *const OpforgeOutputCallbacks,
-) -> Option<&'a OpforgeOutputCallbacks> {
-    if callbacks.is_null() {
-        None
-    } else {
-        // SAFETY: callers must pass a valid pointer for non-null callbacks.
-        Some(unsafe { &*callbacks })
-    }
-}
-
 fn registry_cpu_view_lookup_impl(
     registry: *const OpforgeRegistry,
     cpu_id: *const c_char,
@@ -1820,75 +1758,6 @@ fn memory_output_sink_has_outputs(output_sink: &MemoryOutputSink) -> bool {
     !(output_sink.directories().is_empty() && output_sink.files().is_empty())
 }
 
-fn invalid_request_from_report(
-    report: &OpforgeAsmReport,
-    message: impl Into<String>,
-) -> FfiAsmReportError {
-    boxed_asm_report(OpforgeAsmReport::error(
-        OpforgeStatus::InvalidRequest,
-        report.diagnostics.clone(),
-        report.error_count,
-        report.warning_count,
-        report.lockstep_match_count,
-        report.lockstep_divergence_count,
-        message,
-    ))
-}
-
-fn default_asm_request() -> OpforgeAsmRequest {
-    OpforgeAsmRequest {
-        source: OpforgeAsmSourceOptions {
-            root_path: std::ptr::null(),
-            output_base: std::ptr::null(),
-            defines: OpforgeStringList {
-                items: std::ptr::null(),
-                count: 0,
-            },
-            include_paths: OpforgeStringList {
-                items: std::ptr::null(),
-                count: 0,
-            },
-            module_paths: OpforgeStringList {
-                items: std::ptr::null(),
-                count: 0,
-            },
-            pp_macro_depth: 0,
-        },
-        execution: OpforgeAsmExecutionOptions {
-            execution_mode: OPFORGE_EXECUTION_MODE_DEFAULT,
-            cpu_override: std::ptr::null(),
-            max_loop_iterations: 0,
-            opasm_package_path: std::ptr::null(),
-        },
-        output: OpforgeAsmOutputOptions {
-            out_dir: std::ptr::null(),
-            emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DEFAULT,
-            output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-            go_addr: std::ptr::null(),
-            bin_specs: OpforgeStringList {
-                items: std::ptr::null(),
-                count: 0,
-            },
-            fill_byte: 0,
-            fill_byte_set: 0,
-            labels_file: std::ptr::null(),
-            label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-            dependency_output_path: std::ptr::null(),
-            dependency_append: 0,
-            dependency_make_phony: 0,
-            outfile_override: std::ptr::null(),
-            list_name_override: std::ptr::null(),
-            hex_name_override: std::ptr::null(),
-            header_title: std::ptr::null(),
-            no_outputs: 0,
-        },
-        diagnostics: OpforgeAsmDiagnosticsOptions {
-            debug_conditionals: 0,
-            tab_size: 0,
-        },
-    }
-}
-
 fn invalid_request_asm_report(message: impl Into<String>) -> OpforgeAsmReport {
     OpforgeAsmReport::error(
         OpforgeStatus::InvalidRequest,
@@ -1908,25 +1777,6 @@ fn into_ffi_asm_report(
         Ok(report) => into_report_handle(report),
         Err(report) => into_report_handle(*report),
     }
-}
-
-fn with_request_report_boundary(
-    boundary_name: &'static str,
-    panic_point: Option<&'static str>,
-    request: *const OpforgeAsmRequest,
-    run: impl FnOnce(&OpforgeAsmRequest) -> Result<OpforgeAsmReport, FfiAsmReportError>,
-) -> *mut OpforgeAsmReport {
-    ffi_report_boundary(boundary_name, || {
-        if let Some(point) = panic_point {
-            ffi_test_maybe_panic(point);
-        }
-        let Some(request) = (!request.is_null()).then(|| unsafe { &*request }) else {
-            return into_report_handle(invalid_request_asm_report(
-                "request pointer must not be null",
-            ));
-        };
-        into_ffi_asm_report(run(request))
-    })
 }
 
 fn with_session_report_boundary(
@@ -1971,214 +1821,6 @@ fn with_prepared_session_report_boundary(
             ));
         };
         into_report_handle(prepared.delivery.run(|| run(prepared_session)))
-    })
-}
-
-#[no_mangle]
-/// Initialize a grouped high-level assembler request with stable Rust facade defaults.
-///
-/// # Safety
-///
-/// `request` must be null or point to writable storage for one [`OpforgeAsmRequest`].
-pub unsafe extern "C" fn opforge_asm_request_init(request: *mut OpforgeAsmRequest) {
-    if request.is_null() {
-        return;
-    }
-    unsafe { *request = default_asm_request() };
-}
-
-#[no_mangle]
-/// Assemble a single source file through the high-level `opforge_asm_*`
-/// request surface.
-///
-/// # Safety
-///
-/// `request` must be non-null and must point to a valid [`OpforgeAsmRequest`]
-/// for the duration of the call. Any non-null string pointer fields inside that
-/// request must point to valid NUL-terminated UTF-8 strings.
-pub unsafe extern "C" fn opforge_asm_assemble_file_with_request(
-    request: *const OpforgeAsmRequest,
-) -> *mut OpforgeAsmReport {
-    with_request_report_boundary(
-        "opforge_asm_assemble_file_with_request",
-        Some("opforge_asm_assemble_file_with_request"),
-        request,
-        |request| run_high_level_assembler_with_request(request, false),
-    )
-}
-
-#[no_mangle]
-/// Check a single source file through the high-level `opforge_asm_*` request
-/// surface.
-///
-/// # Safety
-///
-/// `request` must be non-null and must point to a valid [`OpforgeAsmRequest`]
-/// for the duration of the call. Any non-null string pointer fields inside that
-/// request must point to valid NUL-terminated UTF-8 strings.
-pub unsafe extern "C" fn opforge_asm_check_file_with_request(
-    request: *const OpforgeAsmRequest,
-) -> *mut OpforgeAsmReport {
-    with_request_report_boundary(
-        "opforge_asm_check_file_with_request",
-        Some("opforge_asm_check_file_with_request"),
-        request,
-        |request| run_high_level_assembler_with_request(request, true),
-    )
-}
-
-#[no_mangle]
-/// Assemble an in-memory source file through the high-level `opforge_asm_*`
-/// request surface.
-///
-/// `request.source.root_path` acts as the virtual source path used for
-/// diagnostics and output naming. `request.source.include_paths` and
-/// `request.source.module_paths` remain filesystem-backed dependency roots
-/// consulted after that synthetic root source. `callbacks` may be null unless
-/// the assembly actually buffers outputs that need to be delivered back to the host.
-/// Setting `request.output.emit_outputs` alone does not require callbacks if
-/// the run produces no buffered outputs, and `request.output.no_outputs`
-/// can prevent directive-driven or metadata-driven outputs from being buffered.
-///
-/// # Safety
-///
-/// `request` and `source_text` must be non-null. Any non-null string pointer
-/// fields must point to valid NUL-terminated UTF-8 strings for the duration of
-/// the call.
-pub unsafe extern "C" fn opforge_asm_assemble_memory_with_request(
-    request: *const OpforgeAsmRequest,
-    source_text: *const c_char,
-    callbacks: *const OpforgeOutputCallbacks,
-) -> *mut OpforgeAsmReport {
-    with_request_report_boundary(
-        "opforge_asm_assemble_memory_with_request",
-        Some("opforge_asm_assemble_memory_with_request"),
-        request,
-        |request| {
-            run_high_level_assembler_in_memory_with_request(request, source_text, callbacks, false)
-        },
-    )
-}
-
-#[no_mangle]
-/// Check an in-memory source file through the high-level `opforge_asm_*`
-/// request surface.
-///
-/// `request.source.include_paths` and `request.source.module_paths` remain
-/// filesystem-backed dependency roots consulted after the synthetic root
-/// source supplied by `source_text`. Check-mode suppresses buffered outputs,
-/// including default and metadata-driven artifacts, so `callbacks` are optional
-/// and are not used for successful check-only runs.
-///
-/// # Safety
-///
-/// `request` and `source_text` must be non-null. Any non-null string pointer
-/// fields must point to valid NUL-terminated UTF-8 strings for the duration of
-/// the call.
-pub unsafe extern "C" fn opforge_asm_check_memory_with_request(
-    request: *const OpforgeAsmRequest,
-    source_text: *const c_char,
-    callbacks: *const OpforgeOutputCallbacks,
-) -> *mut OpforgeAsmReport {
-    with_request_report_boundary(
-        "opforge_asm_check_memory_with_request",
-        Some("opforge_asm_check_memory_with_request"),
-        request,
-        |request| {
-            run_high_level_assembler_in_memory_with_request(request, source_text, callbacks, true)
-        },
-    )
-}
-
-#[no_mangle]
-/// Create a reusable high-level assembler session through the request surface.
-///
-/// This convenience constructor returns null on invalid request data,
-/// session-construction failure, or an internal panic while building the
-/// session. Use `opforge_asm_session_create_with_request_report` when you need
-/// diagnosable validation failures or structured internal-error reports.
-///
-/// # Safety
-///
-/// `request` must be non-null and any non-null string fields must point to
-/// valid NUL-terminated UTF-8 strings for the duration of the call.
-pub unsafe extern "C" fn opforge_asm_session_create_with_request(
-    request: *const OpforgeAsmRequest,
-) -> *mut OpforgeAsmSession {
-    ffi_pointer_boundary(|| {
-        ffi_test_maybe_panic("opforge_asm_session_create_with_request");
-        if request.is_null() {
-            return std::ptr::null_mut();
-        }
-        let request = unsafe { &*request };
-        match build_high_level_assembler_session_with_request(request) {
-            Ok(session) => into_session_handle(OpforgeAsmSession {
-                session,
-                delivery: Default::default(),
-            }),
-            Err(_) => std::ptr::null_mut(),
-        }
-    })
-}
-
-#[no_mangle]
-/// Create a reusable high-level assembler session and return a report handle
-/// describing success or request-validation failure.
-///
-/// On success, `*out_session` receives a new session handle and the returned
-/// report has status [`OpforgeStatus::Ok`]. On failure, `*out_session` is set
-/// to null and the returned report contains the failure details, including
-/// structured internal-error reports for panic boundaries.
-///
-/// # Safety
-///
-/// `request` and `out_session` must be non-null. Any non-null string fields
-/// in `request` must point to valid NUL-terminated UTF-8 strings for the
-/// duration of the call.
-pub unsafe extern "C" fn opforge_asm_session_create_with_request_report(
-    request: *const OpforgeAsmRequest,
-    out_session: *mut *mut OpforgeAsmSession,
-) -> *mut OpforgeAsmReport {
-    ffi_report_boundary("opforge_asm_session_create_with_request_report", || {
-        if out_session.is_null() {
-            return into_report_handle(OpforgeAsmReport::error(
-                OpforgeStatus::InvalidRequest,
-                Vec::new(),
-                0,
-                0,
-                0,
-                0,
-                "out_session pointer must not be null",
-            ));
-        }
-
-        unsafe { *out_session = std::ptr::null_mut() };
-
-        if request.is_null() {
-            return into_report_handle(OpforgeAsmReport::error(
-                OpforgeStatus::InvalidRequest,
-                Vec::new(),
-                0,
-                0,
-                0,
-                0,
-                "request pointer must not be null",
-            ));
-        }
-
-        let request = unsafe { &*request };
-        match build_high_level_assembler_session_with_request(request) {
-            Ok(session) => {
-                unsafe {
-                    *out_session = into_session_handle(OpforgeAsmSession {
-                        session,
-                        delivery: Default::default(),
-                    })
-                };
-                into_report_handle(OpforgeAsmReport::ok(Vec::new(), 0, 0, 0, 0))
-            }
-            Err(report) => into_report_handle(*report),
-        }
     })
 }
 
@@ -4773,14 +4415,12 @@ pub unsafe extern "C" fn opforge_asm_report_free(report: *mut OpforgeAsmReport) 
 #[cfg(test)]
 mod tests {
     use super::{
-        build_grouped_high_level_config, ffi_test_hooks, opforge_asm_assemble_file_with_request,
-        opforge_asm_assemble_memory_with_request, opforge_asm_check_file_with_request,
-        opforge_asm_check_memory_with_request, opforge_asm_report_error_count,
-        opforge_asm_report_free, opforge_asm_report_lockstep_match_count,
-        opforge_asm_report_message, opforge_asm_report_status, opforge_asm_report_warning_count,
-        opforge_asm_request_init, opforge_asm_session_assemble, opforge_asm_session_check,
-        opforge_asm_session_create_with_request, opforge_asm_session_free,
-        opforge_asm_session_prepare, opforge_diag_code_from_asm_report,
+        build_grouped_high_level_config, ffi_test_hooks, opforge_asm_assemble, opforge_asm_check,
+        opforge_asm_report_error_count, opforge_asm_report_free,
+        opforge_asm_report_lockstep_match_count, opforge_asm_report_message,
+        opforge_asm_report_status, opforge_asm_report_warning_count, opforge_asm_request_init,
+        opforge_asm_session_assemble, opforge_asm_session_check, opforge_asm_session_create,
+        opforge_asm_session_free, opforge_asm_session_prepare, opforge_diag_code_from_asm_report,
         opforge_diag_col_end_from_asm_report, opforge_diag_column_from_asm_report,
         opforge_diag_count_from_asm_report, opforge_diag_file_from_asm_report,
         opforge_diag_fixit_applicability_from_asm_report,
@@ -4950,13 +4590,6 @@ mod tests {
         (nodes, child_edges)
     }
 
-    fn empty_string_list() -> OpforgeStringList {
-        OpforgeStringList {
-            items: std::ptr::null(),
-            count: 0,
-        }
-    }
-
     fn basic_request(
         root_path: *const c_char,
         output_base: *const c_char,
@@ -4970,38 +4603,22 @@ mod tests {
             value => value,
         };
         OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path,
                 output_base,
-                defines: empty_string_list(),
-                include_paths: empty_string_list(),
-                module_paths: empty_string_list(),
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
                 out_dir,
                 emit_outputs,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: empty_string_list(),
-                fill_byte: 0,
-                fill_byte_set: 0,
-                labels_file: std::ptr::null(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-                dependency_output_path: std::ptr::null(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -5118,7 +4735,7 @@ mod tests {
             1,
         );
 
-        let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+        let report = unsafe { opforge_asm_assemble(&request) };
         assert!(!report.is_null());
         assert_eq!(
             unsafe { opforge_asm_report_status(report) },
@@ -5155,7 +4772,7 @@ mod tests {
             1,
         );
 
-        let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+        let report = unsafe { opforge_asm_assemble(&request) };
         assert!(!report.is_null());
         assert_eq!(
             unsafe { opforge_asm_report_status(report) },
@@ -5195,7 +4812,7 @@ mod tests {
             0,
         );
 
-        let report = unsafe { opforge_asm_check_file_with_request(&request) };
+        let report = unsafe { opforge_asm_check(&request) };
         assert!(!report.is_null());
         assert_eq!(
             unsafe { opforge_asm_report_status(report) },
@@ -5235,7 +4852,13 @@ mod tests {
             1,
         );
 
-        let session = unsafe { opforge_asm_session_create_with_request(&request) };
+        let mut session = std::ptr::null_mut();
+        let creation = unsafe { opforge_asm_session_create(&request, &mut session) };
+        assert_eq!(
+            unsafe { opforge_asm_report_status(creation) },
+            OpforgeStatus::Ok
+        );
+        unsafe { opforge_asm_report_free(creation) };
         assert!(!session.is_null());
         let report = unsafe { opforge_asm_session_assemble(session) };
         assert!(!report.is_null());
@@ -5277,7 +4900,13 @@ mod tests {
             0,
         );
 
-        let session = unsafe { opforge_asm_session_create_with_request(&request) };
+        let mut session = std::ptr::null_mut();
+        let creation = unsafe { opforge_asm_session_create(&request, &mut session) };
+        assert_eq!(
+            unsafe { opforge_asm_report_status(creation) },
+            OpforgeStatus::Ok
+        );
+        unsafe { opforge_asm_report_free(creation) };
         assert!(!session.is_null());
         let prepared = unsafe { opforge_asm_session_prepare(session) };
         assert!(!prepared.is_null());
@@ -5301,7 +4930,14 @@ mod tests {
 
     #[test]
     fn ffi_opforge_asm_session_create_returns_null_on_creation_failure() {
-        assert!(unsafe { opforge_asm_session_create_with_request(std::ptr::null()) }.is_null());
+        let mut session = std::ptr::null_mut();
+        let report = unsafe { opforge_asm_session_create(std::ptr::null(), &mut session) };
+        assert_eq!(
+            unsafe { opforge_asm_report_status(report) },
+            OpforgeStatus::InvalidRequest
+        );
+        assert!(session.is_null());
+        unsafe { opforge_asm_report_free(report) };
 
         let request = basic_request(
             std::ptr::null(),
@@ -5310,7 +4946,13 @@ mod tests {
             OPFORGE_EXECUTION_MODE_VM,
             0,
         );
-        let session = unsafe { opforge_asm_session_create_with_request(&request) };
+        let mut session = std::ptr::null_mut();
+        let creation = unsafe { opforge_asm_session_create(&request, &mut session) };
+        assert_eq!(
+            unsafe { opforge_asm_report_status(creation) },
+            OpforgeStatus::InvalidRequest
+        );
+        unsafe { opforge_asm_report_free(creation) };
         assert!(session.is_null());
     }
 
@@ -5330,7 +4972,7 @@ mod tests {
                 0,
             );
 
-            unsafe { opforge_asm_assemble_file_with_request(&request) }
+            unsafe { opforge_asm_assemble(&request) }
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -5361,7 +5003,7 @@ mod tests {
                 0,
             );
 
-            unsafe { opforge_asm_assemble_file_with_request(&request) }
+            unsafe { opforge_asm_assemble(&request) }
         };
 
         assert!(!report.is_null());
@@ -5398,7 +5040,7 @@ mod tests {
             0,
         );
 
-        let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+        let report = unsafe { opforge_asm_assemble(&request) };
         assert!(!report.is_null());
         assert_eq!(
             unsafe { opforge_asm_report_status(report) },
@@ -5440,7 +5082,7 @@ mod tests {
             0,
         );
 
-        let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+        let report = unsafe { opforge_asm_assemble(&request) };
         assert!(!report.is_null());
         assert_eq!(
             unsafe { opforge_asm_report_status(report) },
@@ -5551,7 +5193,12 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(&request, source_text.as_ptr(), &callbacks)
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q.output.callbacks = &callbacks;
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -5583,8 +5230,8 @@ mod tests {
             0,
         );
 
-        ffi_test_hooks::arm("opforge_asm_assemble_file_with_request");
-        let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+        ffi_test_hooks::arm("opforge_asm_assemble");
+        let report = unsafe { opforge_asm_assemble(&request) };
 
         assert!(!report.is_null());
         assert_eq!(
@@ -5595,10 +5242,7 @@ mod tests {
             .to_str()
             .expect("ffi panic message utf8");
         assert!(message.contains("internal libopforge panic"), "{message}");
-        assert!(
-            message.contains("opforge_asm_assemble_file_with_request"),
-            "{message}"
-        );
+        assert!(message.contains("opforge_asm_assemble"), "{message}");
 
         unsafe { opforge_asm_report_free(report) };
     }
@@ -5617,8 +5261,8 @@ mod tests {
             0,
         );
 
-        ffi_test_hooks::arm("opforge_asm_check_file_with_request");
-        let report = unsafe { opforge_asm_check_file_with_request(&request) };
+        ffi_test_hooks::arm("opforge_asm_check");
+        let report = unsafe { opforge_asm_check(&request) };
 
         assert!(!report.is_null());
         assert_eq!(
@@ -5629,10 +5273,7 @@ mod tests {
             .to_str()
             .expect("ffi panic message utf8");
         assert!(message.contains("internal libopforge panic"), "{message}");
-        assert!(
-            message.contains("opforge_asm_check_file_with_request"),
-            "{message}"
-        );
+        assert!(message.contains("opforge_asm_check"), "{message}");
 
         unsafe { opforge_asm_report_free(report) };
     }
@@ -5651,8 +5292,14 @@ mod tests {
             0,
         );
 
-        ffi_test_hooks::arm("opforge_asm_session_create_with_request");
-        let session = unsafe { opforge_asm_session_create_with_request(&request) };
+        ffi_test_hooks::arm("opforge_asm_session_create");
+        let mut session = std::ptr::null_mut();
+        let creation = unsafe { opforge_asm_session_create(&request, &mut session) };
+        assert_eq!(
+            unsafe { opforge_asm_report_status(creation) },
+            OpforgeStatus::AssembleError
+        );
+        unsafe { opforge_asm_report_free(creation) };
 
         assert!(session.is_null());
     }
@@ -5671,7 +5318,13 @@ mod tests {
             0,
         );
 
-        let session = unsafe { opforge_asm_session_create_with_request(&request) };
+        let mut session = std::ptr::null_mut();
+        let creation = unsafe { opforge_asm_session_create(&request, &mut session) };
+        assert_eq!(
+            unsafe { opforge_asm_report_status(creation) },
+            OpforgeStatus::Ok
+        );
+        unsafe { opforge_asm_report_free(creation) };
         assert!(!session.is_null());
 
         ffi_test_hooks::arm("opforge_asm_session_check");
@@ -5706,7 +5359,13 @@ mod tests {
             0,
         );
 
-        let session = unsafe { opforge_asm_session_create_with_request(&request) };
+        let mut session = std::ptr::null_mut();
+        let creation = unsafe { opforge_asm_session_create(&request, &mut session) };
+        assert_eq!(
+            unsafe { opforge_asm_report_status(creation) },
+            OpforgeStatus::Ok
+        );
+        unsafe { opforge_asm_report_free(creation) };
         assert!(!session.is_null());
         let prepared = unsafe { opforge_asm_session_prepare(session) };
         assert!(!prepared.is_null());
@@ -5774,11 +5433,11 @@ mod tests {
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(
-                &request,
-                source_text.as_ptr(),
-                std::ptr::null(),
-            )
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -5806,7 +5465,11 @@ mod tests {
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
 
         let report = unsafe {
-            opforge_asm_check_memory_with_request(&request, source_text.as_ptr(), std::ptr::null())
+            opforge_asm_check(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -5818,55 +5481,25 @@ mod tests {
     }
 
     #[test]
-    fn ffi_opforge_asm_check_memory_with_request_allows_missing_write_file_when_no_outputs_exist() {
+    fn ffi_opforge_asm_check_memory_allows_missing_write_file_when_no_outputs_exist() {
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let source_text =
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_ENABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                fill_byte: 0,
-                fill_byte_set: 0,
-                labels_file: std::ptr::null(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-                dependency_output_path: std::ptr::null(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -5880,7 +5513,12 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_check_memory_with_request(&request, source_text.as_ptr(), &callbacks)
+            opforge_asm_check(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q.output.callbacks = &callbacks;
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -5892,57 +5530,29 @@ mod tests {
     }
 
     #[test]
-    fn ffi_opforge_asm_check_memory_with_request_ignores_metadata_outputs_without_callbacks() {
+    fn ffi_opforge_asm_check_memory_ignores_metadata_outputs_without_callbacks() {
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let labels_path = CString::new("/virtual/out/symbols.lbl").expect("labels cstr");
         let dependency_path = CString::new("/virtual/out/main.d").expect("dependency cstr");
         let source_text =
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_ENABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                fill_byte: 0,
-                fill_byte_set: 0,
                 labels_file: labels_path.as_ptr(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
                 dependency_output_path: dependency_path.as_ptr(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -5951,7 +5561,11 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_check_memory_with_request(&request, source_text.as_ptr(), std::ptr::null())
+            opforge_asm_check(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -5963,7 +5577,7 @@ mod tests {
     }
 
     #[test]
-    fn ffi_opforge_asm_check_memory_with_request_suppresses_metadata_outputs_even_with_callbacks() {
+    fn ffi_opforge_asm_check_memory_suppresses_metadata_outputs_even_with_callbacks() {
         let mut capture = CallbackCapture::default();
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let labels_path = CString::new("/virtual/out/symbols.lbl").expect("labels cstr");
@@ -5971,50 +5585,22 @@ mod tests {
         let source_text =
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_ENABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                fill_byte: 0,
-                fill_byte_set: 0,
                 labels_file: labels_path.as_ptr(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
                 dependency_output_path: dependency_path.as_ptr(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6028,7 +5614,12 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_check_memory_with_request(&request, source_text.as_ptr(), &callbacks)
+            opforge_asm_check(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q.output.callbacks = &callbacks;
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -6045,7 +5636,7 @@ mod tests {
     }
 
     #[test]
-    fn ffi_opforge_asm_assemble_memory_with_request_resolves_filesystem_dependencies() {
+    fn ffi_opforge_asm_assemble_memory_resolves_filesystem_dependencies() {
         let temp_dir = make_temp_dir("asm-memory-fs-deps");
         let include_dir = temp_dir.join("includes");
         let module_dir = temp_dir.join("modules");
@@ -6066,10 +5657,9 @@ mod tests {
         let include_items = [include_dir_cstr.as_ptr()];
         let module_items = [module_dir_cstr.as_ptr()];
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: empty_string_list(),
                 include_paths: OpforgeStringList {
                     items: include_items.as_ptr(),
                     count: include_items.len(),
@@ -6078,32 +5668,17 @@ mod tests {
                     items: module_items.as_ptr(),
                     count: module_items.len(),
                 },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DISABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: empty_string_list(),
-                fill_byte: 0,
-                fill_byte_set: 0,
-                labels_file: std::ptr::null(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-                dependency_output_path: std::ptr::null(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6116,11 +5691,11 @@ mod tests {
         .expect("source text cstr");
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(
-                &request,
-                source_text.as_ptr(),
-                std::ptr::null(),
-            )
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
 
         assert!(!report.is_null());
@@ -6149,11 +5724,11 @@ mod tests {
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(
-                &request,
-                source_text.as_ptr(),
-                std::ptr::null(),
-            )
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -6182,11 +5757,11 @@ mod tests {
         .expect("source text cstr");
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(
-                &request,
-                source_text.as_ptr(),
-                std::ptr::null(),
-            )
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -6201,58 +5776,29 @@ mod tests {
     }
 
     #[test]
-    fn ffi_opforge_asm_assemble_memory_with_request_errors_when_metadata_outputs_have_no_callbacks()
-    {
+    fn ffi_opforge_asm_assemble_memory_errors_when_metadata_outputs_have_no_callbacks() {
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let labels_path = CString::new("/virtual/out/symbols.lbl").expect("labels cstr");
         let dependency_path = CString::new("/virtual/out/main.d").expect("dependency cstr");
         let source_text =
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_ENABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                fill_byte: 0,
-                fill_byte_set: 0,
                 labels_file: labels_path.as_ptr(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
                 dependency_output_path: dependency_path.as_ptr(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6261,11 +5807,11 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(
-                &request,
-                source_text.as_ptr(),
-                std::ptr::null(),
-            )
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -6291,50 +5837,23 @@ mod tests {
         )
         .expect("source text cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
                 output_base: input_base.as_ptr(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_ENABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                fill_byte: 0,
-                fill_byte_set: 0,
                 labels_file: labels_path.as_ptr(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
                 dependency_output_path: dependency_path.as_ptr(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6348,7 +5867,12 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(&request, source_text.as_ptr(), &callbacks)
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q.output.callbacks = &callbacks;
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -6366,7 +5890,7 @@ mod tests {
     }
 
     #[test]
-    fn ffi_opforge_asm_assemble_memory_with_request_parses_bin_specs_and_fill_byte() {
+    fn ffi_opforge_asm_assemble_memory_parses_bin_specs_and_fill_byte() {
         let mut capture = CallbackCapture::default();
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let input_base = CString::new("/virtual/main").expect("input base cstr");
@@ -6377,50 +5901,27 @@ mod tests {
         let bin_spec = CString::new("out.bin:1000:1003").expect("bin spec cstr");
         let bin_spec_items = [bin_spec.as_ptr()];
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
                 output_base: input_base.as_ptr(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DISABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
                 bin_specs: OpforgeStringList {
                     items: bin_spec_items.as_ptr(),
                     count: bin_spec_items.len(),
                 },
                 fill_byte: 0xaa,
                 fill_byte_set: 1,
-                labels_file: std::ptr::null(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-                dependency_output_path: std::ptr::null(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6434,7 +5935,12 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(&request, source_text.as_ptr(), &callbacks)
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q.output.callbacks = &callbacks;
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -6451,57 +5957,31 @@ mod tests {
     }
 
     #[test]
-    fn ffi_opforge_asm_assemble_memory_with_request_rejects_invalid_bin_specs() {
+    fn ffi_opforge_asm_assemble_memory_rejects_invalid_bin_specs() {
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let source_text =
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
         let bin_spec = CString::new("bad:spec:range:extra").expect("bin spec cstr");
         let bin_spec_items = [bin_spec.as_ptr()];
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DISABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
                 bin_specs: OpforgeStringList {
                     items: bin_spec_items.as_ptr(),
                     count: bin_spec_items.len(),
                 },
-                fill_byte: 0,
-                fill_byte_set: 0,
-                labels_file: std::ptr::null(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-                dependency_output_path: std::ptr::null(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6510,11 +5990,11 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(
-                &request,
-                source_text.as_ptr(),
-                std::ptr::null(),
-            )
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -6532,7 +6012,7 @@ mod tests {
     }
 
     #[test]
-    fn ffi_opforge_asm_assemble_memory_with_request_rejects_invalid_opasm_package_path() {
+    fn ffi_opforge_asm_assemble_memory_rejects_invalid_opasm_package_path() {
         let temp_dir = make_temp_dir("ffi-grouped-opasm-package");
         let bad_package_path = temp_dir.join("broken-runtime.opasm");
         fs::write(&bad_package_path, "not a valid opasm package").expect("write bad package");
@@ -6543,50 +6023,21 @@ mod tests {
         let package_path =
             CString::new(bad_package_path.to_string_lossy().as_bytes()).expect("package path cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
                 opasm_package_path: package_path.as_ptr(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DISABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                fill_byte: 0,
-                fill_byte_set: 0,
-                labels_file: std::ptr::null(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-                dependency_output_path: std::ptr::null(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6595,11 +6046,11 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(
-                &request,
-                source_text.as_ptr(),
-                std::ptr::null(),
-            )
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_ne!(
@@ -6617,50 +6068,21 @@ mod tests {
         let source_text =
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DISABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                fill_byte: 0,
-                fill_byte_set: 0,
                 labels_file: labels_path.as_ptr(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-                dependency_output_path: std::ptr::null(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6679,7 +6101,12 @@ mod tests {
         );
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(&request, source_text.as_ptr(), &callbacks)
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q.output.callbacks = &callbacks;
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -6702,38 +6129,20 @@ mod tests {
     fn ffi_grouped_zero_initialized_fields_match_stable_rust_defaults() {
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: empty_string_list(),
-                include_paths: empty_string_list(),
-                module_paths: empty_string_list(),
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_DEFAULT,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DEFAULT,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: empty_string_list(),
-                fill_byte: 0,
-                fill_byte_set: 0,
-                labels_file: std::ptr::null(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-                dependency_output_path: std::ptr::null(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6761,7 +6170,7 @@ mod tests {
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let mut request = unsafe { std::mem::zeroed::<OpforgeAsmRequest>() };
 
-        unsafe { opforge_asm_request_init(&mut request) };
+        unsafe { opforge_asm_request_init(&mut request, size_of::<OpforgeAsmRequest>()) };
         request.source.root_path = root.as_ptr();
 
         let (_, config) = match build_grouped_high_level_config(&request) {
@@ -6788,38 +6197,20 @@ mod tests {
     fn ffi_grouped_explicit_output_disable_overrides_default_outputs() {
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: empty_string_list(),
-                include_paths: empty_string_list(),
-                module_paths: empty_string_list(),
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_DEFAULT,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DISABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: empty_string_list(),
-                fill_byte: 0,
-                fill_byte_set: 0,
-                labels_file: std::ptr::null(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-                dependency_output_path: std::ptr::null(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
-                no_outputs: 0,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6835,57 +6226,30 @@ mod tests {
     }
 
     #[test]
-    fn ffi_opforge_asm_assemble_memory_with_request_suppress_outputs_skips_callback_requirement() {
+    fn ffi_opforge_asm_assemble_memory_suppress_outputs_skips_callback_requirement() {
         let root = CString::new("/virtual/main.asm").expect("root cstr");
         let labels_path = CString::new("/virtual/out/symbols.lbl").expect("labels cstr");
         let dependency_path = CString::new("/virtual/out/main.d").expect("dependency cstr");
         let source_text =
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
         let request = OpforgeAsmRequest {
+            struct_size: size_of::<OpforgeAsmRequest>(),
             source: OpforgeAsmSourceOptions {
                 root_path: root.as_ptr(),
-                output_base: std::ptr::null(),
-                defines: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                include_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                module_paths: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                pp_macro_depth: 0,
+                ..Default::default()
             },
             execution: OpforgeAsmExecutionOptions {
                 execution_mode: OPFORGE_EXECUTION_MODE_VM,
-                cpu_override: std::ptr::null(),
-                max_loop_iterations: 0,
-                opasm_package_path: std::ptr::null(),
+                ..Default::default()
             },
             output: OpforgeAsmOutputOptions {
-                out_dir: std::ptr::null(),
                 emit_outputs: OPFORGE_DEFAULT_OUTPUTS_DISABLE,
                 output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-                go_addr: std::ptr::null(),
-                bin_specs: OpforgeStringList {
-                    items: std::ptr::null(),
-                    count: 0,
-                },
-                fill_byte: 0,
-                fill_byte_set: 0,
                 labels_file: labels_path.as_ptr(),
                 label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
                 dependency_output_path: dependency_path.as_ptr(),
-                dependency_append: 0,
-                dependency_make_phony: 0,
-                outfile_override: std::ptr::null(),
-                list_name_override: std::ptr::null(),
-                hex_name_override: std::ptr::null(),
-                header_title: std::ptr::null(),
                 no_outputs: 1,
+                ..Default::default()
             },
             diagnostics: OpforgeAsmDiagnosticsOptions {
                 debug_conditionals: 0,
@@ -6894,11 +6258,11 @@ mod tests {
         };
 
         let report = unsafe {
-            opforge_asm_assemble_memory_with_request(
-                &request,
-                source_text.as_ptr(),
-                std::ptr::null(),
-            )
+            opforge_asm_assemble(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -6925,7 +6289,11 @@ mod tests {
             CString::new(".module main\nstart:\n    nop\n.endmodule\n").expect("source text cstr");
 
         let report = unsafe {
-            opforge_asm_check_memory_with_request(&request, source_text.as_ptr(), std::ptr::null())
+            opforge_asm_check(&{
+                let mut q = request;
+                q.source.text = source_text.as_ptr();
+                q
+            })
         };
         assert!(!report.is_null());
         assert_eq!(
@@ -7823,7 +7191,7 @@ mod tests {
 
     #[test]
     fn ffi_rejects_null_request_pointer() {
-        let report = unsafe { opforge_asm_assemble_file_with_request(std::ptr::null()) };
+        let report = unsafe { opforge_asm_assemble(std::ptr::null()) };
         assert!(!report.is_null());
         assert_eq!(
             unsafe { opforge_asm_report_status(report) },
@@ -7849,7 +7217,7 @@ mod tests {
             0,
         );
 
-        let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+        let report = unsafe { opforge_asm_assemble(&request) };
         assert!(!report.is_null());
         assert_eq!(
             unsafe { opforge_asm_report_status(report) },
@@ -7872,7 +7240,7 @@ mod tests {
             0,
         );
 
-        let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+        let report = unsafe { opforge_asm_assemble(&request) };
         assert!(!report.is_null());
         assert_eq!(
             unsafe { opforge_asm_report_status(report) },
@@ -7895,7 +7263,7 @@ mod tests {
             0,
         );
 
-        let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+        let report = unsafe { opforge_asm_assemble(&request) };
         assert!(!report.is_null());
         assert_eq!(
             unsafe { opforge_asm_report_status(report) },

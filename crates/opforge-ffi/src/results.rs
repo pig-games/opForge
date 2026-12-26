@@ -5,7 +5,7 @@ use super::*;
 
 #[repr(C)]
 #[derive(Default)]
-pub struct OpforgeOutputViewV2 {
+pub struct OpforgeOutputView {
     pub path: *const c_char,
     pub data: *const u8,
     pub len: usize,
@@ -13,7 +13,7 @@ pub struct OpforgeOutputViewV2 {
 
 #[repr(C)]
 #[derive(Default)]
-pub struct OpforgeSymbolViewV2 {
+pub struct OpforgeSymbolView {
     pub name: *const c_char,
     pub module_id: *const c_char,
     pub value: u32,
@@ -24,7 +24,7 @@ pub struct OpforgeSymbolViewV2 {
 
 #[repr(C)]
 #[derive(Default)]
-pub struct OpforgeOriginViewV2 {
+pub struct OpforgeOriginView {
     pub file: *const c_char,
     pub unexpanded: *const c_char,
     pub line: u32,
@@ -37,7 +37,7 @@ pub struct OpforgeOriginViewV2 {
 
 #[repr(C)]
 #[derive(Default)]
-pub struct OpforgeTraceViewV2 {
+pub struct OpforgeTraceView {
     pub trace: *const OpforgeProcessingTrace,
     pub line: u32,
     pub pass: u8,
@@ -215,16 +215,16 @@ query!(opforge_diag_source_from_asm_report, OpforgeAsmReport, report_ref, r,i =>
 query!(opforge_asm_report_source_line_count, OpforgeAsmReport, report_ref, r => usize, r.run.sources.len());
 query!(opforge_asm_report_source_line, OpforgeAsmReport, report_ref, r,i => *const c_char, ptr(r.run.sources.get(i)));
 query!(opforge_asm_report_output_count, OpforgeAsmReport, report_ref, r => usize, r.outputs.len());
-query!(opforge_asm_report_output, OpforgeAsmReport, report_ref, r,i => OpforgeOutputViewV2,
-    r.outputs.get(i).map(|(path,data)| OpforgeOutputViewV2 { path: path.as_ptr(), data: data.as_ptr(), len: data.len() }).unwrap_or_default());
+query!(opforge_asm_report_output, OpforgeAsmReport, report_ref, r,i => OpforgeOutputView,
+    r.outputs.get(i).map(|(path,data)| OpforgeOutputView { path: path.as_ptr(), data: data.as_ptr(), len: data.len() }).unwrap_or_default());
 query!(opforge_asm_report_symbol_count, OpforgeAsmReport, report_ref, r => usize, r.run.symbols.len());
-query!(opforge_asm_report_symbol, OpforgeAsmReport, report_ref, r,i => OpforgeSymbolViewV2,
-    r.run.symbols.get(i).map(|s| OpforgeSymbolViewV2 { name: s.name.as_ptr(), module_id: ptr(s.module.as_ref()), value: s.value, is_variable: s.variable.into(), is_public: s.public.into(), updated: s.updated.into() }).unwrap_or_default());
+query!(opforge_asm_report_symbol, OpforgeAsmReport, report_ref, r,i => OpforgeSymbolView,
+    r.run.symbols.get(i).map(|s| OpforgeSymbolView { name: s.name.as_ptr(), module_id: ptr(s.module.as_ref()), value: s.value, is_variable: s.variable.into(), is_public: s.public.into(), updated: s.updated.into() }).unwrap_or_default());
 query!(opforge_asm_report_dependency_count, OpforgeAsmReport, report_ref, r => usize, r.run.dependencies.len());
 query!(opforge_asm_report_dependency, OpforgeAsmReport, report_ref, r,i => *const c_char, ptr(r.run.dependencies.get(i)));
 query!(opforge_asm_report_trace_count, OpforgeAsmReport, report_ref, r => usize, r.run.traces.len());
-query!(opforge_asm_report_trace, OpforgeAsmReport, report_ref, r,i => OpforgeTraceViewV2,
-    r.run.traces.get(i).map(|(pass,line,trace)| OpforgeTraceViewV2 { trace, line: *line, pass: *pass }).unwrap_or_default());
+query!(opforge_asm_report_trace, OpforgeAsmReport, report_ref, r,i => OpforgeTraceView,
+    r.run.traces.get(i).map(|(pass,line,trace)| OpforgeTraceView { trace, line: *line, pass: *pass }).unwrap_or_default());
 query!(opforge_asm_report_lockstep, OpforgeAsmReport, report_ref, r => *const OpforgeLockstepReport, r.run.lockstep.as_ref().map_or(std::ptr::null(), std::ptr::from_ref));
 query!(opforge_prepared_error, OpforgePreparedAsmSession, prepared_asm_session_ref, p => *const OpforgeAsmReport, p.failure.as_ref().map_or(std::ptr::null(),std::ptr::from_ref));
 query!(opforge_prepared_root_path, OpforgePreparedAsmSession, metadata, m => *const c_char, m.path.as_ptr());
@@ -245,12 +245,12 @@ query!(opforge_prepared_file_line, OpforgePreparedAsmSession, metadata, m,i,j =>
 pub unsafe extern "C" fn opforge_prepared_origin(
     handle: *const OpforgePreparedAsmSession,
     index: usize,
-) -> OpforgeOriginViewV2 {
+) -> OpforgeOriginView {
     prepared_asm_session_ref(handle)
         .and_then(|p| {
             let o = p.prepared.as_ref()?.source_map().origins().get(index)?;
             let (file, unexpanded) = p.metadata.as_ref()?.origins.get(index)?;
-            Some(OpforgeOriginViewV2 {
+            Some(OpforgeOriginView {
                 file: ptr(file.as_ref()),
                 unexpanded: ptr(unexpanded.as_ref()),
                 line: o.line,
@@ -269,7 +269,7 @@ pub unsafe extern "C" fn opforge_prepared_origin(
 
 #[repr(C)]
 #[derive(Default)]
-pub struct OpforgeExpansionViewV2 {
+pub struct OpforgeExpansionView {
     pub definition: *const c_char,
     pub replacement: *const c_char,
     pub body_line: u32,
@@ -324,7 +324,7 @@ pub unsafe extern "C" fn opforge_prepared_preview_statements(
     })
 }
 query!(opforge_asm_report_expansion_count, OpforgeAsmReport, report_ref, r => usize, r.run.previews.len());
-query!(opforge_asm_report_expansion, OpforgeAsmReport, report_ref, r,i => OpforgeExpansionViewV2,
-    r.run.previews.get(i).map(|(def, text, line, bundled)| OpforgeExpansionViewV2 {
+query!(opforge_asm_report_expansion, OpforgeAsmReport, report_ref, r,i => OpforgeExpansionView,
+    r.run.previews.get(i).map(|(def, text, line, bundled)| OpforgeExpansionView {
         definition: def.as_ptr(), replacement: text.as_ptr(), body_line: *line, bundled: (*bundled).into()
     }).unwrap_or_default());

@@ -2,11 +2,10 @@
 mod release_ffi_support;
 
 use ffi::{
-    opforge_asm_assemble_file_with_request, opforge_asm_check_file_with_request,
-    opforge_asm_report_error_count, opforge_asm_report_free, opforge_asm_report_status,
-    opforge_asm_session_assemble, opforge_asm_session_check,
-    opforge_asm_session_create_with_request, opforge_asm_session_create_with_request_report,
-    opforge_asm_session_free, opforge_asm_session_prepare, opforge_diag_code_from_asm_report,
+    opforge_asm_assemble, opforge_asm_check, opforge_asm_report_error_count,
+    opforge_asm_report_free, opforge_asm_report_status, opforge_asm_session_assemble,
+    opforge_asm_session_check, opforge_asm_session_create, opforge_asm_session_free,
+    opforge_asm_session_prepare, opforge_diag_code_from_asm_report,
     opforge_diag_fixit_applicability_from_asm_report, opforge_diag_fixit_count_from_asm_report,
     opforge_diag_fixit_replacement_from_asm_report, opforge_diag_help_count_from_asm_report,
     opforge_diag_help_from_asm_report, opforge_prepared_asm_session_check,
@@ -47,13 +46,6 @@ fn invalid_utf8_ptr() -> *const c_char {
     c"\xFF".as_ptr()
 }
 
-fn empty_string_list() -> OpforgeStringList {
-    OpforgeStringList {
-        items: std::ptr::null(),
-        count: 0,
-    }
-}
-
 fn basic_request(
     root_path: *const c_char,
     output_base: *const c_char,
@@ -67,38 +59,22 @@ fn basic_request(
         value => value,
     };
     OpforgeAsmRequest {
+        struct_size: size_of::<OpforgeAsmRequest>(),
         source: OpforgeAsmSourceOptions {
             root_path,
             output_base,
-            defines: empty_string_list(),
-            include_paths: empty_string_list(),
-            module_paths: empty_string_list(),
-            pp_macro_depth: 0,
+            ..Default::default()
         },
         execution: OpforgeAsmExecutionOptions {
             execution_mode,
-            cpu_override: std::ptr::null(),
-            max_loop_iterations: 0,
-            opasm_package_path: std::ptr::null(),
+            ..Default::default()
         },
         output: OpforgeAsmOutputOptions {
             out_dir,
             emit_outputs,
             output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-            go_addr: std::ptr::null(),
-            bin_specs: empty_string_list(),
-            fill_byte: 0,
-            fill_byte_set: 0,
-            labels_file: std::ptr::null(),
             label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
-            dependency_output_path: std::ptr::null(),
-            dependency_append: 0,
-            dependency_make_phony: 0,
-            outfile_override: std::ptr::null(),
-            list_name_override: std::ptr::null(),
-            hex_name_override: std::ptr::null(),
-            header_title: std::ptr::null(),
-            no_outputs: 0,
+            ..Default::default()
         },
         diagnostics: OpforgeAsmDiagnosticsOptions {
             debug_conditionals: 0,
@@ -225,13 +201,10 @@ fn exported_header_matches_rust_abi_contract() {
          _Static_assert(offsetof(opforge_asm_output_options, labels_file) == {asm_output_options_labels_file_offset}, \"asm output options labels_file offset mismatch\");\n\
          _Static_assert(offsetof(opforge_asm_output_options, no_outputs) == {asm_output_options_no_outputs_offset}, \"asm output options no_outputs offset mismatch\");\n\
          /* Public high-level assembler entrypoints: keep this block aligned with opforge.h. */\n\
-         static void (*asm_request_init_fn)(opforge_asm_request *) = opforge_asm_request_init;\n\
-         static opforge_asm_report *(*assemble_with_request_fn)(const opforge_asm_request *) = opforge_asm_assemble_file_with_request;\n\
-         static opforge_asm_report *(*check_with_request_fn)(const opforge_asm_request *) = opforge_asm_check_file_with_request;\n\
-         static opforge_asm_report *(*assemble_memory_with_request_fn)(const opforge_asm_request *, const char *, const opforge_output_callbacks *) = opforge_asm_assemble_memory_with_request;\n\
-         static opforge_asm_report *(*check_memory_with_request_fn)(const opforge_asm_request *, const char *, const opforge_output_callbacks *) = opforge_asm_check_memory_with_request;\n\
-         static opforge_asm_session *(*asm_session_create_with_request_fn)(const opforge_asm_request *) = opforge_asm_session_create_with_request;\n\
-         static opforge_asm_report *(*asm_session_create_with_request_report_fn)(const opforge_asm_request *, opforge_asm_session **) = opforge_asm_session_create_with_request_report;\n\
+         static opforge_status (*asm_request_init_fn)(opforge_asm_request *, size_t) = opforge_asm_request_init;\n\
+         static opforge_asm_report *(*assemble_fn)(const opforge_asm_request *) = opforge_asm_assemble;\n\
+         static opforge_asm_report *(*check_fn)(const opforge_asm_request *) = opforge_asm_check;\n\
+         static opforge_asm_report *(*asm_session_create_fn)(const opforge_asm_request *, opforge_asm_session **) = opforge_asm_session_create;\n\
          static opforge_prepared_asm_session *(*asm_session_prepare_fn)(const opforge_asm_session *) = opforge_asm_session_prepare;\n\
          static opforge_asm_report *(*asm_session_assemble_fn)(const opforge_asm_session *) = opforge_asm_session_assemble;\n\
          static opforge_asm_report *(*asm_session_check_fn)(const opforge_asm_session *) = opforge_asm_session_check;\n\
@@ -319,7 +292,7 @@ fn exported_header_matches_rust_abi_contract() {
          static void (*opcore_expr_free_fn)(opforge_opcore_expr_report *) = opforge_opcore_expr_report_free;\n\
          static opforge_opcore_module_item_report *(*opcore_module_item_fn)(const char *, uint32_t) = opforge_opcore_process_module_item;\n\
          static void (*opcore_module_item_free_fn)(opforge_opcore_module_item_report *) = opforge_opcore_module_item_report_free;\n\
-         int main(void) {{ return asm_request_init_fn != 0 && assemble_with_request_fn != 0 && check_with_request_fn != 0 && assemble_memory_with_request_fn != 0 && check_memory_with_request_fn != 0 && asm_session_create_with_request_fn != 0 && asm_session_create_with_request_report_fn != 0 && asm_session_prepare_fn != 0 && asm_session_assemble_fn != 0 && asm_session_check_fn != 0 && prepared_asm_session_assemble_fn != 0 && prepared_asm_session_check_fn != 0 && asm_session_free_fn != 0 && prepared_asm_session_free_fn != 0 && diag_count_fn != 0 && diag_severity_fn != 0 && diag_line_fn != 0 && diag_col_start_fn != 0 && diag_col_end_fn != 0 && diag_message_fn != 0 && diag_code_fn != 0 && diag_file_fn != 0 && diag_related_span_count_fn != 0 && diag_related_span_file_fn != 0 && diag_related_span_line_fn != 0 && diag_related_span_col_start_fn != 0 && diag_related_span_col_end_fn != 0 && diag_related_span_label_fn != 0 && diag_related_span_is_primary_fn != 0 && diag_note_count_fn != 0 && diag_note_fn != 0 && diag_help_count_fn != 0 && diag_help_fn != 0 && diag_fixit_count_fn != 0 && diag_fixit_file_fn != 0 && diag_fixit_line_fn != 0 && diag_fixit_col_start_fn != 0 && diag_fixit_col_end_fn != 0 && diag_fixit_replacement_fn != 0 && diag_fixit_applicability_fn != 0 && registry_default_fn != 0 && registry_cpu_count_fn != 0 && registry_cpu_id_fn != 0 && registry_cpu_view_fn != 0 && registry_cpu_view_family_fn != 0 && registry_cpu_view_mnemonic_count_fn != 0 && registry_cpu_view_mnemonic_fn != 0 && registry_free_fn != 0 && registry_cpu_view_free_fn != 0 && opcore_tokenize_fn != 0 && opcore_tokenize_status_fn != 0 && opcore_tokenize_count_fn != 0 && opcore_tokenize_kind_fn != 0 && opcore_tokenize_text_fn != 0 && opcore_tokenize_line_fn != 0 && opcore_tokenize_col_start_fn != 0 && opcore_tokenize_col_end_fn != 0 && opcore_tokenize_error_message_fn != 0 && opcore_tokenize_error_line_fn != 0 && opcore_tokenize_error_col_start_fn != 0 && opcore_tokenize_error_col_end_fn != 0 && opcore_tokenize_free_fn != 0 && opasm_tokenize_fn != 0 && opasm_tokenize_status_fn != 0 && opasm_tokenize_count_fn != 0 && opasm_tokenize_kind_fn != 0 && opasm_tokenize_text_fn != 0 && opasm_tokenize_line_fn != 0 && opasm_tokenize_col_start_fn != 0 && opasm_tokenize_col_end_fn != 0 && opasm_tokenize_error_message_fn != 0 && opasm_tokenize_error_line_fn != 0 && opasm_tokenize_error_col_start_fn != 0 && opasm_tokenize_error_col_end_fn != 0 && opasm_tokenize_free_fn != 0 && opasm_parse_fn != 0 && opasm_parse_free_fn != 0 && opasm_process_fn != 0 && opasm_process_trace_fn != 0 && processing_trace_count_fn != 0 && processing_trace_text_fn != 0 && processing_trace_free_fn != 0 && opasm_process_lockstep_fn != 0 && lockstep_match_count_fn != 0 && lockstep_divergence_count_fn != 0 && lockstep_match_stage_fn != 0 && lockstep_match_request_fn != 0 && lockstep_divergence_reason_fn != 0 && lockstep_report_free_fn != 0 && opasm_process_free_fn != 0 && opcore_expr_fn != 0 && opcore_expr_free_fn != 0 && opcore_module_item_fn != 0 && opcore_module_item_free_fn != 0 ? 0 : 1; }}\n",
+         int main(void) {{ return asm_request_init_fn != 0 && assemble_fn != 0 && check_fn != 0 && asm_session_create_fn != 0 && asm_session_prepare_fn != 0 && asm_session_assemble_fn != 0 && asm_session_check_fn != 0 && prepared_asm_session_assemble_fn != 0 && prepared_asm_session_check_fn != 0 && asm_session_free_fn != 0 && prepared_asm_session_free_fn != 0 && diag_count_fn != 0 && diag_severity_fn != 0 && diag_line_fn != 0 && diag_col_start_fn != 0 && diag_col_end_fn != 0 && diag_message_fn != 0 && diag_code_fn != 0 && diag_file_fn != 0 && diag_related_span_count_fn != 0 && diag_related_span_file_fn != 0 && diag_related_span_line_fn != 0 && diag_related_span_col_start_fn != 0 && diag_related_span_col_end_fn != 0 && diag_related_span_label_fn != 0 && diag_related_span_is_primary_fn != 0 && diag_note_count_fn != 0 && diag_note_fn != 0 && diag_help_count_fn != 0 && diag_help_fn != 0 && diag_fixit_count_fn != 0 && diag_fixit_file_fn != 0 && diag_fixit_line_fn != 0 && diag_fixit_col_start_fn != 0 && diag_fixit_col_end_fn != 0 && diag_fixit_replacement_fn != 0 && diag_fixit_applicability_fn != 0 && registry_default_fn != 0 && registry_cpu_count_fn != 0 && registry_cpu_id_fn != 0 && registry_cpu_view_fn != 0 && registry_cpu_view_family_fn != 0 && registry_cpu_view_mnemonic_count_fn != 0 && registry_cpu_view_mnemonic_fn != 0 && registry_free_fn != 0 && registry_cpu_view_free_fn != 0 && opcore_tokenize_fn != 0 && opcore_tokenize_status_fn != 0 && opcore_tokenize_count_fn != 0 && opcore_tokenize_kind_fn != 0 && opcore_tokenize_text_fn != 0 && opcore_tokenize_line_fn != 0 && opcore_tokenize_col_start_fn != 0 && opcore_tokenize_col_end_fn != 0 && opcore_tokenize_error_message_fn != 0 && opcore_tokenize_error_line_fn != 0 && opcore_tokenize_error_col_start_fn != 0 && opcore_tokenize_error_col_end_fn != 0 && opcore_tokenize_free_fn != 0 && opasm_tokenize_fn != 0 && opasm_tokenize_status_fn != 0 && opasm_tokenize_count_fn != 0 && opasm_tokenize_kind_fn != 0 && opasm_tokenize_text_fn != 0 && opasm_tokenize_line_fn != 0 && opasm_tokenize_col_start_fn != 0 && opasm_tokenize_col_end_fn != 0 && opasm_tokenize_error_message_fn != 0 && opasm_tokenize_error_line_fn != 0 && opasm_tokenize_error_col_start_fn != 0 && opasm_tokenize_error_col_end_fn != 0 && opasm_tokenize_free_fn != 0 && opasm_parse_fn != 0 && opasm_parse_free_fn != 0 && opasm_process_fn != 0 && opasm_process_trace_fn != 0 && processing_trace_count_fn != 0 && processing_trace_text_fn != 0 && processing_trace_free_fn != 0 && opasm_process_lockstep_fn != 0 && lockstep_match_count_fn != 0 && lockstep_divergence_count_fn != 0 && lockstep_match_stage_fn != 0 && lockstep_match_request_fn != 0 && lockstep_divergence_reason_fn != 0 && lockstep_report_free_fn != 0 && opasm_process_free_fn != 0 && opcore_expr_fn != 0 && opcore_expr_free_fn != 0 && opcore_module_item_fn != 0 && opcore_module_item_free_fn != 0 ? 0 : 1; }}\n",
         mode_rust = OPFORGE_EXECUTION_MODE_RUST,
         mode_vm = OPFORGE_EXECUTION_MODE_VM,
         mode_lockstep_rust = OPFORGE_EXECUTION_MODE_LOCKSTEP_RUST,
@@ -371,18 +344,62 @@ fn exported_header_matches_rust_abi_contract() {
         }};
     }
     layout!(
-        "opforge_asm_request_v2",
-        ffi::OpforgeAsmRequestV2,
-        base,
+        "opforge_asm_request",
+        ffi::OpforgeAsmRequest,
+        struct_size,
+        source,
+        execution,
+        output,
+        diagnostics
+    );
+    layout!(
+        "opforge_asm_source_options",
+        ffi::OpforgeAsmSourceOptions,
+        root_path,
+        output_base,
+        defines,
+        include_paths,
+        module_paths,
+        pp_macro_depth,
         syntax,
         syntax_aliases,
+        text,
+        provider,
+        user_data
+    );
+    layout!(
+        "opforge_asm_execution_options",
+        ffi::OpforgeAsmExecutionOptions,
+        execution_mode,
+        cpu_override,
+        max_loop_iterations,
+        opasm_package_path,
+        disable_runtime_traces
+    );
+    layout!(
+        "opforge_asm_output_options",
+        ffi::OpforgeAsmOutputOptions,
+        out_dir,
+        emit_outputs,
+        output_format,
+        go_addr,
+        bin_specs,
+        fill_byte,
+        fill_byte_set,
+        labels_file,
+        label_output_format,
+        dependency_output_path,
+        dependency_append,
+        dependency_make_phony,
+        outfile_override,
+        list_name_override,
+        hex_name_override,
         srec_name_override,
         hunk_name_override,
         hunk_object_name_override,
-        disable_runtime_traces,
-        source,
-        source_user_data,
-        outputs,
+        header_title,
+        no_outputs,
+        callbacks,
         capture_outputs
     );
     layout!(
@@ -400,15 +417,15 @@ fn exported_header_matches_rust_abi_contract() {
         user_data
     );
     layout!(
-        "opforge_output_view_v2",
-        ffi::OpforgeOutputViewV2,
+        "opforge_output_view",
+        ffi::OpforgeOutputView,
         path,
         data,
         len
     );
     layout!(
-        "opforge_symbol_view_v2",
-        ffi::OpforgeSymbolViewV2,
+        "opforge_symbol_view",
+        ffi::OpforgeSymbolView,
         name,
         module_id,
         value,
@@ -417,8 +434,8 @@ fn exported_header_matches_rust_abi_contract() {
         updated
     );
     layout!(
-        "opforge_origin_view_v2",
-        ffi::OpforgeOriginViewV2,
+        "opforge_origin_view",
+        ffi::OpforgeOriginView,
         file,
         unexpanded,
         line,
@@ -429,15 +446,15 @@ fn exported_header_matches_rust_abi_contract() {
         caller_relative
     );
     layout!(
-        "opforge_trace_view_v2",
-        ffi::OpforgeTraceViewV2,
+        "opforge_trace_view",
+        ffi::OpforgeTraceView,
         trace,
         line,
         pass
     );
     layout!(
-        "opforge_formatter_config_v1",
-        ffi::OpforgeFormatterConfigV1,
+        "opforge_formatter_config",
+        ffi::OpforgeFormatterConfig,
         struct_size,
         preserve_line_endings,
         preserve_final_newline,
@@ -457,8 +474,8 @@ fn exported_header_matches_rust_abi_contract() {
         constant_label_case
     );
     layout!(
-        "opforge_expansion_view_v2",
-        ffi::OpforgeExpansionViewV2,
+        "opforge_expansion_view",
+        ffi::OpforgeExpansionView,
         definition,
         replacement,
         body_line,
@@ -484,10 +501,10 @@ fn exported_release_ffi_library_exposes_full_header_symbol_surface() {
     let symbol_names = header_function_names_from_shipped_header();
     // Pointer-returning declarations used to be skipped by the header scanner.
     for name in [
-        "opforge_asm_assemble_v2",
+        "opforge_asm_assemble",
         "opforge_asm_report_message",
         "opforge_asm_report_output",
-        "opforge_formatter_format_source_v1",
+        "opforge_formatter_format_source",
     ] {
         assert!(
             symbol_names.iter().any(|s| s == name),
@@ -562,7 +579,7 @@ fn exported_boundary_assembles_with_scalar_execution_mode() {
         1,
     );
 
-    let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+    let report = unsafe { opforge_asm_assemble(&request) };
     assert!(!report.is_null());
     assert_eq!(
         unsafe { opforge_asm_report_status(report) },
@@ -622,6 +639,7 @@ fn exported_grouped_request_session_path_supports_richer_config_surface() {
     let module_ptrs: Vec<*const c_char> = module_storage.iter().map(|item| item.as_ptr()).collect();
 
     let request = OpforgeAsmRequest {
+        struct_size: size_of::<OpforgeAsmRequest>(),
         source: OpforgeAsmSourceOptions {
             root_path: root.as_ptr(),
             output_base: input_base.as_ptr(),
@@ -638,34 +656,23 @@ fn exported_grouped_request_session_path_supports_richer_config_surface() {
                 count: module_ptrs.len(),
             },
             pp_macro_depth: 64,
+            ..Default::default()
         },
         execution: OpforgeAsmExecutionOptions {
             execution_mode: OPFORGE_EXECUTION_MODE_VM,
             cpu_override: cpu_override.as_ptr(),
             max_loop_iterations: 123,
-            opasm_package_path: std::ptr::null(),
+            ..Default::default()
         },
         output: OpforgeAsmOutputOptions {
             out_dir: out_dir_c.as_ptr(),
             emit_outputs: OPFORGE_DEFAULT_OUTPUTS_ENABLE,
             output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-            go_addr: std::ptr::null(),
-            bin_specs: OpforgeStringList {
-                items: std::ptr::null(),
-                count: 0,
-            },
-            fill_byte: 0,
-            fill_byte_set: 0,
             labels_file: labels_path_c.as_ptr(),
             label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_VICE,
             dependency_output_path: deps_path_c.as_ptr(),
-            dependency_append: 0,
-            dependency_make_phony: 0,
-            outfile_override: std::ptr::null(),
-            list_name_override: std::ptr::null(),
-            hex_name_override: std::ptr::null(),
             header_title: header_title.as_ptr(),
-            no_outputs: 0,
+            ..Default::default()
         },
         diagnostics: OpforgeAsmDiagnosticsOptions {
             debug_conditionals: 1,
@@ -673,7 +680,13 @@ fn exported_grouped_request_session_path_supports_richer_config_surface() {
         },
     };
 
-    let session = unsafe { opforge_asm_session_create_with_request(&request) };
+    let mut session = std::ptr::null_mut();
+    let creation = unsafe { opforge_asm_session_create(&request, &mut session) };
+    assert_eq!(
+        unsafe { opforge_asm_report_status(creation) },
+        OpforgeStatus::Ok
+    );
+    unsafe { opforge_asm_report_free(creation) };
     assert!(!session.is_null());
     let report = unsafe { opforge_asm_session_assemble(session) };
     assert!(!report.is_null());
@@ -702,7 +715,14 @@ fn exported_grouped_request_session_path_supports_richer_config_surface() {
 
 #[test]
 fn exported_grouped_request_session_create_returns_null_on_invalid_request() {
-    assert!(unsafe { opforge_asm_session_create_with_request(std::ptr::null()) }.is_null());
+    let mut session = std::ptr::null_mut();
+    let report = unsafe { opforge_asm_session_create(std::ptr::null(), &mut session) };
+    assert_eq!(
+        unsafe { opforge_asm_report_status(report) },
+        OpforgeStatus::InvalidRequest
+    );
+    assert!(session.is_null());
+    unsafe { opforge_asm_report_free(report) };
 
     let request = basic_request(
         std::ptr::null(),
@@ -711,15 +731,20 @@ fn exported_grouped_request_session_create_returns_null_on_invalid_request() {
         OPFORGE_EXECUTION_MODE_VM,
         0,
     );
-    let session = unsafe { opforge_asm_session_create_with_request(&request) };
+    let mut session = std::ptr::null_mut();
+    let creation = unsafe { opforge_asm_session_create(&request, &mut session) };
+    assert_eq!(
+        unsafe { opforge_asm_report_status(creation) },
+        OpforgeStatus::InvalidRequest
+    );
+    unsafe { opforge_asm_report_free(creation) };
     assert!(session.is_null());
 }
 
 #[test]
 fn exported_grouped_request_session_create_report_exposes_failures_and_success() {
     let mut session = std::ptr::null_mut();
-    let report =
-        unsafe { opforge_asm_session_create_with_request_report(std::ptr::null(), &mut session) };
+    let report = unsafe { opforge_asm_session_create(std::ptr::null(), &mut session) };
     assert!(!report.is_null());
     assert!(session.is_null());
     assert_eq!(
@@ -744,7 +769,7 @@ fn exported_grouped_request_session_create_report_exposes_failures_and_success()
     );
 
     let mut session = std::ptr::null_mut();
-    let report = unsafe { opforge_asm_session_create_with_request_report(&request, &mut session) };
+    let report = unsafe { opforge_asm_session_create(&request, &mut session) };
     assert!(!report.is_null());
     assert!(!session.is_null());
     assert_eq!(
@@ -796,50 +821,21 @@ fn exported_grouped_request_path_exposes_rich_diagnostics() {
     let cpu_override = CString::new("8085").expect("cpu override cstr");
 
     let request = OpforgeAsmRequest {
+        struct_size: size_of::<OpforgeAsmRequest>(),
         source: OpforgeAsmSourceOptions {
             root_path: root.as_ptr(),
             output_base: input_base.as_ptr(),
-            defines: OpforgeStringList {
-                items: std::ptr::null(),
-                count: 0,
-            },
-            include_paths: OpforgeStringList {
-                items: std::ptr::null(),
-                count: 0,
-            },
-            module_paths: OpforgeStringList {
-                items: std::ptr::null(),
-                count: 0,
-            },
-            pp_macro_depth: 0,
+            ..Default::default()
         },
         execution: OpforgeAsmExecutionOptions {
             execution_mode: OPFORGE_EXECUTION_MODE_VM,
             cpu_override: cpu_override.as_ptr(),
-            max_loop_iterations: 0,
-            opasm_package_path: std::ptr::null(),
+            ..Default::default()
         },
         output: OpforgeAsmOutputOptions {
-            out_dir: std::ptr::null(),
-            emit_outputs: 0,
             output_format: OPFORGE_OUTPUT_FORMAT_TEXT,
-            go_addr: std::ptr::null(),
-            bin_specs: OpforgeStringList {
-                items: std::ptr::null(),
-                count: 0,
-            },
-            fill_byte: 0,
-            fill_byte_set: 0,
-            labels_file: std::ptr::null(),
             label_output_format: OPFORGE_LABEL_OUTPUT_FORMAT_VICE,
-            dependency_output_path: std::ptr::null(),
-            dependency_append: 0,
-            dependency_make_phony: 0,
-            outfile_override: std::ptr::null(),
-            list_name_override: std::ptr::null(),
-            hex_name_override: std::ptr::null(),
-            header_title: std::ptr::null(),
-            no_outputs: 0,
+            ..Default::default()
         },
         diagnostics: OpforgeAsmDiagnosticsOptions {
             debug_conditionals: 1,
@@ -847,7 +843,7 @@ fn exported_grouped_request_path_exposes_rich_diagnostics() {
         },
     };
 
-    let report = unsafe { opforge_asm_assemble_file_with_request(&request) };
+    let report = unsafe { opforge_asm_assemble(&request) };
     assert!(!report.is_null());
     assert_eq!(
         unsafe { opforge_asm_report_status(report) },
@@ -888,7 +884,7 @@ fn exported_grouped_request_path_exposes_rich_diagnostics() {
 
 #[test]
 fn exported_boundary_rejects_invalid_requests() {
-    let null_request = unsafe { opforge_asm_assemble_file_with_request(std::ptr::null()) };
+    let null_request = unsafe { opforge_asm_assemble(std::ptr::null()) };
     assert!(!null_request.is_null());
     assert_eq!(
         unsafe { opforge_asm_report_status(null_request) },
@@ -901,7 +897,7 @@ fn exported_boundary_rejects_invalid_requests() {
     assert!(null_request_message.contains("request"));
     unsafe { opforge_asm_report_free(null_request) };
 
-    let null_check_request = unsafe { opforge_asm_check_file_with_request(std::ptr::null()) };
+    let null_check_request = unsafe { opforge_asm_check(std::ptr::null()) };
     assert!(!null_check_request.is_null());
     assert_eq!(
         unsafe { opforge_asm_report_status(null_check_request) },
@@ -916,7 +912,7 @@ fn exported_boundary_rejects_invalid_requests() {
         OPFORGE_EXECUTION_MODE_VM,
         0,
     );
-    let null_root = unsafe { opforge_asm_assemble_file_with_request(&null_root_request) };
+    let null_root = unsafe { opforge_asm_assemble(&null_root_request) };
     assert!(!null_root.is_null());
     assert_eq!(
         unsafe { opforge_asm_report_status(null_root) },
@@ -935,7 +931,7 @@ fn exported_boundary_rejects_invalid_requests() {
         OPFORGE_EXECUTION_MODE_VM,
         0,
     );
-    let invalid_utf8 = unsafe { opforge_asm_assemble_file_with_request(&invalid_utf8_request) };
+    let invalid_utf8 = unsafe { opforge_asm_assemble(&invalid_utf8_request) };
     assert!(!invalid_utf8.is_null());
     assert_eq!(
         unsafe { opforge_asm_report_status(invalid_utf8) },
@@ -954,7 +950,7 @@ fn exported_boundary_rejects_invalid_requests() {
     let root = CString::new(source_path.to_string_lossy().as_bytes()).expect("root cstr");
     let invalid_mode_request =
         basic_request(root.as_ptr(), std::ptr::null(), std::ptr::null(), 99, 0);
-    let invalid_mode = unsafe { opforge_asm_assemble_file_with_request(&invalid_mode_request) };
+    let invalid_mode = unsafe { opforge_asm_assemble(&invalid_mode_request) };
     assert!(!invalid_mode.is_null());
     assert_eq!(
         unsafe { opforge_asm_report_status(invalid_mode) },

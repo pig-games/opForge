@@ -102,16 +102,20 @@ static void verify(const opforge_asm_report *r) {
     for (i = 0; i < opforge_asm_report_dependency_count(r); ++i)
         if (strstr(opforge_asm_report_dependency(r, i), "raw.dat")) found |= 1;
     for (i = 0; i < opforge_asm_report_symbol_count(r); ++i) {
-        opforge_symbol_view_v2 s = opforge_asm_report_symbol(r, i);
+        opforge_symbol_view s = opforge_asm_report_symbol(r, i);
         if (strstr(s.name, "VALUE") && s.value == 5 && s.is_public) found |= 2;
     }
     for (i = 0; i < opforge_asm_report_output_count(r); ++i) {
-        opforge_output_view_v2 file = opforge_asm_report_output(r, i);
+        opforge_output_view file = opforge_asm_report_output(r, i);
         if (strstr(file.path, "image.bin") && file.len == sizeof expected &&
             !memcmp(file.data, expected, file.len)) found |= 4;
         if (strstr(file.path, "listing.lst")) found |= 8;
         if (strstr(file.path, "image.hex")) found |= 16;
-        if (strstr(file.path, "symbols.lbl")) found |= 32;
+        if (strstr(file.path, "symbols.lbl")) {
+            static const char prefix[] = "{\"labels\":[";
+            assert(file.len >= sizeof prefix - 1 && !memcmp(file.data, prefix, sizeof prefix - 1));
+            found |= 32;
+        }
         if (strstr(file.path, "image.d")) found |= 64;
     }
     assert(found == 127);
@@ -127,33 +131,41 @@ int main(void) {
     host h = {0};
     const char *bins[] = {"image.bin"};
     opforge_output_callbacks sink = {NULL, write_file, &h};
-    opforge_asm_request_v2 q;
+    opforge_asm_request q;
     opforge_asm_session *s = NULL;
     opforge_prepared_asm_session *p;
     opforge_asm_report *r, *saved;
     size_t before;
-    opforge_asm_request_v2_init(&q);
-    q.base.source.root_path = files[0];
-    q.base.execution.cpu_override = "6502";
-    q.base.output.bin_specs.items = bins;
-    q.base.output.bin_specs.count = 1;
-    q.base.output.list_name_override = "listing.lst";
-    q.base.output.hex_name_override = "image.hex";
-    q.base.output.labels_file = "symbols.lbl";
-    q.base.output.dependency_output_path = "image.d";
-    q.base.output.dependency_make_phony = 1;
-    q.source = source;
-    q.source_user_data = &h;
-    q.outputs = &sink;
-    q.capture_outputs = 1;
-    saved = opforge_asm_assemble_v2(&q);
+    if (opforge_asm_request_init(&q, sizeof(q)) != OPFORGE_STATUS_OK) return 1;
+    assert(OPFORGE_ABI_VERSION == 1 && q.struct_size == sizeof(q));
+    assert(opforge_asm_request_init(&q, sizeof(q) - 1) == OPFORGE_STATUS_INVALID_REQUEST);
+    assert(opforge_asm_request_init(NULL, sizeof(q)) == OPFORGE_STATUS_INVALID_REQUEST);
+    q.struct_size--;
+    failed(opforge_asm_assemble(&q));
+    q.struct_size++;
+    q.source.root_path = files[0];
+    q.execution.cpu_override = "6502";
+    q.output.bin_specs.items = bins;
+    q.output.bin_specs.count = 1;
+    q.output.list_name_override = "listing.lst";
+    q.output.hex_name_override = "image.hex";
+    q.output.labels_file = "symbols.lbl";
+    q.output.label_output_format = OPFORGE_LABEL_OUTPUT_FORMAT_NATIVE;
+    q.output.output_format = OPFORGE_OUTPUT_FORMAT_JSON;
+    q.output.dependency_output_path = "image.d";
+    q.output.dependency_make_phony = 1;
+    q.source.provider = source;
+    q.source.user_data = &h;
+    q.output.callbacks = &sink;
+    q.output.capture_outputs = 1;
+    saved = opforge_asm_assemble(&q);
     verify(saved);
     assert(h.writes == 5);
-    r = opforge_asm_check_v2(&q);
+    r = opforge_asm_check(&q);
     ok(r);
     assert(!opforge_asm_report_output_count(r) && h.writes == 5);
     opforge_asm_report_free(r);
-    r = opforge_asm_session_create_v2(&q, &s);
+    r = opforge_asm_session_create(&q, &s);
     ok(r);
     opforge_asm_report_free(r);
     sink.write_file = NULL; /* The session owns its callback table copy. */
@@ -185,11 +197,14 @@ int main(void) {
     verify(saved);
     opforge_asm_report_free(saved);
 
-    failed(opforge_asm_assemble_v2(&q)); /* missing write callback */
+    failed(opforge_asm_assemble(&q)); /* missing write callback */
     sink.write_file = write_file;
     before = h.writes;
+    q.execution.opasm_package_path = "missing.opasm";
+    failed(opforge_asm_assemble(&q));
+    q.execution.opasm_package_path = NULL;
     h.bad_source = 1;
-    r = opforge_asm_assemble_v2(&q);
+    r = opforge_asm_assemble(&q);
     assert(opforge_diag_count_from_asm_report(r) > 0);
     assert(opforge_diag_severity_from_asm_report(r, 0) == OPFORGE_DIAGNOSTIC_ERROR);
     assert(opforge_diag_code_from_asm_report(r, 0) && opforge_diag_line_from_asm_report(r, 0) == 2);
@@ -198,8 +213,8 @@ int main(void) {
     failed(r);
     h.bad_source = 0;
     h.fail_read = 1;
-    failed(opforge_asm_assemble_v2(&q));
-    r = opforge_asm_session_create_v2(&q, &s);
+    failed(opforge_asm_assemble(&q));
+    r = opforge_asm_session_create(&q, &s);
     ok(r);
     opforge_asm_report_free(r);
     p = opforge_asm_session_prepare(s);
@@ -208,35 +223,35 @@ int main(void) {
     opforge_asm_session_free(s);
     h.fail_read = 0;
     h.malformed = 1;
-    failed(opforge_asm_assemble_v2(&q));
+    failed(opforge_asm_assemble(&q));
     h.malformed = 0;
-    q.base.output.no_outputs = 1;
-    q.disable_runtime_traces = 1;
-    r = opforge_asm_assemble_v2(&q);
+    q.output.no_outputs = 1;
+    q.execution.disable_runtime_traces = 1;
+    r = opforge_asm_assemble(&q);
     ok(r);
     assert(!opforge_asm_report_trace_count(r) && !opforge_asm_report_output_count(r));
     opforge_asm_report_free(r);
     assert(h.writes == before && h.reads > 0);
-    q.base.execution.execution_mode = OPFORGE_EXECUTION_MODE_LOCKSTEP_VM;
-    q.disable_runtime_traces = 0;
-    r = opforge_asm_check_v2(&q);
+    q.execution.execution_mode = OPFORGE_EXECUTION_MODE_LOCKSTEP_VM;
+    q.execution.disable_runtime_traces = 0;
+    r = opforge_asm_check(&q);
     ok(r);
     assert(opforge_asm_report_lockstep_match_count(r) > 0);
     assert(opforge_lockstep_report_match_request_text(opforge_asm_report_lockstep(r), 0));
     opforge_asm_report_free(r);
     h.preview = 1;
-    opforge_asm_request_v2_init(&q);
-    q.base.source.root_path = files[0];
-    q.base.execution.cpu_override = "68000";
-    q.base.output.emit_outputs = OPFORGE_DEFAULT_OUTPUTS_DISABLE;
-    q.syntax = OPFORGE_SYNTAX_MOT;
-    q.hunk_object_name_override = "answer.o";
-    q.source = source;
-    q.source_user_data = &h;
-    q.outputs = &sink;
-    q.capture_outputs = 1;
-    q.base.execution.execution_mode = OPFORGE_EXECUTION_MODE_VM;
-    r = opforge_asm_session_create_v2(&q, &s);
+    if (opforge_asm_request_init(&q, sizeof(q)) != OPFORGE_STATUS_OK) return 1;
+    q.source.root_path = files[0];
+    q.execution.cpu_override = "68000";
+    q.output.emit_outputs = OPFORGE_DEFAULT_OUTPUTS_DISABLE;
+    q.source.syntax = OPFORGE_SYNTAX_MOT;
+    q.output.hunk_object_name_override = "answer.o";
+    q.source.provider = source;
+    q.source.user_data = &h;
+    q.output.callbacks = &sink;
+    q.output.capture_outputs = 1;
+    q.execution.execution_mode = OPFORGE_EXECUTION_MODE_VM;
+    r = opforge_asm_session_create(&q, &s);
     ok(r);
     opforge_asm_report_free(r);
     p = opforge_asm_session_prepare(s);
@@ -259,14 +274,14 @@ int main(void) {
     }
     opforge_prepared_asm_session_free(p);
     opforge_asm_session_free(s);
-    q.syntax = 99;
-    failed(opforge_asm_session_create_v2(&q, &s));
+    q.source.syntax = 99;
+    failed(opforge_asm_session_create(&q, &s));
     assert(!s);
-    q.syntax = OPFORGE_SYNTAX_OPFORGE;
-    q.syntax_aliases.count = SIZE_MAX;
-    q.syntax_aliases.items = bins;
-    failed(opforge_asm_assemble_v2(&q));
-    failed(opforge_asm_check_v2(NULL));
+    q.source.syntax = OPFORGE_SYNTAX_OPFORGE;
+    q.source.syntax_aliases.count = SIZE_MAX;
+    q.source.syntax_aliases.items = bins;
+    failed(opforge_asm_assemble(&q));
+    failed(opforge_asm_check(NULL));
     {
         opforge_opasm_process_config cfg = {" lda #1", 1, OPFORGE_EXECUTION_MODE_VM, "6502", NULL};
         opforge_opasm_tokenize_report *tokens = opforge_opasm_tokenize_with_config(&cfg);
@@ -277,16 +292,16 @@ int main(void) {
         opforge_opasm_parse_report_free(parsed);
     }
     {
-        opforge_formatter_config_v1 config;
-        opforge_service_report_v1 *service;
-        assert(opforge_formatter_config_init_v1(&config) == OPFORGE_STATUS_OK);
+        opforge_formatter_config config;
+        opforge_service_report *service;
+        assert(opforge_formatter_config_init(&config, sizeof(config)) == OPFORGE_STATUS_OK);
         config.mnemonic_case = 1;
-        service = opforge_formatter_format_source_v1("    lda #1\n", &config);
-        assert(service && strstr(opforge_service_report_text_v1(service), "LDA"));
-        opforge_service_report_free_v1(service);
-        service = opforge_registry_resolve_target_v1("6502");
-        assert(service && !strcmp(opforge_service_report_text_v1(service), "m6502"));
-        opforge_service_report_free_v1(service);
+        service = opforge_formatter_format_source("    lda #1\n", &config);
+        assert(service && strstr(opforge_service_report_text(service), "LDA"));
+        opforge_service_report_free(service);
+        service = opforge_registry_resolve_target("6502");
+        assert(service && !strcmp(opforge_service_report_text(service), "m6502"));
+        opforge_service_report_free(service);
     }
     return 0;
 }

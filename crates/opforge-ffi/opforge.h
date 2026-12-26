@@ -6,12 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define OPFORGE_ABI_VERSION 1
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /*
- * This header is maintained manually alongside crates/opforge-ffi/src/lib.rs.
+ * This header is maintained manually alongside crates/opforge-ffi/src/.
  * Update it in the same change as any ABI adjustment and keep
  * crates/opforge-ffi/tests/abi_contract.rs green to catch contract drift.
  */
@@ -31,6 +33,8 @@ enum {
     OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT = 0,
     OPFORGE_LABEL_OUTPUT_FORMAT_VICE = 1,
     OPFORGE_LABEL_OUTPUT_FORMAT_CTAGS = 2,
+    /* Plain name/value labels or JSON with OPFORGE_OUTPUT_FORMAT_JSON. */
+    OPFORGE_LABEL_OUTPUT_FORMAT_NATIVE = 3,
 };
 
 typedef enum opforge_status {
@@ -118,74 +122,6 @@ typedef struct opforge_string_list {
     size_t count;
 } opforge_string_list;
 
-typedef struct opforge_asm_source_options {
-    const char *root_path;
-    const char *output_base;
-    opforge_string_list defines;
-    /* For in-memory entry points, these remain filesystem-backed dependency roots. */
-    opforge_string_list include_paths;
-    /* For in-memory entry points, these remain filesystem-backed dependency roots. */
-    opforge_string_list module_paths;
-    size_t pp_macro_depth;
-} opforge_asm_source_options;
-
-typedef struct opforge_asm_execution_options {
-    uint32_t execution_mode;
-    const char *cpu_override;
-    uint32_t max_loop_iterations;
-    const char *opasm_package_path;
-} opforge_asm_execution_options;
-
-typedef struct opforge_asm_output_options {
-    const char *out_dir;
-    /* One of OPFORGE_DEFAULT_OUTPUTS_*; zero keeps the stable Rust facade default. */
-    uint8_t emit_outputs;
-    uint32_t output_format;
-    const char *go_addr;
-    opforge_string_list bin_specs;
-    uint8_t fill_byte;
-    uint8_t fill_byte_set;
-    const char *labels_file;
-    uint32_t label_output_format;
-    const char *dependency_output_path;
-    uint8_t dependency_append;
-    uint8_t dependency_make_phony;
-    const char *outfile_override;
-    const char *list_name_override;
-    const char *hex_name_override;
-    const char *header_title;
-    uint8_t no_outputs;
-} opforge_asm_output_options;
-
-typedef struct opforge_asm_diagnostics_options {
-    uint8_t debug_conditionals;
-    size_t tab_size;
-} opforge_asm_diagnostics_options;
-
-typedef struct opforge_asm_request {
-    opforge_asm_source_options source;
-    opforge_asm_execution_options execution;
-    opforge_asm_output_options output;
-    opforge_asm_diagnostics_options diagnostics;
-} opforge_asm_request;
-
-/* Initialize a request with stable Rust facade defaults before overriding fields. */
-void opforge_asm_request_init(opforge_asm_request *request);
-
-typedef struct opforge_asm_report opforge_asm_report;
-typedef struct opforge_asm_session opforge_asm_session;
-typedef struct opforge_prepared_asm_session opforge_prepared_asm_session;
-typedef struct opforge_opcore_tokenize_report opforge_opcore_tokenize_report;
-typedef struct opforge_opasm_tokenize_report opforge_opasm_tokenize_report;
-typedef struct opforge_opasm_parse_report opforge_opasm_parse_report;
-typedef struct opforge_opasm_process_report opforge_opasm_process_report;
-typedef struct opforge_processing_trace opforge_processing_trace;
-typedef struct opforge_lockstep_report opforge_lockstep_report;
-typedef struct opforge_registry opforge_registry;
-typedef struct opforge_registry_cpu_view opforge_registry_cpu_view;
-typedef struct opforge_opcore_expr_report opforge_opcore_expr_report;
-typedef struct opforge_opcore_module_item_report opforge_opcore_module_item_report;
-
 typedef uint8_t (*opforge_create_dir_callback)(const char *path, void *user_data);
 typedef uint8_t (*opforge_write_file_callback)(
     const char *path,
@@ -201,8 +137,6 @@ typedef struct opforge_output_callbacks {
 } opforge_output_callbacks;
 
 /*
- * Desktop assembly ABI v2. Both request layouts are frozen. Initialize v2 with
- * opforge_asm_request_v2_init (or zero-fill) and set base.source.root_path.
  * Strings are NUL-terminated UTF-8. List counts are element counts. All inputs
  * must remain valid through the call. Session creation copies options, lists and
  * callback tables. Keep callback functions and user_data alive through the last
@@ -249,25 +183,90 @@ typedef uint32_t (*opforge_source_callback)(
     uint32_t operation, const char *path, opforge_source_reply *reply, void *user_data
 );
 
-typedef struct opforge_asm_request_v2 {
-    opforge_asm_request base;
+typedef struct opforge_asm_source_options {
+    const char *root_path;
+    const char *output_base;
+    opforge_string_list defines;
+    opforge_string_list include_paths;
+    opforge_string_list module_paths;
+    size_t pp_macro_depth;
     uint32_t syntax;
-    opforge_string_list syntax_aliases; /* HELPER=NAME, as accepted by the facade */
+    opforge_string_list syntax_aliases; /* HELPER=NAME */
+    /* Set text for a UTF-8 root with filesystem dependencies, or provider
+     * for a complete host filesystem. Leave both NULL for disk input. */
+    const char *text;
+    opforge_source_callback provider;
+    void *user_data;
+} opforge_asm_source_options;
+
+typedef struct opforge_asm_execution_options {
+    uint32_t execution_mode;
+    const char *cpu_override;
+    uint32_t max_loop_iterations;
+    const char *opasm_package_path;
+    uint8_t disable_runtime_traces;
+} opforge_asm_execution_options;
+
+typedef struct opforge_asm_output_options {
+    const char *out_dir;
+    /* One of OPFORGE_DEFAULT_OUTPUTS_*; zero keeps the stable Rust facade default. */
+    uint8_t emit_outputs;
+    uint32_t output_format;
+    const char *go_addr;
+    opforge_string_list bin_specs;
+    uint8_t fill_byte;
+    uint8_t fill_byte_set;
+    const char *labels_file;
+    uint32_t label_output_format;
+    const char *dependency_output_path;
+    uint8_t dependency_append;
+    uint8_t dependency_make_phony;
+    const char *outfile_override;
+    const char *list_name_override;
+    const char *hex_name_override;
     const char *srec_name_override;
     const char *hunk_name_override;
     const char *hunk_object_name_override;
-    uint8_t disable_runtime_traces;
-    opforge_source_callback source;
-    void *source_user_data;
-    const opforge_output_callbacks *outputs;
+    const char *header_title;
+    uint8_t no_outputs;
+    const opforge_output_callbacks *callbacks;
     uint8_t capture_outputs;
-} opforge_asm_request_v2;
+} opforge_asm_output_options;
+
+typedef struct opforge_asm_diagnostics_options {
+    uint8_t debug_conditionals;
+    size_t tab_size;
+} opforge_asm_diagnostics_options;
+
+typedef struct opforge_asm_request {
+    size_t struct_size;
+    opforge_asm_source_options source;
+    opforge_asm_execution_options execution;
+    opforge_asm_output_options output;
+    opforge_asm_diagnostics_options diagnostics;
+} opforge_asm_request;
+
+typedef struct opforge_asm_report opforge_asm_report;
+typedef struct opforge_asm_session opforge_asm_session;
+typedef struct opforge_prepared_asm_session opforge_prepared_asm_session;
+typedef struct opforge_opcore_tokenize_report opforge_opcore_tokenize_report;
+typedef struct opforge_opasm_tokenize_report opforge_opasm_tokenize_report;
+typedef struct opforge_opasm_parse_report opforge_opasm_parse_report;
+typedef struct opforge_opasm_process_report opforge_opasm_process_report;
+typedef struct opforge_processing_trace opforge_processing_trace;
+typedef struct opforge_lockstep_report opforge_lockstep_report;
+typedef struct opforge_registry opforge_registry;
+typedef struct opforge_registry_cpu_view opforge_registry_cpu_view;
+typedef struct opforge_opcore_expr_report opforge_opcore_expr_report;
+typedef struct opforge_opcore_module_item_report opforge_opcore_module_item_report;
 
 /*
- * NULL source selects filesystem input. NULL outputs and zero capture_outputs
- * select filesystem output. Either a callback table or nonzero capture_outputs
- * redirects all artifacts to memory. Set both for delivery and report access.
- * write_file is required with a table, create_dir optional. Return nonzero on
+ * Pass sizeof(*request) to init. A size mismatch returns INVALID_REQUEST
+ * without writing. Set source.root_path even for memory input.
+ * Set output.callbacks to receive files, output.capture_outputs to retain them
+ * in the report, or both. With neither set, file input uses filesystem output.
+ * Memory inputs require a destination when producing files.
+ * write_file is required for delivery, create_dir optional. Return nonzero on
  * success. Paths and counted bytes are borrowed during each callback only.
  * Delivery follows successful assembly, directories then files in path order.
  * Rejection stops delivery and fails the report. Earlier callbacks cannot be
@@ -277,15 +276,15 @@ typedef struct opforge_asm_request_v2 {
  * names derive a filename. Objects require an explicit name. Hunk executable and
  * object selection are mutually exclusive. No directives are injected.
  *
- * All three calls return owned reports, including on invalid input, I/O errors
+ * Assemble, check and session_create return owned reports, including on invalid input, I/O errors
  * or caught Rust panics. Inspect status and message. Creation clears out_session
- * on failure and transfers ownership on success. Use existing session functions.
+ * on failure and transfers ownership on success.
  */
-void opforge_asm_request_v2_init(opforge_asm_request_v2 *request);
-opforge_asm_report *opforge_asm_assemble_v2(const opforge_asm_request_v2 *request);
-opforge_asm_report *opforge_asm_check_v2(const opforge_asm_request_v2 *request);
-opforge_asm_report *opforge_asm_session_create_v2(
-    const opforge_asm_request_v2 *request, opforge_asm_session **out_session
+opforge_status opforge_asm_request_init(opforge_asm_request *request, size_t size);
+opforge_asm_report *opforge_asm_assemble(const opforge_asm_request *request);
+opforge_asm_report *opforge_asm_check(const opforge_asm_request *request);
+opforge_asm_report *opforge_asm_session_create(
+    const opforge_asm_request *request, opforge_asm_session **out_session
 );
 
 typedef struct opforge_opasm_process_config {
@@ -296,39 +295,6 @@ typedef struct opforge_opasm_process_config {
     const char *dialect_override;
 } opforge_opasm_process_config;
 
-/*
- * High-level assembler FFI surface over the stable Rust API.
- * `request` must be non-null. Returned report handles remain owned by the
- * library and must be released with opforge_asm_report_free.
- */
-opforge_asm_report *opforge_asm_assemble_file_with_request(
-    const opforge_asm_request *request
-);
-opforge_asm_report *opforge_asm_check_file_with_request(
-    const opforge_asm_request *request
-);
-/*
- * Returns NULL on invalid request, session-construction failure, or an
- * internal panic while constructing the session.
- * Use opforge_asm_session_create_with_request_report when you need
- * diagnosable validation errors or structured internal-error reports.
- * Successful handles must be released with opforge_asm_session_free.
- */
-opforge_asm_session *opforge_asm_session_create_with_request(
-    const opforge_asm_request *request
-);
-/*
- * Creates a session and returns a report describing success or validation
- * failure. `out_session` must be non-null. On success, the returned report has
- * status OPFORGE_STATUS_OK and `*out_session` receives a valid session handle.
- * On failure, `*out_session` is set to NULL and the returned report contains
- * the error details, including structured internal-error reports for panic
- * boundaries. The returned report must be released with opforge_asm_report_free.
- */
-opforge_asm_report *opforge_asm_session_create_with_request_report(
-    const opforge_asm_request *request,
-    opforge_asm_session **out_session
-);
 opforge_prepared_asm_session *opforge_asm_session_prepare(const opforge_asm_session *session);
 opforge_asm_report *opforge_asm_session_assemble(const opforge_asm_session *session);
 opforge_asm_report *opforge_asm_session_check(const opforge_asm_session *session);
@@ -340,23 +306,6 @@ opforge_asm_report *opforge_prepared_asm_session_check(
 );
 void opforge_asm_session_free(opforge_asm_session *session);
 void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
-opforge_asm_report *opforge_asm_assemble_memory_with_request(
-    const opforge_asm_request *request,
-    const char *source_text,
-    const opforge_output_callbacks *callbacks
-);
-/*
- * `source_text` supplies the synthetic root source. Any include/module search
- * roots in `request->source` remain filesystem-backed dependency paths.
- * Check-mode suppresses default and metadata-driven outputs, so callbacks are
- * optional and are not used for successful check-only runs.
- */
-opforge_asm_report *opforge_asm_check_memory_with_request(
-    const opforge_asm_request *request,
-    const char *source_text,
-    const opforge_output_callbacks *callbacks
-);
-
 opforge_status opforge_asm_report_status(const opforge_asm_report *report);
 size_t opforge_asm_report_error_count(const opforge_asm_report *report);
 size_t opforge_asm_report_warning_count(const opforge_asm_report *report);
@@ -378,20 +327,20 @@ void opforge_asm_report_free(opforge_asm_report *report);
  * replaced by space. Artifact data is binary, has exactly len bytes and has
  * no terminator. An empty artifact still has a non-NULL path.
  */
-typedef struct opforge_output_view_v2 {
+typedef struct opforge_output_view {
     const char *path;
     const uint8_t *data;
     size_t len;
-} opforge_output_view_v2;
-typedef struct opforge_symbol_view_v2 {
+} opforge_output_view;
+typedef struct opforge_symbol_view {
     const char *name;
     const char *module_id;
     uint32_t value;
     uint8_t is_variable;
     uint8_t is_public;
     uint8_t updated;
-} opforge_symbol_view_v2;
-typedef struct opforge_origin_view_v2 {
+} opforge_symbol_view;
+typedef struct opforge_origin_view {
     const char *file;
     const char *unexpanded;
     uint32_t line;
@@ -400,12 +349,12 @@ typedef struct opforge_origin_view_v2 {
     uint8_t continuation;
     uint8_t macro_scope;
     uint8_t caller_relative;
-} opforge_origin_view_v2;
-typedef struct opforge_trace_view_v2 {
+} opforge_origin_view;
+typedef struct opforge_trace_view {
     const opforge_processing_trace *trace;
     uint32_t line;
     uint8_t pass;
-} opforge_trace_view_v2;
+} opforge_trace_view;
 
 /* Workflow code is NULL on success. A diagnostic source is optional. */
 const char *opforge_asm_report_code(const opforge_asm_report *report);
@@ -413,14 +362,14 @@ const char *opforge_diag_source_from_asm_report(const opforge_asm_report *report
 size_t opforge_asm_report_source_line_count(const opforge_asm_report *report);
 const char *opforge_asm_report_source_line(const opforge_asm_report *report, size_t index);
 size_t opforge_asm_report_output_count(const opforge_asm_report *report);
-opforge_output_view_v2 opforge_asm_report_output(const opforge_asm_report *report, size_t index);
+opforge_output_view opforge_asm_report_output(const opforge_asm_report *report, size_t index);
 /* Successful runs include completed symbols and dependencies, including active binary assets. */
 size_t opforge_asm_report_symbol_count(const opforge_asm_report *report);
-opforge_symbol_view_v2 opforge_asm_report_symbol(const opforge_asm_report *report, size_t index);
+opforge_symbol_view opforge_asm_report_symbol(const opforge_asm_report *report, size_t index);
 size_t opforge_asm_report_dependency_count(const opforge_asm_report *report);
 const char *opforge_asm_report_dependency(const opforge_asm_report *report, size_t index);
 size_t opforge_asm_report_trace_count(const opforge_asm_report *report);
-opforge_trace_view_v2 opforge_asm_report_trace(const opforge_asm_report *report, size_t index);
+opforge_trace_view opforge_asm_report_trace(const opforge_asm_report *report, size_t index);
 const opforge_lockstep_report *opforge_asm_report_lockstep(const opforge_asm_report *report);
 
 /* Preparation can return a failure handle. Inspect its borrowed error before
@@ -434,7 +383,7 @@ const char *opforge_prepared_root_file(const opforge_prepared_asm_session *prepa
 size_t opforge_prepared_dependency_count(const opforge_prepared_asm_session *prepared);
 const char *opforge_prepared_dependency(const opforge_prepared_asm_session *prepared, size_t index);
 size_t opforge_prepared_origin_count(const opforge_prepared_asm_session *prepared);
-opforge_origin_view_v2 opforge_prepared_origin(const opforge_prepared_asm_session *prepared, size_t index);
+opforge_origin_view opforge_prepared_origin(const opforge_prepared_asm_session *prepared, size_t index);
 size_t opforge_prepared_file_count(const opforge_prepared_asm_session *prepared);
 const char *opforge_prepared_file_path(const opforge_prepared_asm_session *prepared, size_t index);
 size_t opforge_prepared_file_line_count(const opforge_prepared_asm_session *prepared, size_t index);
@@ -444,28 +393,28 @@ const char *opforge_prepared_file_line(const opforge_prepared_asm_session *prepa
  * one-based root lines. The owned report contains all expansions in input order
  * or zero when no stable preview exists. Definition is a path, or the embedded
  * source itself when bundled is nonzero. Strings borrow the report. */
-typedef struct opforge_expansion_view_v2 {
+typedef struct opforge_expansion_view {
     const char *definition;
     const char *replacement;
     uint32_t body_line;
     uint8_t bundled;
-} opforge_expansion_view_v2;
+} opforge_expansion_view;
 opforge_asm_report *opforge_prepared_preview_statements(
     const opforge_prepared_asm_session *prepared, const uint32_t *lines, size_t count
 );
 size_t opforge_asm_report_expansion_count(const opforge_asm_report *report);
-opforge_expansion_view_v2 opforge_asm_report_expansion(const opforge_asm_report *report, size_t index);
+opforge_expansion_view opforge_asm_report_expansion(const opforge_asm_report *report, size_t index);
 
 /* Versioned in-memory host services. All strings are NUL-terminated UTF-8.
- * Initialize config with opforge_formatter_config_init_v1 before modifying fields.
- * struct_size must equal sizeof(opforge_formatter_config_v1).
+ * Initialize config with opforge_formatter_config_init before modifying fields.
+ * struct_size must equal sizeof(opforge_formatter_config).
  * Boolean settings accept 0/1. indent_char: 0 space, 1 tab.
  * Case settings: 0 keep, 1 upper, 2 lower. Label cases additionally accept
  * 3 lowerCamel, 4 UpperCamel, 5 UPPER_SNAKE. label_colon_style:
  * 0 keep, 1 with, 2 without. label_alignment_column must be positive.
  * Null config uses defaults. No filesystem I/O occurs.
  */
-typedef struct opforge_formatter_config_v1 {
+typedef struct opforge_formatter_config {
     size_t struct_size;
     uint8_t preserve_line_endings;
     uint8_t preserve_final_newline;
@@ -483,28 +432,28 @@ typedef struct opforge_formatter_config_v1 {
     uint32_t routine_label_case;
     uint32_t data_label_case;
     uint32_t constant_label_case;
-} opforge_formatter_config_v1;
-typedef struct opforge_service_report_v1 opforge_service_report_v1;
-opforge_status opforge_formatter_config_init_v1(opforge_formatter_config_v1 *config);
-opforge_service_report_v1 *opforge_formatter_format_source_v1(const char *source, const opforge_formatter_config_v1 *config);
+} opforge_formatter_config;
+typedef struct opforge_service_report opforge_service_report;
+opforge_status opforge_formatter_config_init(opforge_formatter_config *config, size_t size);
+opforge_service_report *opforge_formatter_format_source(const char *source, const opforge_formatter_config *config);
 /* kind: 0 CPU support, 1 capabilities; format: 0 text, 1 JSON. */
-opforge_service_report_v1 *opforge_registry_report_v1(uint32_t kind, uint32_t format);
+opforge_service_report *opforge_registry_report(uint32_t kind, uint32_t format);
 /* Null name resolves the facade default CPU; aliases resolve to canonical IDs. */
-opforge_service_report_v1 *opforge_registry_resolve_target_v1(const char *name);
+opforge_service_report *opforge_registry_resolve_target(const char *name);
 /* Route through the default editor runtime; use the existing opasm process
  * report accessors and opforge_opasm_process_report_free for this result. */
-opforge_opasm_process_report *opforge_editor_route_line_v1(const char *line, uint32_t line_num);
+opforge_opasm_process_report *opforge_editor_route_line(const char *line, uint32_t line_num);
 /* Returned strings are borrowed until report_free; text is always present for
  * a live report, message is null on success. Null reports return invalid status,
  * null strings and zero counts. Diagnostics are formatter fallback warnings;
  * line numbers are 1-based. Invalid indexes return zero/null. */
-opforge_status opforge_service_report_status_v1(const opforge_service_report_v1 *report);
-const char *opforge_service_report_text_v1(const opforge_service_report_v1 *report);
-const char *opforge_service_report_message_v1(const opforge_service_report_v1 *report);
-size_t opforge_service_report_diagnostic_count_v1(const opforge_service_report_v1 *report);
-size_t opforge_service_report_diagnostic_line_v1(const opforge_service_report_v1 *report, size_t index);
-const char *opforge_service_report_diagnostic_message_v1(const opforge_service_report_v1 *report, size_t index);
-void opforge_service_report_free_v1(opforge_service_report_v1 *report);
+opforge_status opforge_service_report_status(const opforge_service_report *report);
+const char *opforge_service_report_text(const opforge_service_report *report);
+const char *opforge_service_report_message(const opforge_service_report *report);
+size_t opforge_service_report_diagnostic_count(const opforge_service_report *report);
+size_t opforge_service_report_diagnostic_line(const opforge_service_report *report, size_t index);
+const char *opforge_service_report_diagnostic_message(const opforge_service_report *report, size_t index);
+void opforge_service_report_free(opforge_service_report *report);
 
 /*
  * Stable registry query surface over the hardened Rust API.

@@ -7,7 +7,7 @@ use api::formatter::{
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct OpforgeFormatterConfigV1 {
+pub struct OpforgeFormatterConfig {
     pub struct_size: usize,
     pub preserve_line_endings: u8,
     pub preserve_final_newline: u8,
@@ -64,7 +64,7 @@ fn label_case(value: u32) -> Result<LabelCaseStyle, String> {
     }
 }
 
-impl Default for OpforgeFormatterConfigV1 {
+impl Default for OpforgeFormatterConfig {
     fn default() -> Self {
         let c = FormatterConfig::default();
         Self {
@@ -96,11 +96,8 @@ impl Default for OpforgeFormatterConfigV1 {
     }
 }
 
-impl OpforgeFormatterConfigV1 {
+impl OpforgeFormatterConfig {
     fn checked(self) -> Result<FormatterConfig, String> {
-        if self.struct_size != std::mem::size_of::<Self>() {
-            return Err("formatter config size mismatch".into());
-        }
         if self.label_alignment_column == 0 {
             return Err("label_alignment_column must be positive".into());
         }
@@ -151,25 +148,25 @@ impl OpforgeFormatterConfigV1 {
 }
 
 /// Owned text result. Pointers returned by accessors live until free.
-pub struct OpforgeServiceReportV1 {
+pub struct OpforgeServiceReport {
     status: OpforgeStatus,
     text: CString,
     message: Option<CString>,
     diagnostics: Vec<(usize, CString)>,
 }
 fn service_result(
-    f: impl FnOnce() -> Result<OpforgeServiceReportV1, String>,
-) -> *mut OpforgeServiceReportV1 {
+    f: impl FnOnce() -> Result<OpforgeServiceReport, String>,
+) -> *mut OpforgeServiceReport {
     let result = panic::catch_unwind(AssertUnwindSafe(f));
     let report = match result {
         Ok(Ok(report)) => report,
-        Ok(Err(message)) => OpforgeServiceReportV1 {
+        Ok(Err(message)) => OpforgeServiceReport {
             status: OpforgeStatus::InvalidRequest,
             text: cstring(""),
             message: Some(cstring(message)),
             diagnostics: Vec::new(),
         },
-        Err(_) => OpforgeServiceReportV1 {
+        Err(_) => OpforgeServiceReport {
             status: OpforgeStatus::InvalidRequest,
             text: cstring(""),
             message: Some(cstring("internal panic in host service")),
@@ -178,8 +175,8 @@ fn service_result(
     };
     Box::into_raw(Box::new(report))
 }
-fn text_result(text: String) -> OpforgeServiceReportV1 {
-    OpforgeServiceReportV1 {
+fn text_result(text: String) -> OpforgeServiceReport {
+    OpforgeServiceReport {
         status: OpforgeStatus::Ok,
         text: cstring(text),
         message: None,
@@ -191,14 +188,15 @@ fn text_result(text: String) -> OpforgeServiceReportV1 {
 /// # Safety
 /// `config` must point to writable storage for this complete struct.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_formatter_config_init_v1(
-    config: *mut OpforgeFormatterConfigV1,
+pub unsafe extern "C" fn opforge_formatter_config_init(
+    config: *mut OpforgeFormatterConfig,
+    size: usize,
 ) -> OpforgeStatus {
-    if config.is_null() {
+    if config.is_null() || size != size_of::<OpforgeFormatterConfig>() {
         return OpforgeStatus::InvalidRequest;
     }
     unsafe {
-        config.write(OpforgeFormatterConfigV1::default());
+        config.write(OpforgeFormatterConfig::default());
     }
     OpforgeStatus::Ok
 }
@@ -207,15 +205,18 @@ pub unsafe extern "C" fn opforge_formatter_config_init_v1(
 /// # Safety
 /// Non-null inputs must be valid for reads; source must be NUL-terminated UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_formatter_format_source_v1(
+pub unsafe extern "C" fn opforge_formatter_format_source(
     source: *const c_char,
-    config: *const OpforgeFormatterConfigV1,
-) -> *mut OpforgeServiceReportV1 {
+    config: *const OpforgeFormatterConfig,
+) -> *mut OpforgeServiceReport {
     service_result(|| {
         let source = opt_c_str(source)?.ok_or("source is required")?;
         let config = if config.is_null() {
             FormatterConfig::default()
         } else {
+            if unsafe { config.cast::<usize>().read() } != size_of::<OpforgeFormatterConfig>() {
+                return Err("formatter config size mismatch".into());
+            }
             unsafe { *config }.checked()?
         };
         let output = FormatterEngine::new(config).format_source_with_diagnostics(source);
@@ -232,10 +233,7 @@ pub unsafe extern "C" fn opforge_formatter_format_source_v1(
 /// Render builtin CPU support or capability reports with the Rust facade.
 /// kind: 0 CPU support, 1 capabilities. format: 0 text, 1 JSON.
 #[no_mangle]
-pub extern "C" fn opforge_registry_report_v1(
-    kind: u32,
-    format: u32,
-) -> *mut OpforgeServiceReportV1 {
+pub extern "C" fn opforge_registry_report(kind: u32, format: u32) -> *mut OpforgeServiceReport {
     service_result(|| {
         let registry = api::registry::default_asm_registry();
         let profile = if cfg!(debug_assertions) {
@@ -264,9 +262,9 @@ pub extern "C" fn opforge_registry_report_v1(
 /// # Safety
 /// Non-null name must be NUL-terminated UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_registry_resolve_target_v1(
+pub unsafe extern "C" fn opforge_registry_resolve_target(
     name: *const c_char,
-) -> *mut OpforgeServiceReportV1 {
+) -> *mut OpforgeServiceReport {
     service_result(|| {
         let registry = api::registry::default_asm_registry();
         let cpu = api::registry::resolve_target_cpu(
@@ -284,7 +282,7 @@ pub unsafe extern "C" fn opforge_registry_resolve_target_v1(
 /// # Safety
 /// Non-null line must be NUL-terminated UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_editor_route_line_v1(
+pub unsafe extern "C" fn opforge_editor_route_line(
     line: *const c_char,
     line_num: u32,
 ) -> *mut OpforgeOpasmProcessReport {
@@ -320,8 +318,8 @@ pub unsafe extern "C" fn opforge_editor_route_line_v1(
 /// # Safety
 /// Non-null report must be a live service report.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_service_report_status_v1(
-    report: *const OpforgeServiceReportV1,
+pub unsafe extern "C" fn opforge_service_report_status(
+    report: *const OpforgeServiceReport,
 ) -> OpforgeStatus {
     unsafe { report.as_ref() }.map_or(OpforgeStatus::InvalidRequest, |r| r.status)
 }
@@ -330,8 +328,8 @@ pub unsafe extern "C" fn opforge_service_report_status_v1(
 /// # Safety
 /// Non-null report must be a live service report.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_service_report_text_v1(
-    report: *const OpforgeServiceReportV1,
+pub unsafe extern "C" fn opforge_service_report_text(
+    report: *const OpforgeServiceReport,
 ) -> *const c_char {
     unsafe { report.as_ref() }.map_or(std::ptr::null(), |r| r.text.as_ptr())
 }
@@ -340,8 +338,8 @@ pub unsafe extern "C" fn opforge_service_report_text_v1(
 /// # Safety
 /// Non-null report must be a live service report.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_service_report_message_v1(
-    report: *const OpforgeServiceReportV1,
+pub unsafe extern "C" fn opforge_service_report_message(
+    report: *const OpforgeServiceReport,
 ) -> *const c_char {
     unsafe { report.as_ref() }.map_or(std::ptr::null(), |r| {
         r.message.as_ref().map_or(std::ptr::null(), |m| m.as_ptr())
@@ -352,8 +350,8 @@ pub unsafe extern "C" fn opforge_service_report_message_v1(
 /// # Safety
 /// Non-null report must be a live service report.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_service_report_diagnostic_count_v1(
-    report: *const OpforgeServiceReportV1,
+pub unsafe extern "C" fn opforge_service_report_diagnostic_count(
+    report: *const OpforgeServiceReport,
 ) -> usize {
     unsafe { report.as_ref() }.map_or(0, |r| r.diagnostics.len())
 }
@@ -362,8 +360,8 @@ pub unsafe extern "C" fn opforge_service_report_diagnostic_count_v1(
 /// # Safety
 /// Non-null report must be a live service report.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_service_report_diagnostic_line_v1(
-    report: *const OpforgeServiceReportV1,
+pub unsafe extern "C" fn opforge_service_report_diagnostic_line(
+    report: *const OpforgeServiceReport,
     index: usize,
 ) -> usize {
     unsafe { report.as_ref() }
@@ -375,8 +373,8 @@ pub unsafe extern "C" fn opforge_service_report_diagnostic_line_v1(
 /// # Safety
 /// Non-null report must be a live service report.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_service_report_diagnostic_message_v1(
-    report: *const OpforgeServiceReportV1,
+pub unsafe extern "C" fn opforge_service_report_diagnostic_message(
+    report: *const OpforgeServiceReport,
     index: usize,
 ) -> *const c_char {
     unsafe { report.as_ref() }
@@ -388,7 +386,7 @@ pub unsafe extern "C" fn opforge_service_report_diagnostic_message_v1(
 /// # Safety
 /// A non-null pointer must be an unfreed service report returned by this library.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_service_report_free_v1(report: *mut OpforgeServiceReportV1) {
+pub unsafe extern "C" fn opforge_service_report_free(report: *mut OpforgeServiceReport) {
     if !report.is_null() {
         drop(unsafe { Box::from_raw(report) });
     }
@@ -403,27 +401,27 @@ mod tests {
         let expected = FormatterEngine::new(FormatterConfig::default())
             .format_source_with_diagnostics(source.to_str().unwrap());
         unsafe {
-            let report = opforge_formatter_format_source_v1(source.as_ptr(), std::ptr::null());
-            assert_eq!(opforge_service_report_status_v1(report), OpforgeStatus::Ok);
+            let report = opforge_formatter_format_source(source.as_ptr(), std::ptr::null());
+            assert_eq!(opforge_service_report_status(report), OpforgeStatus::Ok);
             assert_eq!(
-                CStr::from_ptr(opforge_service_report_text_v1(report))
+                CStr::from_ptr(opforge_service_report_text(report))
                     .to_str()
                     .unwrap(),
                 expected.rendered
             );
             assert_eq!(
-                opforge_service_report_diagnostic_count_v1(report),
+                opforge_service_report_diagnostic_count(report),
                 expected.diagnostics.len()
             );
-            assert_eq!(opforge_service_report_diagnostic_line_v1(report, 0), 2);
-            opforge_service_report_free_v1(report);
+            assert_eq!(opforge_service_report_diagnostic_line(report, 0), 2);
+            opforge_service_report_free(report);
         }
     }
     #[test]
     fn editor_routes_module_items_and_rejects_missing_input() {
         unsafe {
             let line = CString::new(".use math as m").unwrap();
-            let report = opforge_editor_route_line_v1(line.as_ptr(), 7);
+            let report = opforge_editor_route_line(line.as_ptr(), 7);
             assert_eq!(
                 opforge_opasm_process_report_status(report),
                 OpforgeProcessorStatus::Ok
@@ -433,7 +431,7 @@ mod tests {
                 OpforgeLineAstKind::Use
             );
             opforge_opasm_process_report_free(report);
-            let report = opforge_editor_route_line_v1(std::ptr::null(), 7);
+            let report = opforge_editor_route_line(std::ptr::null(), 7);
             assert_ne!(
                 opforge_opasm_process_report_status(report),
                 OpforgeProcessorStatus::Ok
@@ -444,9 +442,9 @@ mod tests {
 
     #[test]
     fn formatter_config_defaults_and_custom_settings_match_rust() {
-        let config = OpforgeFormatterConfigV1::default();
+        let config = OpforgeFormatterConfig::default();
         assert_eq!(config.checked().unwrap(), FormatterConfig::default());
-        let config = OpforgeFormatterConfigV1 {
+        let config = OpforgeFormatterConfig {
             mnemonic_case: 1,
             ..config
         };
@@ -454,53 +452,59 @@ mod tests {
         let expected = FormatterEngine::new(config.checked().unwrap())
             .format_source_with_diagnostics(source.to_str().unwrap());
         unsafe {
-            let report = opforge_formatter_format_source_v1(source.as_ptr(), &config);
+            let report = opforge_formatter_format_source(source.as_ptr(), &config);
             assert_eq!(
-                CStr::from_ptr(opforge_service_report_text_v1(report))
+                CStr::from_ptr(opforge_service_report_text(report))
                     .to_str()
                     .unwrap(),
                 expected.rendered
             );
-            opforge_service_report_free_v1(report);
+            opforge_service_report_free(report);
         }
-        assert!(OpforgeFormatterConfigV1 {
+        let wrong_size = OpforgeFormatterConfig {
             struct_size: 0,
             ..config
+        };
+        unsafe {
+            let report = opforge_formatter_format_source(source.as_ptr(), &wrong_size);
+            assert_eq!(
+                opforge_service_report_status(report),
+                OpforgeStatus::InvalidRequest
+            );
+            opforge_service_report_free(report);
         }
-        .checked()
-        .is_err());
     }
 
     #[test]
     fn services_validate_inputs_and_resolve_targets() {
         unsafe {
-            let config = OpforgeFormatterConfigV1 {
+            let config = OpforgeFormatterConfig {
                 mnemonic_case: 99,
                 ..Default::default()
             };
             let source = CString::new("nop").unwrap();
-            let report = opforge_formatter_format_source_v1(source.as_ptr(), &config);
+            let report = opforge_formatter_format_source(source.as_ptr(), &config);
             assert_eq!(
-                opforge_service_report_status_v1(report),
+                opforge_service_report_status(report),
                 OpforgeStatus::InvalidRequest
             );
-            opforge_service_report_free_v1(report);
+            opforge_service_report_free(report);
             let name = CString::new("8085").unwrap();
-            let report = opforge_registry_resolve_target_v1(name.as_ptr());
+            let report = opforge_registry_resolve_target(name.as_ptr());
             assert_eq!(
-                CStr::from_ptr(opforge_service_report_text_v1(report))
+                CStr::from_ptr(opforge_service_report_text(report))
                     .to_str()
                     .unwrap(),
                 "8085"
             );
-            opforge_service_report_free_v1(report);
-            let report = opforge_registry_report_v1(1, 1);
-            assert_eq!(opforge_service_report_status_v1(report), OpforgeStatus::Ok);
-            assert!(CStr::from_ptr(opforge_service_report_text_v1(report))
+            opforge_service_report_free(report);
+            let report = opforge_registry_report(1, 1);
+            assert_eq!(opforge_service_report_status(report), OpforgeStatus::Ok);
+            assert!(CStr::from_ptr(opforge_service_report_text(report))
                 .to_str()
                 .unwrap()
                 .contains("opforge-capabilities-v1"));
-            opforge_service_report_free_v1(report);
+            opforge_service_report_free(report);
         }
     }
 }

@@ -92,7 +92,8 @@ probeRun .block
     move.w Entry+records.Entry.Flags, d0
     andi.w #scopes.EXPLICIT, d0
     bne.w finish
-    ; Ordinary source qualification still marks the entry and first name.
+    ; First and repeated source qualifications both mark the first name.
+    .for occurrence in {0, 1}
     lea Scope, a0
     jsr scopes.startLine
     lea Qualified, a0
@@ -111,6 +112,7 @@ probeRun .block
     move.w Entry+records.Entry.Flags, d0
     andi.w #scopes.EXPLICIT, d0
     beq.w finish
+    .endfor
     ; Canonical lookup cannot clear an existing explicit-source flag, and
     ; cannot claim the first source name on an otherwise empty line.
     lea Scope, a0

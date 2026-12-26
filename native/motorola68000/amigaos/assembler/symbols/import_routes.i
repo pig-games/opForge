@@ -32,7 +32,7 @@ locateFilter	.block
 	rts
 	.bend  ; locateFilter
 
-; A3=original proxy,A4=imports. A0=direct-mapped row; D1-D4 scratch.
+; A3=original proxy,A4=imports. A0=direct-mapped row; D1-D3 scratch.
 ; Called only with a nonzero Owner. Immutable name handles may be zero.
 locateRoute	.block
 	move.l records.Entry.Name(a3), d1
@@ -52,11 +52,12 @@ locateRoute	.block
 	rts
 	.bend  ; locateRoute
 
-; A3=original proxy with complete name,A4=imports,D5=first component bytes.
-; D0/CCR=0 hit,1 miss; hit D7=alias ordinal+1 (zero=no alias).
+; A3=original proxy with complete name,A4=imports. Only putRoute publishes
+; rows, after checking the first dot offset against the immutable spelling.
+; D0/CCR=0 hit,1 miss. D7=alias ordinal+1, zero for no alias or a miss.
 ; Other registers preserved. No pointer into the cache escapes.
 getRoute	.block
-	movem.l d1-d4/a0-a1, -(sp)
+	movem.l d1-d3/a0, -(sp)
 	tst.w records.Entry.Owner(a3)
 	beq.w missing
 	bsr.w locateRoute
@@ -67,8 +68,6 @@ getRoute	.block
 	move.l records.Entry.Name(a3), d1
 	cmp.l RouteRow.Name(a0), d1
 	bne.w missing
-	tst.w d5
-	beq.w missing
 	moveq #0, d7
 	move.w RouteRow.Alias(a0), d7
 	cmp.w COUNT(a4), d7
@@ -76,9 +75,10 @@ getRoute	.block
 	moveq #0, d0
 	bra.w done
 missing
+	moveq #0, d7
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d4/a0-a1
+	movem.l (sp)+, d1-d3/a0
 	tst.l d0
 	rts
 	.bend  ; getRoute
@@ -87,7 +87,7 @@ done
 ; completed full-path scan; D5=first dot offset. All registers preserved.
 ; No callbacks or Item mutations occur between route lookup and publication.
 putRoute	.block
-	movem.l d0-d4/a0-a1, -(sp)
+	movem.l d1-d3/a0, -(sp)
 	tst.w records.Entry.Owner(a3)
 	beq.w done
 	tst.w d5
@@ -101,6 +101,6 @@ putRoute	.block
 	move.w d7, RouteRow.Alias(a0)
 	move.w d2, RouteRow.Owner(a0)  ; publish valid key last
 done
-	movem.l (sp)+, d0-d4/a0-a1
+	movem.l (sp)+, d1-d3/a0
 	rts
 	.bend  ; putRoute

@@ -1971,6 +1971,20 @@ resolveQualified
 	beq.w bad
 completePath
 	move.l d1, RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp)
+	; A complete no-alias hit already proved a nonempty first component.
+	; Admission still distinguishes an imported path from an unclaimed name.
+	moveq #0, d7
+	btst #RESOLVE_CACHE_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	beq.w splitPath
+	bsr.w getRoute
+	bne.w splitPath
+	tst.w d7
+	bne.w splitPath
+	btst #RESOLVE_ADMISSION_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
+	bne.w splitPath
+	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_HITS, #1
+	bra.w exact
+splitPath
 	move.l d1, d0
 	jsr lexical.firstComponent
 	bne.w bad
@@ -1978,17 +1992,8 @@ completePath
 	bhs.w bad
 	move.l d2, d5
 	move.l d1, RESOLVE_FIRST+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp)
-	btst #RESOLVE_CACHE_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
-	beq.w routeMiss
-	bsr.w getRoute
-	bne.w routeMiss
 	tst.w d7
-	bne.w cachedAlias
-	btst #RESOLVE_ADMISSION_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
-	bne.w routeMiss
-	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_HITS, #1
-	bra.w exact
-cachedAlias
+	beq.w routeMiss
 	.HOTSPOT_COUNT HOTSPOT_IMPORT_ROUTE_HITS, #1
 	move.l d7, d0
 	subq.w #1, d0

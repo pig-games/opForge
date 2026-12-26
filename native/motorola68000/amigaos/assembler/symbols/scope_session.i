@@ -544,6 +544,8 @@ found
 	beq.w bound
 	btst #BIND_CANONICAL_BIT, BIND_MODE_BYTE(sp)
 	bne.w bound
+	btst #records.EXPLICIT_BIT, records.Entry.Flags+1(a3)
+	bne.w bound
 	ori.w #EXPLICIT, records.Entry.Flags(a3)
 	.VIEW_WRITE a6, a3, bad
 bound

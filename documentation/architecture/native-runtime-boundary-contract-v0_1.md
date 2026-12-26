@@ -538,11 +538,14 @@ visibility and provider state. No borrowed text pointer survives the call.
 
 Lookup-only `imports.qualifiedTarget` remains shared by ordinary qualification
 and prefix probes without a configured dependency provider. Shortened probes
-bypass the full-name route cache. Admission reuses cached aliases, but rescans a
-zero-alias hit because that cached result does not distinguish a unique imported
-full path from an unclaimed local name. The existing four-byte resolver local
-holds mode bits; cache keys and rows are unchanged. Import routing, visibility,
-provider admission and numeric plan construction retain their existing owners.
+bypass the full-name route cache. A full non-alias hit for ordinary lookup
+can proceed directly to the indexed path. Publication already checked that
+the first dot lies within the immutable name after a nonempty prefix. Alias hits
+still split the path. Admission rescans a zero-alias hit because the cache
+does not distinguish a unique imported full path from an unclaimed local name.
+The existing four-byte resolver local holds mode bits. Cache keys and rows
+are unchanged. Import routing, visibility, provider admission and numeric
+plan construction retain their existing owners.
 
 Stored template admission reuses the existing scope/import resolver. Preparation
 includes leading-dot heads in its guarded source-head admission probe, so an

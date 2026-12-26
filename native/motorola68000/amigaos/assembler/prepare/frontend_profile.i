@@ -124,27 +124,42 @@ spelling
 	bls.w bad
 	jsr translation.callName
 	bne.w good
-	move.w templates.State.Count(a4), d4
-	movea.l templates.DEFS+memory.Block.Pointer(a4), a4
+	; Follow the same definition-order chain as bound template calls.
+	; A folded bucket only narrows the search. Exact case still matters.
+	move.l d1, d5
+	move.l d1, d0
+	movea.l a2, a0
+	jsr scopes.templateSpellingKey
+	move.l d1, d0
+	movea.l templates.DEFS+memory.Block.Pointer(a4), a1
+	adda.l #templates.CANDIDATES, a4
+	movea.l a4, a0
+	jsr templateIndex.first
 next
-	tst.w templates.Def.Kind(a4)
+	move.w d1, d4
+	beq.w good
+	subq.w #1, d1
+	mulu.w #templates.DEF_BYTES, d1
+	lea 0(a1, d1.l), a0
+	tst.w templates.Def.Kind(a0)
 	bne.w advance
 	moveq #0, d0
-	move.w templates.Def.Name(a4), d0
+	move.w templates.Def.Name(a0), d0
 	movea.l a2, a0
+	move.l d5, d1
 	bsr.w exactTemplateName
 	bmi.w bad
 	beq.w selected
 advance
-	adda.w #templates.DEF_BYTES, a4
-	subq.w #1, d4
-	bne.w next
+	move.w d4, d1
+	movea.l a4, a0
+	jsr templateIndex.next
+	bra.w next
 good
 	move.l d7, d1
 	moveq #0, d0
 	bra.w done
 selected
-	move.l d1, d5
 	movea.l CAPTURE_RECORD(a6), a1
 	jsr capture.spellingView
 	move.l writer.Token.End(a3), d2

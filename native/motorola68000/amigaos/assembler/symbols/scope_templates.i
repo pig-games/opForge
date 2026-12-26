@@ -248,25 +248,9 @@ templateKey	.block
 	move.w records.Entry.Length(a1), d2
 	beq.w bad
 	.VIEW_NAME a6, a1, a2, ViewFrame.Name0, a6, bad
-	moveq #0, d3
-scan
-	moveq #0, d1
-	move.b (a2)+, d1
-	cmpi.b #'.', d1
-	beq.w component
-	bsr.w fold
-	move.l d3, d4
-	lsl.l #5, d3
-	add.l d4, d3
-	eor.l d1, d3
-	bra.w next
-component
-	moveq #0, d3
-next
-	subq.w #1, d2
-	bne.w scan
-	move.l d3, d1
-	andi.l #255, d1
+	movea.l a2, a0
+	move.l d2, d0
+	bsr.w templateSpellingKey
 	moveq #0, d0
 	bra.w done
 bad
@@ -277,6 +261,31 @@ done
 	tst.l d0
 	rts
 	.bend  ; templateKey
+
+; A0/D0=nonempty bounded spelling/bytes. D1=folded final-component bucket.
+; Scratch D0/D2/D4/A0. Bound names and unbound calls must use the same key.
+templateSpellingKey	.block
+	moveq #0, d2
+scan
+	moveq #0, d1
+	move.b (a0)+, d1
+	cmpi.b #'.', d1
+	beq.w component
+	bsr.w fold
+	move.l d2, d4
+	lsl.l #5, d2
+	add.l d4, d2
+	eor.l d1, d2
+	bra.w next
+component
+	moveq #0, d2
+next
+	subq.l #1, d0
+	bne.w scan
+	move.l d2, d1
+	andi.l #255, d1
+	rts
+	.bend  ; templateSpellingKey
 
 ; Read-only selected-name hint. The import resolver remains authoritative.
 ; A0=scope state,D0=call ID. D0/CCR=status,D1=selected definition ID.

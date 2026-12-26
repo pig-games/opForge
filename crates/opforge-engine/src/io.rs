@@ -32,6 +32,13 @@ pub trait OutputSink: Send + Sync {
     fn create_dir_all(&self, path: &Path) -> io::Result<()>;
     fn create_file(&self, path: &Path) -> io::Result<Box<dyn Write>>;
     fn write_text(&self, path: &Path, content: &str) -> io::Result<()>;
+    /// Dependency append must never silently truncate a previous build.
+    fn append_text(&self, _path: &Path, _content: &str) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "sink does not support append",
+        ))
+    }
     fn write_bytes(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
 }
 
@@ -125,6 +132,14 @@ impl OutputSink for FsOutputSink {
 
     fn write_text(&self, path: &Path, content: &str) -> io::Result<()> {
         fs::write(path, content)
+    }
+
+    fn append_text(&self, path: &Path, content: &str) -> io::Result<()> {
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?
+            .write_all(content.as_bytes())
     }
 
     fn write_bytes(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -404,6 +419,12 @@ impl MemoryOutputSink {
         Self::default()
     }
 
+    /// Start a new independent output batch after all previous writers have closed.
+    pub fn clear(&self) {
+        self.files.lock().expect("files lock").clear();
+        self.dirs.lock().expect("dirs lock").clear();
+    }
+
     pub fn directories(&self) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = self
             .dirs
@@ -491,6 +512,16 @@ impl OutputSink for MemoryOutputSink {
             files: Arc::clone(&self.files),
             buffer: Vec::new(),
         }))
+    }
+
+    fn append_text(&self, path: &Path, content: &str) -> io::Result<()> {
+        self.files
+            .lock()
+            .expect("files lock")
+            .entry(path.to_owned())
+            .or_default()
+            .extend_from_slice(content.as_bytes());
+        Ok(())
     }
 
     fn write_text(&self, path: &Path, content: &str) -> io::Result<()> {

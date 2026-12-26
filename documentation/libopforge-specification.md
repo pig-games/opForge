@@ -1057,105 +1057,24 @@ This resolves the first public-boundary choice for the current slice: the root
 crate remains assembler-oriented today rather than introducing a generic
 processor-selection surface prematurely.
 
-### 9.6 Current C ABI slice and validation status
+### 9.6 Desktop C ABI
 
-The workspace also exposes a narrow C ABI through the optional `ffi` crate.
-That layer is intentionally thin over the same `libopforge` assembly path used
-by Rust hosts.
+The optional `ffi` crate exposes one v1 API over the public Rust facade.
+[opforge.h](../crates/opforge-ffi/opforge.h) specifies data layouts,
+ownership, callbacks, buffer sizes and error handling. The
+[capability matrix](libopforge-c-api.md#feature-parity-checklist) identifies
+the covered host operations and deliberate Rust-only boundaries.
 
-This is the current implemented FFI slice, not the final host-facing SDK shape.
-The intended sequence is:
+One size-checked `opforge_asm_request` configures one-shot assembly, checks
+and reusable sessions. Prepared handles expose source maps and dependency
+metadata. Reports own diagnostics, captured artifacts and structured results.
+Input adapters and output delivery are host policy. The Rust facade performs
+assembly and validation for all hosts.
 
-1. redesign and harden the Rust API,
-2. then widen the C ABI to mirror that Rust API cleanly,
-3. without creating a second independently-shaped orchestration layer.
-
-Current exported ABI groups:
-
-- `opforge_asm_*`
-- `opforge_opcore_*`
-- `opforge_opasm_*`
-- `opforge_diag_*`
-- `opforge_io_*`
-- `opforge_processing_*`
-- `opforge_lockstep_*`
-- `opforge_registry_*`
-
-High-level FFI note:
-
-- the current assembler-oriented preview FFI surface is `opforge_asm_request`
-  plus the
-  `opforge_asm_*_with_request(...)` entrypoints.
-- this branch intentionally renames the grouped request fields to
-  `output_base` and `no_outputs`; the C ABI layout is preserved, but C/C++
-  consumers using designated initializers or direct field access must update to
-  the final names.
-
-Current request/result contract:
-
-- `root_path` is required and must be a valid NUL-terminated UTF-8 string.
-- `output_base` and `out_dir` are optional NUL-terminated UTF-8 strings; null or empty values fall back to library defaults.
-- `execution_mode` crosses the ABI as a validated `u32` scalar using the `OPFORGE_EXECUTION_MODE_*` constants declared in `crates/opforge-ffi/src/lib.rs` and mirrored in `crates/opforge-ffi/opforge.h`.
-- Unknown `execution_mode` values return `InvalidRequest` instead of being interpreted as Rust enums through the ABI.
-- `emit_outputs` is a `u8` flag inside `opforge_asm_output_options`.
-- in-memory high-level `check` entrypoints only require callbacks when
-  buffered outputs actually exist; setting `emit_outputs` does not by itself
-  make `write_file` a precondition for a no-output `check` path.
-- in-memory high-level `assemble` entrypoints fail with `InvalidRequest` when
-  the operation actually buffers outputs but the caller did not provide output
-  callbacks to receive them, including directive-driven or metadata-driven
-  outputs that arise even when `emit_outputs` is zero.
-- `no_outputs` is the explicit way to prevent those directive-driven or
-  metadata-driven buffered outputs for diagnostics-only in-memory runs.
-- `opforge_asm_report_message()` and the string-returning
-- `opforge_diag_*_from_asm_report(...)` accessors instead return pointers
-  borrowed from `opforge_asm_report`; they remain valid until
-  `opforge_asm_report_free()` and must not be freed by the caller.
-- `OpforgeStatus` remains a small result enum for Rust consumers and is mirrored in the manual C header as `opforge_status` / `OPFORGE_STATUS_*`.
-- high-level `opforge_asm_*` reports now support rich `opforge_diag_*`
-  enumeration for diagnostic code, file, related-span, help, and fix-it data
-  in addition to the primary severity/message/span fields.
-- the preferred grouped high-level FFI request mirrors the current Rust config
-  families explicitly through `opforge_asm_source_options`,
-  `opforge_asm_execution_options`, `opforge_asm_output_options`,
-  `opforge_asm_diagnostics_options`, and the top-level
-  `opforge_asm_request`.
-- `opforge_asm_execution_options` includes the current Rust request-scoped
-  execution override slice: `cpu_override`, `max_loop_iterations`, and
-  `opasm_package_path`, which accepts a package file or a directory of family packages.
-- `opforge_asm_output_options` includes the current Rust output override slice:
-  `go_addr`, textual `bin_specs`, `fill_byte` with `fill_byte_set`, and
-  `no_outputs`, in addition to the existing default-output and metadata
-  path controls. On the Rust facade, the corresponding output surface also
-  includes per-artifact filename overrides such as list/hex/srec/hunk naming.
-- grouped FFI `label_output_format = OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT` now
-  means "use the current Rust facade default" rather than the renderer's
-  separate `LabelOutputFormat::Default` variant; today that current default is
-  VICE-style text labels.
-
-Header and review policy:
-
-- `crates/opforge-ffi/opforge.h` is manually maintained for this slice rather than generated.
-- Any ABI-affecting change must update both the Rust definitions in `crates/opforge-ffi/src/lib.rs` and the checked-in header in the same review.
-- `crates/opforge-ffi/tests/abi_contract.rs` exists to exercise the exported boundary and help catch drift between the Rust facade and consumer-facing expectations, including a C compile/static-assert check against `opforge.h` when a C compiler is available.
-- CI should keep a C compiler available so this header drift check remains enforced rather than degrading to a skip.
-
-Rust facade policy:
-
-- `libopforge` is the published pre-1.0 public Rust facade.
-- Advanced implementation crates remain explicit workspace dependencies rather than being re-exported through an overflow namespace in `libopforge`.
-
-Current validation strategy:
-
-- `crates/opforge-lib/src/lib.rs` carries focused in-memory facade tests for prepare/assemble/check plus Rust, VM, and lockstep execution paths.
-- `crates/opforge-ffi/src/lib.rs` carries crate-local smoke and negative-path tests for null pointers, UTF-8 validation, scalar execution-mode validation, and message ownership.
-- `crates/opforge-ffi/tests/abi_contract.rs` adds crate-level integration coverage over the exported FFI boundary.
-
-The current FFI boundary is therefore real but intentionally narrow:
-
-- it proves that the library can be consumed from C,
-- it is appropriate for smoke-path consumers today,
-- it is not yet the final ergonomic FFI surface for tool developers.
+Update the header, implementation and ABI checks together. Test C and C++
+clients against a library built with the unwind-safe `release-ffi` profile.
+See the [cookbook](libopforge-embedding-cookbook.md#7-embedding-from-c-or-c)
+for memory and filesystem configurations.
 
 ---
 

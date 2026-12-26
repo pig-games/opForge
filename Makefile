@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Erik van der Tier
 
-.PHONY: build release clean fmt clippy audit quality-gate workflow-gate arch-boundary-gate native-68000-format-check native-68000-format native-68000-redundant-test-check native-68000-ccr-cleanup-round native-reference-parity-completion reference reference-test test test-core test-external-oracle test-external-oracle-mos6502-64tass test-vm-runtime test-vm-runtime-artifact test-vm-runtime-intel test-vm-rollout-criteria test-vm-parity test-vm-opasm-modes test-build-profile-matrix test-build-combo-smoke ci-core ci-vm-mos6502 ci-vm-intel8080 build-cli build-lsp build-ffi build-ffi-release test-ffi-packaging build-vm-package build-vm-runtime-artifact vm-only-build vm-only-release vm-only-build-embedded vm-only-release-embedded vm-only-build-unbundled vm-only-release-unbundled vm-only-build-unbundled-artifact vm-only-release-unbundled-artifact manual-pdf manual-pdf-latex loc
+.PHONY: build release clean fmt clippy audit quality-gate workflow-gate arch-boundary-gate native-68000-format-check native-68000-format native-68000-redundant-test-check native-68000-ccr-cleanup-round native-reference-parity-completion reference reference-test test test-core test-external-oracle test-external-oracle-mos6502-64tass test-vm-runtime test-vm-runtime-artifact test-vm-runtime-intel test-vm-rollout-criteria test-vm-parity test-vm-opasm-modes test-build-profile-matrix test-build-combo-smoke ci-core ci-vm-mos6502 ci-vm-intel8080 build-cli build-lsp build-ffi build-ffi-release build-ffi-static test-ffi-packaging build-vm-package build-vm-runtime-artifact vm-only-build vm-only-release vm-only-build-embedded vm-only-release-embedded vm-only-build-unbundled vm-only-release-unbundled vm-only-build-unbundled-artifact vm-only-release-unbundled-artifact manual-pdf manual-pdf-latex loc
 
 MANUAL_MD := documentation/opForge-reference-manual.md
 REPO_ROOT := $(shell cd "$$(dirname "$(strip $(MAKEFILE_LIST))")" && pwd -P)
@@ -26,6 +26,10 @@ build-lsp:
 
 build-ffi:
 	cargo build -p ffi
+
+# Separate opt-in archive. Leave the shared-library distribution unchanged.
+build-ffi-static:
+	cargo rustc -p ffi --lib --locked --profile release-ffi --crate-type staticlib -- --print native-static-libs
 
 build-ffi-release:
 	cargo build -p ffi --profile release-ffi --locked --lib

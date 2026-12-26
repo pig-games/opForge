@@ -84,6 +84,7 @@ pub mod diagnostics {
         build_context_lines, build_context_lines_with_range, AsmError, AsmErrorKind, AsmRunError,
         AsmRunReport, Diagnostic, Fixit, Severity,
     };
+    pub use ::types::symbol::{Symbol, SymbolKind, SymbolVisibility};
 }
 
 /// Concern inventory: host I/O adapters and abstraction traits.
@@ -96,6 +97,7 @@ pub mod io {
         default_module_extensions, FsOutputSink, FsSourceProvider, MemoryOutputSink,
         MemorySourceProvider, OutputSink, SourceProvider,
     };
+    pub use ::types::binary_resource::BinaryResourceReader;
 }
 
 /// Concern inventory: processor-neutral routing and failure contracts.
@@ -345,8 +347,9 @@ pub mod formatter {
     /// assert!(output.diagnostics.is_empty());
     /// ```
     pub use ::formatter::{
-        FormatMode, FormatterConfig, FormatterDiagnostic, FormatterEngine, FormatterFileReport,
-        FormatterOutput, FormatterRunReport, FormatterRunSummary,
+        CaseStyle, FormatMode, FormatterConfig, FormatterDiagnostic, FormatterEngine,
+        FormatterFileReport, FormatterOutput, FormatterRunReport, FormatterRunSummary, IndentChar,
+        LabelCaseStyle, LabelColonStyle,
     };
 }
 
@@ -3591,37 +3594,13 @@ impl<'a> PreparedAssembly<'a> {
         &self,
         lines: &[u32],
     ) -> Result<Option<Vec<asm::StatementExpansion>>, asm::AssemblerWorkflowError> {
-        let Some(file) = &self.source_map.root_file else {
-            return Ok(None);
-        };
-        let Some(sources) = self.source_map.source_files.get(file) else {
-            return Ok(None);
-        };
-        let mut previews = std::collections::HashMap::new();
-        for &line in lines {
-            let Some(source) = line.checked_sub(1).and_then(|i| sources.get(i as usize)) else {
-                return Ok(None);
-            };
-            previews.insert(
-                line,
-                Arc::new(::opcore::macro_processor::StatementPreview::new(
-                    file.clone(),
-                    line,
-                    source.clone(),
-                )),
-            );
-        }
-        let previews = Arc::new(previews);
-        let mut request = self.clone();
-        for seed in request.module_template_seeds.values_mut() {
-            seed.observe_statements(Arc::clone(&previews));
-        }
-        normalize_output_options_for_check(&mut request.config.output);
-        let report = request.assemble()?;
-        Ok(if report.error_count() == 0 {
-            lines.iter().map(|line| previews[line].result()).collect()
-        } else {
-            None
+        preview_root_statements(&self.source_map, lines, |previews| {
+            let mut request = self.clone();
+            for seed in request.module_template_seeds.values_mut() {
+                seed.observe_statements(Arc::clone(&previews));
+            }
+            normalize_output_options_for_check(&mut request.config.output);
+            request.assemble()
         })
     }
 
@@ -3640,7 +3619,59 @@ impl<'a> PreparedAssembly<'a> {
     }
 }
 
+type StatementObservations =
+    Arc<std::collections::HashMap<u32, Arc<::opcore::macro_processor::StatementPreview>>>;
+
+fn preview_root_statements(
+    map: &SourceMap,
+    lines: &[u32],
+    check: impl FnOnce(StatementObservations) -> Result<AsmRunReport, asm::AssemblerWorkflowError>,
+) -> Result<Option<Vec<asm::StatementExpansion>>, asm::AssemblerWorkflowError> {
+    let Some(file) = &map.root_file else {
+        return Ok(None);
+    };
+    let Some(sources) = map.source_files.get(file) else {
+        return Ok(None);
+    };
+    let mut previews = std::collections::HashMap::new();
+    for &line in lines {
+        let Some(source) = line.checked_sub(1).and_then(|i| sources.get(i as usize)) else {
+            return Ok(None);
+        };
+        previews.insert(
+            line,
+            Arc::new(::opcore::macro_processor::StatementPreview::new(
+                file.clone(),
+                line,
+                source.clone(),
+            )),
+        );
+    }
+    let previews = Arc::new(previews);
+    let report = check(Arc::clone(&previews))?;
+    Ok(if report.error_count() == 0 {
+        lines.iter().map(|line| previews[line].result()).collect()
+    } else {
+        None
+    })
+}
+
 impl PreparedAssemblySession {
+    /// Preview stable direct statement substitutions in one check, in root line order supplied by the caller.
+    pub fn preview_statements(
+        &self,
+        lines: &[u32],
+    ) -> Result<Option<Vec<asm::StatementExpansion>>, asm::AssemblerWorkflowError> {
+        preview_root_statements(&self.source_map, lines, |previews| {
+            let mut request = self.clone();
+            for seed in request.module_template_seeds.values_mut() {
+                seed.observe_statements(Arc::clone(&previews));
+            }
+            normalize_owned_config_for_check(&mut request.config);
+            request.assemble()
+        })
+    }
+
     /// Returns the root source path used to create this prepared state.
     pub fn root_path(&self) -> &Path {
         self.root_path.as_path()

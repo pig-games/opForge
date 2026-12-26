@@ -17,6 +17,7 @@
 ## Library and contributor references
 
 - [Developer guide](libopforge-developer-guide.md)
+- [Desktop C API v1 and parity checklist](libopforge-c-api.md)
 - [Embedding cookbook](libopforge-embedding-cookbook.md)
 - [Diagnostics and fixits](libopforge-diagnostics-and-fixits-guide.md)
 - [Execution modes and lockstep](libopforge-execution-modes-and-lockstep-guide.md)

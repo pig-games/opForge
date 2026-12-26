@@ -908,7 +908,12 @@ pub fn emit_dependency_file(
     };
     ensure_parent_dir(output_sink, &policy.path)
         .map_err(|err| AsmRunError::new(err, Vec::new(), source_lines.clone()))?;
-    output_sink.write_text(&policy.path, &body).map_err(|err| {
+    let write = if policy.append {
+        output_sink.append_text(&policy.path, &body)
+    } else {
+        output_sink.write_text(&policy.path, &body)
+    };
+    write.map_err(|err| {
         AsmRunError::new(
             AsmError::new(
                 AsmErrorKind::Io,
@@ -2314,9 +2319,9 @@ fn run_assembly_with_prepared(
     // allocating output payloads alongside the assembled image or sections.
     let mut diagnostics = remap_diags(&mut assembler);
     let mut dependency_files = dependency_files;
-    if !request.suppress_outputs && request.dependency_output.is_some() {
-        dependency_files.extend(assembler.binary_resource_dependencies());
-    }
+    dependency_files.extend(assembler.binary_resource_dependencies());
+    dependency_files.sort();
+    dependency_files.dedup();
     assembler.release_source_resources();
     drop((expanded_lines, source_map));
 
@@ -2474,13 +2479,11 @@ fn run_assembly_with_prepared(
         }
 
         if let Some(policy) = request.dependency_output {
-            dependency_files.sort();
-            dependency_files.dedup();
             emit_dependency_file(
                 policy,
                 request.output_format,
                 &dependency_targets,
-                dependency_files,
+                dependency_files.clone(),
                 report_lines.clone(),
                 output_sink,
             )?;
@@ -2493,7 +2496,11 @@ fn run_assembly_with_prepared(
         report_lines,
         assembler.runtime_processing_traces().to_vec(),
     )
-    .with_lockstep_report(assembler.runtime_lockstep_report().clone()))
+    .with_lockstep_report(assembler.runtime_lockstep_report().clone())
+    .with_assembly_metadata(
+        std::mem::take(&mut assembler.symbols).into_entries(),
+        dependency_files,
+    ))
 }
 
 pub fn remap_diagnostics_with_source_map(diagnostics: &mut [Diagnostic], source_map: &SourceMap) {
@@ -4250,7 +4257,19 @@ mod tests {
         let dependencies = sink.text("/virtual/main.d").unwrap().unwrap();
         for path in ["/virtual/leaf.inc", "/virtual/payload.dat"] {
             assert_eq!(dependencies.matches(path).count(), 1, "{dependencies}");
+            assert!(report.dependency_files().contains(&PathBuf::from(path)));
         }
+        let append = super::DependencyOutputPolicy {
+            append: true,
+            ..policy.clone()
+        };
+        let mut request = memory_request(&provider, &sink);
+        request.dependency_output = Some(&append);
+        run_assembly(request).unwrap();
+        assert_eq!(
+            sink.text("/virtual/main.d").unwrap().unwrap(),
+            dependencies.repeat(2)
+        );
         let warning = report
             .diagnostics()
             .iter()

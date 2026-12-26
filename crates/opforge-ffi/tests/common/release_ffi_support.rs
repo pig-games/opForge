@@ -109,6 +109,7 @@ fn parse_header_function_names(header: &str) -> Vec<String> {
         let Some(name) = candidate[..open_paren].split_whitespace().last() else {
             continue;
         };
+        let name = name.trim_start_matches('*');
         if name.starts_with("opforge_") {
             names.push(name.to_string());
         }

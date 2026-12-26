@@ -146,7 +146,7 @@ pub(crate) fn build_hunk_library_payload(
             push_word(&mut records, 1);
         }
     }
-    if strings.len() % 2 != 0 {
+    if !strings.len().is_multiple_of(2) {
         strings.push(0);
     }
     let mut index = Vec::new();

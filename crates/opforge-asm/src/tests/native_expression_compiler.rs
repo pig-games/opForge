@@ -591,8 +591,30 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
     let mut prefix = success("1");
     prefix.tokens = numeric("1,2").0;
     cases.push(prefix);
+    // A branch target and a return address can both exceed i16::MAX.
+    // The literal still has the same Rust postfix and consumed token bytes.
+    use package::ExvmOpcode as Op;
+    let mut high = success("1");
+    high.program = vec![0xff; 0x8004];
+    high.program[..6].copy_from_slice(&[
+        Op::Jump as u8,
+        0,
+        0x80,
+        Op::BuildNumber as u8,
+        Op::Advance as u8,
+        Op::Return as u8,
+    ]);
+    high.program[0x8000..].copy_from_slice(&[Op::Call as u8, 3, 0, Op::End as u8]);
+    high.steps = 6;
+    cases.push(high);
+
     let literal = numeric("1").0;
     for program in [
+        vec![Op::PeekKind as u8],
+        vec![Op::Jump as u8],
+        vec![Op::JumpIfTrue as u8, 0],
+        // Validate the target even when the predicate is false.
+        vec![Op::JumpIfTrue as u8, 3, 0],
         vec![4],
         vec![0x43, 4],
         vec![1, 3, 0],

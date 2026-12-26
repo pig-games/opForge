@@ -28,30 +28,13 @@ FAST_HEADROOM = 8*1024*1024
 ; D0/CCR=status. Growth doubles from 256 bytes, capped at LIMIT. Old storage
 ; survives allocation failure; copy overlap contributes to telemetry peak.
 reserve	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	movea.l a0, a4
-	cmp.l Block.Capacity(a4), d0
-	bls.w good
-	cmpi.l #LIMIT, d0
-	bhi.w bad
-	move.l #256, d4
-sizeLoop
-	cmp.l d0, d4
-	bhs.w allocate
-	add.l d4, d4
-	bra.w sizeLoop
-allocate
-	bsr.w grow
-	bra.w done
-good
-	moveq #0, d0
-	bra.w done
-bad
-	.MEMORY_FAILURE #LIMIT_FAILURE, d0, Block.Capacity(a4), Block.Used(a4)
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d7/a0-a6
-	tst.l d0
+	; An existing caller-bounded block may exceed the default growth limit.
+	cmp.l Block.Capacity(a0), d0
+	bls.w sufficient
+	move.l d1, -(sp)
+	move.l #LIMIT, d1
+	bsr.w reserveBounded
+	movem.l (sp)+, d1
 	rts
 	.bend  ; reserve
 
@@ -60,12 +43,12 @@ done
 ; and clamps to the limit without overflow. Existing capacity is never shrunk;
 ; an over-limit request or failed allocation leaves the block intact.
 reserveBounded	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	movea.l a0, a4
 	cmp.l d1, d0
-	bhi.w bad
-	cmp.l Block.Capacity(a4), d0
-	bls.w good
+	bhi.w overLimit
+	cmp.l Block.Capacity(a0), d0
+	bls.w sufficient
+	movem.l d1-d2/d4/a0-a1/a4-a6, -(sp)
+	movea.l a0, a4
 	move.l #256, d4
 	cmp.l d1, d4
 	bls.w sizeLoop
@@ -82,16 +65,7 @@ capped
 	bra.w sizeLoop
 allocate
 	bsr.w grow
-	bra.w done
-good
-	moveq #0, d0
-	bra.w done
-bad
-	.MEMORY_FAILURE #LIMIT_FAILURE, d0, Block.Capacity(a4), Block.Used(a4)
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d7/a0-a6
-	tst.l d0
+	movem.l (sp)+, d1-d2/d4/a0-a1/a4-a6
 	rts
 	.bend  ; reserveBounded
 
@@ -99,26 +73,17 @@ done
 ; Growth rounds up to eight bytes, retains Used and copies its existing bytes.
 ; Existing capacity is never shrunk; failed allocation leaves the block intact.
 reserveExact	.block
-	movem.l d1-d7/a0-a6, -(sp)
-	movea.l a0, a4
 	cmpi.l #LIMIT, d0
-	bhi.w bad
-	cmp.l Block.Capacity(a4), d0
-	bls.w good
+	bhi.w overLimit
+	cmp.l Block.Capacity(a0), d0
+	bls.w sufficient
+	movem.l d1-d2/d4/a0-a1/a4-a6, -(sp)
+	movea.l a0, a4
 	move.l d0, d4
 	addq.l #7, d4
 	andi.l #$fffffff8, d4
 	bsr.w grow
-	bra.w done
-good
-	moveq #0, d0
-	bra.w done
-bad
-	.MEMORY_FAILURE #LIMIT_FAILURE, d0, Block.Capacity(a4), Block.Used(a4)
-	moveq #1, d0
-done
-	movem.l (sp)+, d1-d7/a0-a6
-	tst.l d0
+	movem.l (sp)+, d1-d2/d4/a0-a1/a4-a6
 	rts
 	.bend  ; reserveExact
 
@@ -172,6 +137,19 @@ done
 	.bend  ; tryOptionalFast
 
 	.priv
+; Shared reserve returns. No registers are saved until growth is needed.
+sufficient	.block
+	moveq #0, d0
+	rts
+	.bend  ; sufficient
+
+; A0=unchanged block, D0=requested bytes. Preserve all but D0/CCR.
+overLimit	.block
+	.MEMORY_FAILURE #LIMIT_FAILURE, d0, Block.Capacity(a0), Block.Used(a0)
+	moveq #1, d0
+	rts
+	.bend  ; overLimit
+
 ; D1 adds an Exec memory requirement to the shared optional allocation.
 allocateOptional	.block
 	movem.l d1-d2/a0-a2/a6, -(sp)

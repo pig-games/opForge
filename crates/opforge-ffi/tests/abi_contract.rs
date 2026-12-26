@@ -361,6 +361,101 @@ fn exported_header_matches_rust_abi_contract() {
         asm_output_options_no_outputs_offset = std::mem::offset_of!(OpforgeAsmOutputOptions, no_outputs),
     );
 
+    let mut c_source = c_source;
+    macro_rules! layout {
+        ($c:literal, $rust:ty, $($field:ident),+) => {{
+            use std::fmt::Write;
+            writeln!(c_source, "_Static_assert(sizeof({}) == {}, \"size {}\");", $c, std::mem::size_of::<$rust>(), $c).unwrap();
+            writeln!(c_source, "_Static_assert(_Alignof({}) == {}, \"align {}\");", $c, std::mem::align_of::<$rust>(), $c).unwrap();
+            $(writeln!(c_source, "_Static_assert(offsetof({}, {}) == {}, \"offset {}.{}\");", $c, stringify!($field), std::mem::offset_of!($rust, $field), $c, stringify!($field)).unwrap();)+
+        }};
+    }
+    layout!(
+        "opforge_asm_request_v2",
+        ffi::OpforgeAsmRequestV2,
+        base,
+        syntax,
+        syntax_aliases,
+        srec_name_override,
+        hunk_name_override,
+        hunk_object_name_override,
+        disable_runtime_traces,
+        source,
+        source_user_data,
+        outputs,
+        capture_outputs
+    );
+    layout!(
+        "opforge_source_reply",
+        ffi::OpforgeSourceReply,
+        data,
+        len,
+        entries
+    );
+    layout!(
+        "opforge_output_callbacks",
+        ffi::OpforgeOutputCallbacks,
+        create_dir,
+        write_file,
+        user_data
+    );
+    layout!(
+        "opforge_output_view_v2",
+        ffi::OpforgeOutputViewV2,
+        path,
+        data,
+        len
+    );
+    layout!(
+        "opforge_symbol_view_v2",
+        ffi::OpforgeSymbolViewV2,
+        name,
+        module_id,
+        value,
+        is_variable,
+        is_public,
+        updated
+    );
+    layout!(
+        "opforge_origin_view_v2",
+        ffi::OpforgeOriginViewV2,
+        file,
+        unexpanded,
+        line,
+        syntax,
+        generated,
+        continuation,
+        macro_scope,
+        caller_relative
+    );
+    layout!(
+        "opforge_trace_view_v2",
+        ffi::OpforgeTraceViewV2,
+        trace,
+        line,
+        pass
+    );
+    layout!(
+        "opforge_formatter_config_v1",
+        ffi::OpforgeFormatterConfigV1,
+        struct_size,
+        preserve_line_endings,
+        preserve_final_newline,
+        align_unlabeled_instructions,
+        split_long_label_instructions,
+        label_alignment_column,
+        max_consecutive_blank_lines,
+        indent_char,
+        label_colon_style,
+        directive_case,
+        mnemonic_case,
+        register_case,
+        hex_literal_case,
+        label_case,
+        routine_label_case,
+        data_label_case,
+        constant_label_case
+    );
     fs::write(&source_path, c_source).expect("write header ABI source");
 
     let output = compile_header_abi_check(&compiler, &source_path, &object_path, &header_dir);
@@ -379,6 +474,18 @@ fn exported_release_ffi_library_exposes_full_header_symbol_surface() {
 
     let library_path = release_ffi_library_path();
     let symbol_names = header_function_names_from_shipped_header();
+    // Pointer-returning declarations used to be skipped by the header scanner.
+    for name in [
+        "opforge_asm_assemble_v2",
+        "opforge_asm_report_message",
+        "opforge_asm_report_output",
+        "opforge_formatter_format_source_v1",
+    ] {
+        assert!(
+            symbol_names.iter().any(|s| s == name),
+            "missing declaration {name}"
+        );
+    }
     let mut missing = Vec::new();
 
     unsafe {

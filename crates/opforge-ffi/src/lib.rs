@@ -5,7 +5,15 @@
 //! This crate is intentionally thin: it maps a small C ABI onto the same
 //! `libopforge`/`api` boundary used by Rust hosts.
 
+mod assembly;
 mod portable_adapter;
+mod results;
+mod services;
+
+pub use assembly::*;
+use results::asm_report_from_workflow_result;
+pub use results::*;
+pub use services::*;
 
 use std::any::Any;
 use std::ffi::c_void;
@@ -290,6 +298,9 @@ pub enum OpforgeLineAstKind {
 
 #[derive(Clone)]
 pub struct OpforgeAsmReport {
+    run: results::RunData,
+    code: Option<CString>,
+    outputs: Vec<(CString, Vec<u8>)>,
     status: OpforgeStatus,
     error_count: usize,
     warning_count: usize,
@@ -316,6 +327,7 @@ struct OpforgeCachedFixit {
 
 #[derive(Clone)]
 struct OpforgeCachedDiagnostic {
+    source: Option<CString>,
     code: CString,
     file: Option<CString>,
     related_spans: Vec<OpforgeCachedRelatedSpan>,
@@ -325,10 +337,13 @@ struct OpforgeCachedDiagnostic {
 }
 
 pub struct OpforgeAsmSession {
+    delivery: assembly::Delivery,
     session: api::asm::AssemblerSession,
 }
 
 pub struct OpforgePreparedAsmSession {
+    metadata: Option<results::PreparedData>,
+    delivery: assembly::Delivery,
     prepared: Option<api::asm::PreparedAssemblySession>,
     failure: Option<OpforgeAsmReport>,
 }
@@ -346,6 +361,7 @@ pub struct OpforgeOpcoreTokenizeReport {
 pub type OpforgeOpasmTokenizeReport = OpforgeOpcoreTokenizeReport;
 pub type OpforgeOpasmParseReport = OpforgeOpcoreModuleItemReport;
 
+#[derive(Clone)]
 pub struct OpforgeProcessingTrace {
     request_texts: Vec<CString>,
 }
@@ -372,6 +388,7 @@ struct OpforgeLockstepDivergenceRecord {
     reason_code: CString,
 }
 
+#[derive(Clone)]
 pub struct OpforgeLockstepReport {
     matches: Vec<OpforgeLockstepMatchRecord>,
     divergences: Vec<OpforgeLockstepDivergenceRecord>,
@@ -679,6 +696,9 @@ impl OpforgeAsmReport {
             diagnostics,
             diagnostic_messages,
             diagnostic_details,
+            code: None,
+            outputs: Vec::new(),
+            run: Default::default(),
         }
     }
 
@@ -715,6 +735,13 @@ impl OpforgeAsmReport {
             diagnostics,
             diagnostic_messages,
             diagnostic_details,
+            code: Some(cstring(if status == OpforgeStatus::InvalidRequest {
+                "asm.workflow.invalid_request"
+            } else {
+                "asm.workflow.io"
+            })),
+            outputs: Vec::new(),
+            run: Default::default(),
         }
     }
 
@@ -810,6 +837,7 @@ impl OpforgeAsmReport {
 impl OpforgeCachedDiagnostic {
     fn from_diagnostic(diag: &Diagnostic) -> Self {
         Self {
+            source: diag.source.as_deref().map(cstring),
             code: cstring(diag.code()),
             file: diag.file().map(cstring),
             related_spans: diag
@@ -1169,6 +1197,9 @@ fn parse_string_list(list: OpforgeStringList, field_name: &str) -> Result<Vec<St
     if list.count == 0 {
         return Ok(Vec::new());
     }
+    if list.count > isize::MAX as usize / std::mem::size_of::<String>() {
+        return Err(format!("{field_name} count overflow"));
+    }
     if list.items.is_null() {
         return Err(format!(
             "{field_name}.items must not be null when count > 0"
@@ -1431,68 +1462,6 @@ fn diagnostic_counts(diagnostics: &[Diagnostic]) -> (usize, usize) {
     (error_count, warning_count)
 }
 
-fn asm_report_from_workflow_result(
-    result: Result<api::diagnostics::AsmRunReport, api::asm::AssemblerWorkflowError>,
-) -> OpforgeAsmReport {
-    match result {
-        Ok(report) => OpforgeAsmReport::ok(
-            report.diagnostics().to_vec(),
-            report.error_count(),
-            report.warning_count(),
-            report.lockstep_report().matches().len(),
-            report.lockstep_report().divergences().len(),
-        ),
-        Err(api::asm::AssemblerWorkflowError::Assemble(err)) => {
-            let (error_count, warning_count) = diagnostic_counts(err.diagnostics());
-            OpforgeAsmReport::error(
-                OpforgeStatus::AssembleError,
-                err.diagnostics().to_vec(),
-                error_count,
-                warning_count,
-                err.lockstep_report().matches().len(),
-                err.lockstep_report().divergences().len(),
-                err.to_string(),
-            )
-        }
-        Err(api::asm::AssemblerWorkflowError::InvalidArgument(err)) => OpforgeAsmReport::error(
-            OpforgeStatus::InvalidRequest,
-            Vec::new(),
-            0,
-            0,
-            0,
-            0,
-            err.to_string(),
-        ),
-        Err(api::asm::AssemblerWorkflowError::InvalidRequest(err)) => OpforgeAsmReport::error(
-            OpforgeStatus::InvalidRequest,
-            Vec::new(),
-            0,
-            0,
-            0,
-            0,
-            err.to_string(),
-        ),
-        Err(api::asm::AssemblerWorkflowError::Io(err)) => OpforgeAsmReport::error(
-            OpforgeStatus::AssembleError,
-            Vec::new(),
-            0,
-            0,
-            0,
-            0,
-            err.to_string(),
-        ),
-        Err(api::asm::AssemblerWorkflowError::Internal(err)) => OpforgeAsmReport::error(
-            OpforgeStatus::AssembleError,
-            Vec::new(),
-            0,
-            0,
-            0,
-            0,
-            err.to_string(),
-        ),
-    }
-}
-
 fn build_high_level_assembler_session_with_request(
     request: &OpforgeAsmRequest,
 ) -> Result<api::asm::AssemblerSession, FfiAsmReportError> {
@@ -1601,7 +1570,7 @@ fn ffi_panic_payload_message(payload: Box<dyn Any + Send>) -> String {
 }
 
 fn ffi_internal_error_report(function_name: &str, detail: impl Into<String>) -> OpforgeAsmReport {
-    OpforgeAsmReport::error(
+    let mut report = OpforgeAsmReport::error(
         OpforgeStatus::AssembleError,
         Vec::new(),
         1,
@@ -1612,7 +1581,9 @@ fn ffi_internal_error_report(function_name: &str, detail: impl Into<String>) -> 
             "internal libopforge panic in {function_name}: {}",
             detail.into()
         ),
-    )
+    );
+    report.code = Some(cstring("asm.workflow.internal"));
+    report
 }
 
 fn ffi_report_boundary(
@@ -1628,11 +1599,8 @@ fn ffi_report_boundary(
     }
 }
 
-fn ffi_session_boundary(body: impl FnOnce() -> *mut OpforgeAsmSession) -> *mut OpforgeAsmSession {
-    match panic::catch_unwind(AssertUnwindSafe(body)) {
-        Ok(session) => session,
-        Err(_) => std::ptr::null_mut(),
-    }
+fn ffi_pointer_boundary<T>(body: impl FnOnce() -> *mut T) -> *mut T {
+    panic::catch_unwind(AssertUnwindSafe(body)).unwrap_or(std::ptr::null_mut())
 }
 
 fn ffi_prepared_session_boundary(
@@ -1642,6 +1610,8 @@ fn ffi_prepared_session_boundary(
     match panic::catch_unwind(AssertUnwindSafe(body)) {
         Ok(prepared) => prepared,
         Err(payload) => into_prepared_session_handle(OpforgePreparedAsmSession {
+            delivery: Default::default(),
+            metadata: None,
             prepared: None,
             failure: Some(ffi_internal_error_report(
                 function_name,
@@ -1973,7 +1943,7 @@ fn with_session_report_boundary(
                 "session pointer must not be null",
             ));
         };
-        into_report_handle(asm_report_from_workflow_result(run(&session.session)))
+        into_report_handle(session.delivery.run(|| run(&session.session)))
     })
 }
 
@@ -2000,7 +1970,7 @@ fn with_prepared_session_report_boundary(
                 "missing prepared session state",
             ));
         };
-        into_report_handle(asm_report_from_workflow_result(run(prepared_session)))
+        into_report_handle(prepared.delivery.run(|| run(prepared_session)))
     })
 }
 
@@ -2135,14 +2105,17 @@ pub unsafe extern "C" fn opforge_asm_check_memory_with_request(
 pub unsafe extern "C" fn opforge_asm_session_create_with_request(
     request: *const OpforgeAsmRequest,
 ) -> *mut OpforgeAsmSession {
-    ffi_session_boundary(|| {
+    ffi_pointer_boundary(|| {
         ffi_test_maybe_panic("opforge_asm_session_create_with_request");
         if request.is_null() {
             return std::ptr::null_mut();
         }
         let request = unsafe { &*request };
         match build_high_level_assembler_session_with_request(request) {
-            Ok(session) => into_session_handle(OpforgeAsmSession { session }),
+            Ok(session) => into_session_handle(OpforgeAsmSession {
+                session,
+                delivery: Default::default(),
+            }),
             Err(_) => std::ptr::null_mut(),
         }
     })
@@ -2196,7 +2169,12 @@ pub unsafe extern "C" fn opforge_asm_session_create_with_request_report(
         let request = unsafe { &*request };
         match build_high_level_assembler_session_with_request(request) {
             Ok(session) => {
-                unsafe { *out_session = into_session_handle(OpforgeAsmSession { session }) };
+                unsafe {
+                    *out_session = into_session_handle(OpforgeAsmSession {
+                        session,
+                        delivery: Default::default(),
+                    })
+                };
                 into_report_handle(OpforgeAsmReport::ok(Vec::new(), 0, 0, 0, 0))
             }
             Err(report) => into_report_handle(*report),
@@ -2217,6 +2195,8 @@ pub unsafe extern "C" fn opforge_asm_session_prepare(
     ffi_prepared_session_boundary("opforge_asm_session_prepare", || {
         let Some(session) = asm_session_ref(session) else {
             return into_prepared_session_handle(OpforgePreparedAsmSession {
+                delivery: Default::default(),
+                metadata: None,
                 prepared: None,
                 failure: Some(OpforgeAsmReport::error(
                     OpforgeStatus::InvalidRequest,
@@ -2232,10 +2212,14 @@ pub unsafe extern "C" fn opforge_asm_session_prepare(
         let prepared = session.session.prepare();
         match prepared {
             Ok(prepared) => into_prepared_session_handle(OpforgePreparedAsmSession {
+                delivery: session.delivery.clone(),
+                metadata: Some(results::PreparedData::new(&prepared)),
                 prepared: Some(prepared),
                 failure: None,
             }),
             Err(err) => into_prepared_session_handle(OpforgePreparedAsmSession {
+                delivery: Default::default(),
+                metadata: None,
                 prepared: None,
                 failure: Some(asm_report_from_workflow_result(Err(err))),
             }),
@@ -2362,7 +2346,7 @@ fn registry_cpu_view_ref(
 #[no_mangle]
 /// Create the default assembler registry handle over the stable Rust registry API.
 pub extern "C" fn opforge_registry_default() -> *mut OpforgeRegistry {
-    Box::into_raw(Box::new(OpforgeRegistry::default_registry()))
+    ffi_pointer_boundary(|| Box::into_raw(Box::new(OpforgeRegistry::default_registry())))
 }
 
 #[no_mangle]
@@ -2514,7 +2498,7 @@ pub unsafe extern "C" fn opforge_registry_cpu_view(
     registry: *const OpforgeRegistry,
     cpu_id: *const c_char,
 ) -> *mut OpforgeRegistryCpuView {
-    registry_cpu_view_lookup_impl(registry, cpu_id)
+    ffi_pointer_boundary(|| registry_cpu_view_lookup_impl(registry, cpu_id))
 }
 
 #[no_mangle]
@@ -2532,7 +2516,7 @@ pub unsafe extern "C" fn opforge_registry_cpu_view_lookup(
     registry: *const OpforgeRegistry,
     cpu_id: *const c_char,
 ) -> *mut OpforgeRegistryCpuView {
-    registry_cpu_view_lookup_impl(registry, cpu_id)
+    ffi_pointer_boundary(|| registry_cpu_view_lookup_impl(registry, cpu_id))
 }
 
 #[no_mangle]
@@ -2688,6 +2672,13 @@ pub unsafe extern "C" fn opforge_registry_cpu_view_free(view: *mut OpforgeRegist
 /// `line` must be non-null and point to a valid NUL-terminated UTF-8 string
 /// for the duration of the call.
 pub unsafe extern "C" fn opforge_opcore_tokenize_line(
+    line: *const c_char,
+    line_num: u32,
+) -> *mut OpforgeOpcoreTokenizeReport {
+    ffi_pointer_boundary(|| opcore_tokenize_line_impl(line, line_num))
+}
+
+fn opcore_tokenize_line_impl(
     line: *const c_char,
     line_num: u32,
 ) -> *mut OpforgeOpcoreTokenizeReport {
@@ -2946,6 +2937,13 @@ pub unsafe extern "C" fn opforge_opasm_tokenize_statement(
     line: *const c_char,
     line_num: u32,
 ) -> *mut OpforgeOpasmTokenizeReport {
+    ffi_pointer_boundary(|| opasm_tokenize_statement_impl(line, line_num))
+}
+
+fn opasm_tokenize_statement_impl(
+    line: *const c_char,
+    line_num: u32,
+) -> *mut OpforgeOpasmTokenizeReport {
     let line = match opt_c_str(line) {
         Ok(Some(text)) => text,
         Ok(None) => {
@@ -3013,6 +3011,10 @@ pub unsafe extern "C" fn opforge_opasm_parse_statement(
     line: *const c_char,
     line_num: u32,
 ) -> *mut OpforgeOpasmParseReport {
+    ffi_pointer_boundary(|| opasm_parse_statement_impl(line, line_num))
+}
+
+fn opasm_parse_statement_impl(line: *const c_char, line_num: u32) -> *mut OpforgeOpasmParseReport {
     let line = match opt_c_str(line) {
         Ok(Some(text)) => text,
         Ok(None) => {
@@ -3275,6 +3277,12 @@ define_module_item_report_accessors!(
 /// for the duration of the call. Any non-null string fields must be valid
 /// NUL-terminated UTF-8 strings.
 pub unsafe extern "C" fn opforge_opasm_process_statement(
+    request: *const OpforgeOpasmProcessConfig,
+) -> *mut OpforgeOpasmProcessReport {
+    ffi_pointer_boundary(|| opasm_process_statement_impl(request))
+}
+
+fn opasm_process_statement_impl(
     request: *const OpforgeOpasmProcessConfig,
 ) -> *mut OpforgeOpasmProcessReport {
     let request = if request.is_null() {
@@ -3819,6 +3827,13 @@ pub unsafe extern "C" fn opforge_opcore_parse_expression(
     line: *const c_char,
     line_num: u32,
 ) -> *mut OpforgeOpcoreExprReport {
+    ffi_pointer_boundary(|| opcore_parse_expression_impl(line, line_num))
+}
+
+fn opcore_parse_expression_impl(
+    line: *const c_char,
+    line_num: u32,
+) -> *mut OpforgeOpcoreExprReport {
     let line = match opt_c_str(line) {
         Ok(Some(text)) => text,
         Ok(None) => {
@@ -4117,6 +4132,13 @@ pub unsafe extern "C" fn opforge_opcore_expr_report_free(report: *mut OpforgeOpc
 /// `line` must be non-null and point to a valid NUL-terminated UTF-8 string
 /// for the duration of the call.
 pub unsafe extern "C" fn opforge_opcore_process_module_item(
+    line: *const c_char,
+    line_num: u32,
+) -> *mut OpforgeOpcoreModuleItemReport {
+    ffi_pointer_boundary(|| opcore_process_module_item_impl(line, line_num))
+}
+
+fn opcore_process_module_item_impl(
     line: *const c_char,
     line_num: u32,
 ) -> *mut OpforgeOpcoreModuleItemReport {
@@ -5670,6 +5692,8 @@ mod tests {
     #[test]
     fn ffi_prepared_session_assemble_handles_missing_prepared_state() {
         let prepared = OpforgePreparedAsmSession {
+            delivery: Default::default(),
+            metadata: None,
             prepared: None,
             failure: None,
         };

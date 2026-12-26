@@ -1,3 +1,5 @@
+#[path = "common/client.rs"]
+mod client;
 #[path = "common/release_ffi_support.rs"]
 mod release_ffi_support;
 
@@ -346,6 +348,20 @@ fn release_profile_catches_forced_ffi_panic() {
         .expect("lock release-ffi parent tests");
     build_release_ffi_cdylib(true);
     let status = run_child(MODE_PANIC);
+    let work = make_temp_dir("panic-c");
+    let exe = work.join(if cfg!(windows) { "panic.exe" } else { "panic" });
+    let lib = release_ffi_library_path().canonicalize().unwrap();
+    if cfg!(windows) {
+        fs::copy(&lib, work.join("opforge.dll")).unwrap();
+    }
+    client::compile(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/panic.c"),
+        &exe,
+        false,
+        &lib,
+    );
+    client::run(Command::new(exe).current_dir(&work));
+    fs::remove_dir_all(work).unwrap();
 
     assert!(
         status.success(),

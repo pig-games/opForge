@@ -18,6 +18,16 @@ nameChar	jmp profileImport.nameChar
 reject	jmp profileImport.reject
 literal	jmp profileImport.literal
 
+	.pub
+; Borrow one configured dictionary for this call. Instruction is a predicate
+; over A0/D0=spelling/bytes, A1=Context. D0/CCR=1 on match, others kept.
+Dictionary	.struct
+Package	.long ?
+Context	.long ?
+Instruction	.long ?
+.endstruct
+DICTIONARY_BYTES = Dictionary.Instruction+4
+	.priv
 	.include "source_instructions.i"
 	.include "source_conditions.i"
 	.include "source_macros.i"
@@ -31,7 +41,7 @@ UNIQUE = CONDITION_BYTES+INSTRUCTION_STATE_BYTES
 STATE_BYTES = UNIQUE+4
 
 ; A0/D0=physical line/bytes, A1/D1=disjoint destination/capacity,
-; A2=reader-local state, A3=current package, D2=explicit aliases.
+; A2=reader-local state, A3=borrowed Dictionary, D2=explicit aliases.
 ; D0/CCR=status, D1=result bytes. Preserve all remaining registers.
 translate	.block
 	movem.l d2-d7/a0-a6, -(sp)
@@ -41,7 +51,7 @@ translate	.block
 	move.l d1, d7
 	movea.l a0, a4
 	movea.l a1, a5
-	movea.l a3, a0
+	movea.l Dictionary.Package(a3), a0
 	jsr profileImport.family
 	bne.w ready
 	movea.l a4, a0

@@ -309,7 +309,8 @@ activeSpeedCpu	.block
 	cmpi.w #1, d0
 	rts
 current
-	movea.l Insn.Package(a6), a0
+	movea.l Insn.Lookup(a6), a0
+	movea.l Dictionary.Package(a0), a0
 	jmp profileImport.speedCpu
 	.bend  ; activeSpeedCpu
 

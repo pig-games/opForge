@@ -1069,6 +1069,11 @@ impl SymbolTable {
     }
 
     #[must_use]
+    pub fn into_entries(self) -> Vec<SymbolTableEntry> {
+        self.entries
+    }
+
+    #[must_use]
     pub fn entries(&self) -> &[SymbolTableEntry] {
         &self.entries
     }

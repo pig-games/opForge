@@ -4,7 +4,9 @@
 //! Error types, diagnostics, and reporting for the assembler.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
+use types::symbol::Symbol;
 
 use opcore::parser::ParseError;
 use types::lockstep::LockstepReport;
@@ -36,6 +38,8 @@ pub struct AsmRunReport {
     source_lines: Arc<Vec<String>>,
     runtime_processing_traces: Vec<(u8, u32, LineProcessingTrace)>,
     lockstep_report: LockstepReport,
+    symbols: Vec<Symbol>,
+    dependencies: Vec<PathBuf>,
 }
 
 impl AsmRunReport {
@@ -49,6 +53,8 @@ impl AsmRunReport {
             source_lines: source_lines.into(),
             runtime_processing_traces,
             lockstep_report: LockstepReport::default(),
+            symbols: Vec::new(),
+            dependencies: Vec::new(),
         }
     }
 
@@ -70,6 +76,26 @@ impl AsmRunReport {
 
     pub fn with_lockstep_report(mut self, lockstep_report: LockstepReport) -> Self {
         self.lockstep_report = lockstep_report;
+        self
+    }
+
+    /// Completed assembly symbols in assembler insertion order.
+    pub fn symbols(&self) -> &[Symbol] {
+        &self.symbols
+    }
+
+    /// Discovered source dependencies plus binary resources actually read.
+    pub fn dependency_files(&self) -> &[PathBuf] {
+        &self.dependencies
+    }
+
+    pub fn with_assembly_metadata(
+        mut self,
+        symbols: Vec<Symbol>,
+        dependencies: Vec<PathBuf>,
+    ) -> Self {
+        self.symbols = symbols;
+        self.dependencies = dependencies;
         self
     }
 

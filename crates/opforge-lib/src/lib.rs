@@ -84,6 +84,7 @@ pub mod diagnostics {
         build_context_lines, build_context_lines_with_range, AsmError, AsmErrorKind, AsmRunError,
         AsmRunReport, Diagnostic, Fixit, Severity,
     };
+    pub use ::types::symbol::{Symbol, SymbolKind, SymbolVisibility};
 }
 
 /// Concern inventory: host I/O adapters and abstraction traits.
@@ -96,6 +97,7 @@ pub mod io {
         default_module_extensions, FsOutputSink, FsSourceProvider, MemoryOutputSink,
         MemorySourceProvider, OutputSink, SourceProvider,
     };
+    pub use ::types::binary_resource::BinaryResourceReader;
 }
 
 /// Concern inventory: processor-neutral routing and failure contracts.
@@ -345,8 +347,9 @@ pub mod formatter {
     /// assert!(output.diagnostics.is_empty());
     /// ```
     pub use ::formatter::{
-        FormatMode, FormatterConfig, FormatterDiagnostic, FormatterEngine, FormatterFileReport,
-        FormatterOutput, FormatterRunReport, FormatterRunSummary,
+        CaseStyle, FormatMode, FormatterConfig, FormatterDiagnostic, FormatterEngine,
+        FormatterFileReport, FormatterOutput, FormatterRunReport, FormatterRunSummary, IndentChar,
+        LabelCaseStyle, LabelColonStyle,
     };
 }
 

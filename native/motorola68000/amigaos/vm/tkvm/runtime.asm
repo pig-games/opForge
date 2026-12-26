@@ -56,11 +56,10 @@ SCRATCH_BUFFER_CAPACITY         = 1024
 ; Check the whole operand before reading a predicate, even on fall-through.
 ; Advance A0 to the next opcode so every taken branch has its target at -4.
 BRANCH_OPERANDS	.macro bytes, invalid
-	move.l a0, d0
-	sub.l a3, d0
-	addq.l #.bytes, d0
-	cmp.l d7, d0
-	bhi.w .invalid
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #.bytes, d0
+	blo.w .invalid
 	addq.l #.bytes, a0
 .endmacro
 
@@ -118,9 +117,6 @@ tkvmRun68000	.block
 	clr.l d2  ; source cursor starts at column 1 / byte 0
 	clr.l d3  ; scratch bytes committed starts at 0
 	move.l d4, LOCAL_CODE_END(a2)
-	clr.l LOCAL_STEP_COUNT(a2)
-	move.l state.TkvmStepBudget, d0
-	move.l d0, LOCAL_STEP_LIMIT(a2)
 	moveq #-1, d0  ; sentinel current byte = EOF until ReadChar runs
 	move.l d0, LOCAL_CURRENT_BYTE(a2)
 	clr.w state.TkvmLastFailureKind
@@ -158,25 +154,31 @@ checkProgramPointer
 	move.l a3, d0
 	beq invalidArgument
 
-	moveq #0, d0  ; proactively reject CR/LF because this slice models one line-input stream only
+	; Reject CR/LF before interpreting this single source line. One read
+	; suffices for both checks. D0 includes the byte being examined.
+	movea.l a4, a1
+	move.l d4, d0
+	beq.w newlineScanDone
 newlineScanLoop
-	cmp.l d4, d0
-	bcc newlineScanDone
 	.TOKEN_WORK #3, #1
-	cmpi.b #10, 0(a4, d0.l)
-	beq newlineUnsupported
-	.TOKEN_WORK #3, #1
-	cmpi.b #13, 0(a4, d0.l)
-	beq newlineUnsupported
-	addq.l #1, d0
-	bra newlineScanLoop
+	move.b (a1)+, d1
+	cmpi.b #10, d1
+	beq.w newlineUnsupported
+	cmpi.b #13, d1
+	beq.w newlineUnsupported
+	subq.l #1, d0
+	bne.w newlineScanLoop
+	bra.w newlineScanDone
 
 newlineUnsupported
-	move.l d0, d2
+	move.l d4, d2
+	sub.l d0, d2
+	moveq #0, d1
 	moveq #abi.STATUS_NEWLINE_UNSUPPORTED, d0
 	bra return
 
 newlineScanDone
+	moveq #0, d1
 	moveq #0, d0
 	move.w state.TkvmProgramStartState, d0
 	cmp.l state.TkvmProgramStateCount, d0
@@ -191,20 +193,22 @@ newlineScanDone
 	cmp.l d7, d0
 	bhi invalidProgramAtCursor
 	lea 0(a3, d0.l), a0
+	move.l d7, LOCAL_PROGRAM_BYTES(a2)
 	lea 0(a3, d7.l), a1
-	clr.l d1  ; token count must still enter the first loop iteration as 0
+	move.l a1, LOCAL_PROGRAM_END(a2)
+	move.l state.TkvmStepBudget, d7
+	moveq #0, d1  ; zero emitted tokens
 
 ; Main bytecode dispatch loop.
 ; A0 is the native program counter, A1 is the bytecode end pointer, D2 is the
 ; source cursor, and LOCAL_CURRENT_BYTE stores the last ReadChar result. This
 ; corresponds directly to the Rust match over TokenizerVmOpcode.
 programLoop
-	move.l LOCAL_STEP_COUNT(a2), d0
-	addq.l #1, d0
-	move.l d0, LOCAL_STEP_COUNT(a2)
-	cmp.l LOCAL_STEP_LIMIT(a2), d0
-	bhi stepLimitExceeded
-	lea 0(a3, d7.l), a1
+	; Charge each attempted instruction before checking its PC. D7 is the
+	; remaining unsigned budget, preserved by all scanner and rule helpers.
+	subq.l #1, d7
+	bcs stepLimitExceeded
+	movea.l LOCAL_PROGRAM_END(a2), a1
 	cmp.l d4, d2
 	bhi invalidProgramAtCursor
 	cmpa.l a1, a0
@@ -227,32 +231,33 @@ dispatchOpcode
 	; opcode-to-handler mapping stays visible and future additions stay local.
 	cmpi.b #abi.OP_COMPOSE_NAMES, d0
 	bhi invalidProgramAtCursor
-	lea TkvmOpcodeDispatchTable(PC), a1
-	movea.l (a1, d0.l*4), a1
-	jmp (a1)
+	; Relative offsets keep A1 at the program end for variable-length rules.
+	add.w d0, d0
+	move.w TkvmOpcodeDispatchTable(pc, d0.w), d0
+	jmp 2(pc, d0.w)  ; the table begins just after the index extension word
 
 TkvmOpcodeDispatchTable
-	.long opcodeEnd
-	.long opcodeReadChar
-	.long opcodeAdvance
-	.long opcodeStartLexeme
-	.long opcodePushChar
-	.long opcodeEmitToken
-	.long opcodeSetState
-	.long opcodeJump
-	.long opcodeJumpIfEol
-	.long opcodeJumpIfByteEq
-	.long opcodeJumpIfClass
-	.long opcodeFail
-	.long opcodeEmitFailure
-	.long invalidProgramAtCursor
-	.long invalidProgramAtCursor
-	.long opcodeScanIdentifier
-	.long opcodeScanNumber
-	.long opcodeScanString
-	.long opcodeScanSymbol
-	.long opcodeNormalizeNumbers
-	.long opcodeComposeNames
+	.word opcodeEnd-TkvmOpcodeDispatchTable
+	.word opcodeReadChar-TkvmOpcodeDispatchTable
+	.word opcodeAdvance-TkvmOpcodeDispatchTable
+	.word opcodeStartLexeme-TkvmOpcodeDispatchTable
+	.word opcodePushChar-TkvmOpcodeDispatchTable
+	.word opcodeEmitToken-TkvmOpcodeDispatchTable
+	.word opcodeSetState-TkvmOpcodeDispatchTable
+	.word opcodeJump-TkvmOpcodeDispatchTable
+	.word opcodeJumpIfEol-TkvmOpcodeDispatchTable
+	.word opcodeJumpIfByteEq-TkvmOpcodeDispatchTable
+	.word opcodeJumpIfClass-TkvmOpcodeDispatchTable
+	.word opcodeFail-TkvmOpcodeDispatchTable
+	.word opcodeEmitFailure-TkvmOpcodeDispatchTable
+	.word invalidProgramAtCursor-TkvmOpcodeDispatchTable
+	.word invalidProgramAtCursor-TkvmOpcodeDispatchTable
+	.word opcodeScanIdentifier-TkvmOpcodeDispatchTable
+	.word opcodeScanNumber-TkvmOpcodeDispatchTable
+	.word opcodeScanString-TkvmOpcodeDispatchTable
+	.word opcodeScanSymbol-TkvmOpcodeDispatchTable
+	.word opcodeNormalizeNumbers-TkvmOpcodeDispatchTable
+	.word opcodeComposeNames-TkvmOpcodeDispatchTable
 
 opcodeComposeNames
 	jsr composeNames
@@ -317,7 +322,6 @@ opcodePushChar
 	bra programLoop
 
 opcodeEmitToken
-	lea 0(a3, d7.l), a1
 	cmpa.l a1, a0
 	bcc invalidProgramAtCursor
 	moveq #0, d0
@@ -333,11 +337,10 @@ opcodeEmitToken
 	bra programLoop
 
 opcodeSetState
-	move.l a0, d0
-	sub.l a3, d0
-	addq.l #2, d0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #2, d0
+	blo invalidProgramAtCursor
 	move.l d1, LOCAL_TEMP_U32(a2)
 	moveq #0, d0
 	move.b (a0)+, d0
@@ -354,18 +357,15 @@ opcodeSetState
 	add.l d0, d0
 	adda.l d0, a1
 	move.l (a1), d0
-	cmp.l d7, d0
+	cmp.l LOCAL_PROGRAM_BYTES(a2), d0
 	bhi invalidProgramAtCursor
 	lea 0(a3, d0.l), a0
 	move.l LOCAL_TEMP_U32(a2), d1
 	bra programLoop
 
 opcodeFail
-	move.l a0, d0
-	sub.l a3, d0
-	addq.l #1, d0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
+	cmpa.l a1, a0
+	bcc invalidProgramAtCursor
 	moveq #0, d0
 	move.b (a0)+, d0
 	move.w #abi.FAILURE_FAIL, state.TkvmLastFailureKind
@@ -373,11 +373,8 @@ opcodeFail
 	bra vmFailureAtCursor
 
 opcodeEmitFailure
-	move.l a0, d0
-	sub.l a3, d0
-	addq.l #1, d0
-	cmp.l d7, d0
-	bhi invalidProgramAtCursor
+	cmpa.l a1, a0
+	bcc invalidProgramAtCursor
 	moveq #0, d0
 	move.b (a0)+, d0
 	move.w #abi.FAILURE_EMIT_DIAG, state.TkvmLastFailureKind
@@ -425,7 +422,7 @@ takeBranch
 	ror.w #8, d0
 	swap d0
 	ror.w #8, d0
-	cmp.l d7, d0
+	cmp.l LOCAL_PROGRAM_BYTES(a2), d0
 	bhi invalidProgramAtCursor
 	lea 0(a3, d0.l), a0
 	bra programLoop

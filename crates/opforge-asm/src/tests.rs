@@ -15820,9 +15820,19 @@ fn motorola68020_tokvm_interpreter_restores_program_counter_after_scan_opcodes()
     assert!(
         tokvm_source_contains(
             &frame_source,
-            "LOCAL_OPCODE_CURSOR             = 24\nLOCAL_STEP_COUNT                = 28\nLOCAL_STEP_LIMIT                = 32\nLOCAL_CODE_END                  = 36\nLOCAL_SIZE                      = 40"
+            "LOCAL_OPCODE_CURSOR             = 24\nLOCAL_PROGRAM_BYTES             = 28\nLOCAL_PROGRAM_END               = 32\nLOCAL_CODE_END                  = 36\nLOCAL_SIZE                      = 40"
         ),
-        "expected tokvm locals to reserve storage for the saved program counter"
+        "expected tokvm locals to save the program counter, length and end"
+    );
+    assert!(
+        tokvm_source_contains(
+            &tokenizer_source,
+            "        subq.l #1, d7\n        bcs stepLimitExceeded\n        movea.l LOCAL_PROGRAM_END(a2), a1\n        cmp.l d4, d2\n        bhi invalidProgramAtCursor\n        cmpa.l a1, a0\n        bcc invalidProgramAtCursor"
+        ) && tokvm_source_contains(
+            &tokenizer_source,
+            "        add.w d0, d0\n        move.w TkvmOpcodeDispatchTable(pc, d0.w), d0\n        jmp 2(pc, d0.w)"
+        ),
+        "expected the step check before fetch and a dispatch preserving A1 as the operand bound"
     );
     assert!(
         tokvm_source_contains(&root_source, ".use opforge.tests.tkvm.tokvm_cli_harness")
@@ -15860,7 +15870,7 @@ fn motorola68020_tokvm_interpreter_supports_manual_lexeme_building_opcodes() {
     assert!(
         tokvm_source_contains(
             &source,
-            "TkvmOpcodeDispatchTable:\n        .long opcodeEnd\n        .long opcodeReadChar\n        .long opcodeAdvance\n        .long opcodeStartLexeme\n        .long opcodePushChar\n        .long opcodeEmitToken\n        .long opcodeSetState"
+            "TkvmOpcodeDispatchTable:\n        .word opcodeEnd-TkvmOpcodeDispatchTable\n        .word opcodeReadChar-TkvmOpcodeDispatchTable\n        .word opcodeAdvance-TkvmOpcodeDispatchTable\n        .word opcodeStartLexeme-TkvmOpcodeDispatchTable\n        .word opcodePushChar-TkvmOpcodeDispatchTable\n        .word opcodeEmitToken-TkvmOpcodeDispatchTable\n        .word opcodeSetState-TkvmOpcodeDispatchTable"
         ),
         "expected the native dispatch table to route StartLexeme, PushChar, EmitToken, and SetState"
     );
@@ -15881,7 +15891,7 @@ fn motorola68020_tokvm_interpreter_supports_manual_lexeme_building_opcodes() {
     assert!(
         tokvm_source_contains(
             &source,
-            "opcodeEmitToken:\n        LEA 0(A3,D7.L),A1\n        CMPA.L A1,A0\n        BCC invalidProgramAtCursor\n        MOVEQ #0,D0\n        MOVE.B (A0)+,D0\n        MOVE.W D0,LOCAL_PENDING_KIND(A2)\n        MOVE.L A0,LOCAL_OPCODE_CURSOR(A2)\n        JSR scanner.normalizePendingCase\n        JSR scanner.commitPendingToken"
+            "opcodeEmitToken:\n        CMPA.L A1,A0\n        BCC invalidProgramAtCursor\n        MOVEQ #0,D0\n        MOVE.B (A0)+,D0\n        MOVE.W D0,LOCAL_PENDING_KIND(A2)\n        MOVE.L A0,LOCAL_OPCODE_CURSOR(A2)\n        JSR scanner.normalizePendingCase\n        JSR scanner.commitPendingToken"
         ),
         "expected EmitToken to read the inline kind operand and commit the pending native token"
     );

@@ -8,10 +8,12 @@
 ; Private to classification, independent of the JumpIfClass operand values.
 MASK_SPACE = 1
 MASK_START = 2
-MASK_CONTINUE = 4
+CONTINUE_BIT = 2
+MASK_CONTINUE = 1<<CONTINUE_BIT
 MASK_DIGIT = 8
 MASK_QUOTE = 16
-MASK_NUMBER = 32
+NUMBER_BIT = 5
+MASK_NUMBER = 1<<NUMBER_BIT
 
 	.section code, kind=code
 	.priv

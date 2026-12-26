@@ -137,28 +137,41 @@ done
 ; tokenizer_runtime_utils.rs. Each helper advances D2 as the live source cursor,
 ; populates LOCAL_PENDING_* metadata, stages lexeme bytes into the scratch
 ; buffer, then commits a token record.
-; A1 holds the class table for the entire scan.
+	.priv
+; Identifiers and numbers copy one byte per source byte. Borrow D1 as the
+; next scratch offset until commit. Keep D3 untouched for partial failures.
+; A1 holds the class table. Bit tests leave the zero-extended byte in D0.
+START_WORD_SCAN	.macro
+	move.l d2, LOCAL_PENDING_START(a2)
+	lea 0(a6, d3.l), a0
+	movem.l d1/a1, -(sp)
+	move.l d3, d1
+	lea char_predicates.ByteClasses, a1
+	moveq #0, d0
+.endmacro
+
+; Restore the token count before committing. A failure reports the start
+; cursor even after copying a partial word, including a trailing prime.
+END_WORD_SCAN	.macro kind
+	move.w #.kind, LOCAL_PENDING_KIND(a2)
+	move.l d2, LOCAL_PENDING_END(a2)
+	sub.l d3, d1
+	move.l d1, LOCAL_PENDING_LEX_LEN(a2)
+	movem.l (sp)+, d1/a1
+	bra.w commitPendingToken
+.endmacro
+
 ; Policy dispatch happens once per identifier, never once per copied byte.
-SCAN_IDENTIFIER	.macro mode, finished, overflow
+SCAN_IDENTIFIER	.macro mode, finished, delimiter, overflow
 loop
-	; D2 stays as the source cursor, A0 walks the next free scratch byte,
-	; and LOCAL_PENDING_LEX_LEN grows in lockstep so commit can later write
-	; both the source span and scratch payload length into the token record.
 	cmp.l d4, d2
 	bcc .finished
-	moveq #0, d0
 	.TOKEN_WORK #3, #1
 	move.b 0(a4, d2.l), d0
-	move.b 0(a1, d0.l), d0
-	andi.b #char_predicates.MASK_CONTINUE, d0
-	beq .finished
-	move.l d3, d0
-	add.l LOCAL_PENDING_LEX_LEN(a2), d0
-	cmp.l d6, d0
+	btst #char_predicates.CONTINUE_BIT, 0(a1, d0.w)
+	beq .delimiter
+	cmp.l d6, d1
 	bcc .overflow
-	moveq #0, d0
-	.TOKEN_WORK #3, #1
-	move.b 0(a4, d2.l), d0
 	.if .mode != abi.CASE_PRESERVE
 	.if .mode == abi.CASE_LOWER
 	cmpi.b #'A', d0
@@ -177,66 +190,53 @@ loop
 copyIdentifierByte
 	move.b d0, (a0)+
 	addq.l #1, d2
-	addq.l #1, LOCAL_PENDING_LEX_LEN(a2)
+	addq.l #1, d1
 	bra loop
 
 .endmacro
 
 ; ---------------------------------------------------------------------------
+	.pub
 ; Scan one identifier token from the current source cursor.
 ; Inputs: A2 = LOCAL_* frame base; A4 = source buffer base; A6 = scratch base;
 ; D2 = source cursor; D3 = scratch bytes used; D4 = source length; D6 =
 ; scratch capacity.
 ; Outputs: D0 = abi.STATUS_SUCCESS or an overflow status; D2 advanced past the
 ; identifier; D1/D3 updated by commitPendingToken on success.
-; Clobbers: A0/CCR.
+; Clobbers: A0-A1/CCR.
 ; CCR: reflects D0 on return.
 scanIdentifierToken	.block
 	; Identifier scan is the native mirror of vm_scan_identifier_token():
 	; walk identifier-continue bytes using the installed package case policy,
 	; then emit one identifier record backed by scratch bytes.
-	move.l d2, LOCAL_PENDING_START(a2)
-	clr.l LOCAL_PENDING_LEX_LEN(a2)
-	lea 0(a6, d3.l), a0
-	move.l a1, -(sp)
-	lea char_predicates.ByteClasses, a1
+	.START_WORD_SCAN
 
 	cmpi.w #abi.CASE_PRESERVE, state.TkvmCaseRule
 	beq.w preserveCase
 	cmpi.w #abi.CASE_UPPER, state.TkvmCaseRule
 	beq.w upperCase
-	.SCAN_IDENTIFIER abi.CASE_LOWER, done, pendingLexemeOverflow
+	.SCAN_IDENTIFIER abi.CASE_LOWER, commit, delimiter, pendingLexemeOverflow
 preserveCase
-	.SCAN_IDENTIFIER abi.CASE_PRESERVE, done, pendingLexemeOverflow
+	.SCAN_IDENTIFIER abi.CASE_PRESERVE, commit, delimiter, pendingLexemeOverflow
 upperCase
-	.SCAN_IDENTIFIER abi.CASE_UPPER, done, pendingLexemeOverflow
+	.SCAN_IDENTIFIER abi.CASE_UPPER, commit, delimiter, pendingLexemeOverflow
 
-done
+delimiter
 	; Match vm_scan_identifier_token(): a trailing prime belongs to the
 	; identifier/register lexeme for Z80 alternate-register spellings like AF'.
-	cmp.l d4, d2
-	bcc commit
-	.TOKEN_WORK #3, #1
-	cmpi.b #39, 0(a4, d2.l)
+	cmpi.b #39, d0
 	bne commit
-	move.l d3, d0
-	add.l LOCAL_PENDING_LEX_LEN(a2), d0
-	cmp.l d6, d0
+	cmp.l d6, d1
 	bcc pendingLexemeOverflow
-	move.b #39, (a0)+
+	move.b d0, (a0)+
 	addq.l #1, d2
-	addq.l #1, LOCAL_PENDING_LEX_LEN(a2)
+	addq.l #1, d1
 
 commit
-	; Identifier spans are half-open in cursor space and become 1-based only
-	; when commitPendingToken serializes them into the native record.
-	move.w #abi.KIND_IDENTIFIER, LOCAL_PENDING_KIND(a2)
-	move.l d2, LOCAL_PENDING_END(a2)
-	movea.l (sp)+, a1
-	bra.w commitPendingToken
+	.END_WORD_SCAN abi.KIND_IDENTIFIER
 
 pendingLexemeOverflow
-	movea.l (sp)+, a1
+	movem.l (sp)+, d1/a1
 	move.l LOCAL_PENDING_START(a2), d2
 	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 	rts
@@ -248,16 +248,12 @@ pendingLexemeOverflow
 ; scratch capacity.
 ; Outputs: D0 = abi.STATUS_SUCCESS or an overflow status; D2 advanced past the
 ; scanned number body; D1/D3 updated by commitPendingToken on success.
-; Clobbers: A0/CCR.
+; Clobbers: A0-A1/CCR.
 ; CCR: reflects D0 on return.
 scanNumberToken	.block
 	; Number scan retains raw spelling and explicit operator boundaries,
 	; leaving base interpretation to downstream token consumers/report logic.
-	move.l d2, LOCAL_PENDING_START(a2)
-	clr.l LOCAL_PENDING_LEX_LEN(a2)
-	lea 0(a6, d3.l), a0
-	move.l a1, -(sp)
-	lea char_predicates.ByteClasses, a1
+	.START_WORD_SCAN
 
 loop
 	; Number scanning intentionally keeps the raw source spelling, including
@@ -265,7 +261,6 @@ loop
 	; interpret base markers just like the Rust runtime does.
 	cmp.l d4, d2
 	bcc done
-	moveq #0, d0
 	.TOKEN_WORK #3, #1
 	move.b 0(a4, d2.l), d0
 	cmpi.b #'$', d0
@@ -279,28 +274,21 @@ checkPrefix
 	beq acceptByte
 	bra done
 checkBody
-	move.b 0(a1, d0.l), d0
-	andi.b #char_predicates.MASK_NUMBER, d0
+	btst #char_predicates.NUMBER_BIT, 0(a1, d0.w)
 	beq done
 acceptByte
-	move.l d3, d0
-	add.l LOCAL_PENDING_LEX_LEN(a2), d0
-	cmp.l d6, d0
+	cmp.l d6, d1
 	bcc pendingLexemeOverflow
-	.TOKEN_WORK #3, #1
-	move.b 0(a4, d2.l), (a0)+
+	move.b d0, (a0)+
 	addq.l #1, d2
-	addq.l #1, LOCAL_PENDING_LEX_LEN(a2)
+	addq.l #1, d1
 	bra loop
 
 done
-	move.w #abi.KIND_NUMBER, LOCAL_PENDING_KIND(a2)
-	move.l d2, LOCAL_PENDING_END(a2)
-	movea.l (sp)+, a1
-	bra.w commitPendingToken
+	.END_WORD_SCAN abi.KIND_NUMBER
 
 pendingLexemeOverflow
-	movea.l (sp)+, a1
+	movem.l (sp)+, d1/a1
 	move.l LOCAL_PENDING_START(a2), d2
 	moveq #abi.STATUS_LEXEME_OVERFLOW, d0
 	rts

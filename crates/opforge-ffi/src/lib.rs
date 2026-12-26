@@ -3282,48 +3282,28 @@ pub unsafe extern "C" fn opforge_opasm_process_statement(
     ffi_pointer_boundary(|| opasm_process_statement_impl(request))
 }
 
-fn opasm_process_statement_impl(
+fn configured_statement<'a>(
     request: *const OpforgeOpasmProcessConfig,
-) -> *mut OpforgeOpasmProcessReport {
-    let request = if request.is_null() {
-        return Box::into_raw(Box::new(OpforgeOpasmProcessReport::error(
-            "request pointer must not be null",
-            0,
-            0,
-            0,
-        )));
-    } else {
-        unsafe { &*request }
-    };
-
-    let line = match opt_c_str(request.line) {
-        Ok(Some(text)) => text,
-        Ok(None) => {
-            return Box::into_raw(Box::new(OpforgeOpasmProcessReport::error(
-                "line must not be null",
-                0,
-                0,
-                0,
-            )));
-        }
-        Err(err) => {
-            return Box::into_raw(Box::new(OpforgeOpasmProcessReport::error(err, 0, 0, 0)));
-        }
-    };
-
-    let processor = match build_opasm_processor(
+) -> Result<(api::asm::opasm::portable::Processor, &'a str, u32), String> {
+    let request = unsafe { request.as_ref() }.ok_or("request pointer must not be null")?;
+    let line = opt_c_str(request.line)?.ok_or("line must not be null")?;
+    let processor = build_opasm_processor(
         request.execution_mode,
         request.cpu_id,
         request.dialect_override,
-    ) {
-        Ok(processor) => processor,
+    )?;
+    Ok((processor, line, request.line_num))
+}
+
+fn opasm_process_statement_impl(
+    request: *const OpforgeOpasmProcessConfig,
+) -> *mut OpforgeOpasmProcessReport {
+    let (processor, line, line_num) = match configured_statement(request) {
+        Ok(input) => input,
         Err(err) => return Box::into_raw(Box::new(OpforgeOpasmProcessReport::error(err, 0, 0, 0))),
     };
-
     let report = match api::asm::opasm::portable::process_statement_with_processor(
-        &processor,
-        line,
-        request.line_num,
+        &processor, line, line_num,
     ) {
         Ok(result) => OpforgeOpasmProcessReport::ok(result),
         Err(err) => OpforgeOpasmProcessReport::error(
@@ -3334,6 +3314,70 @@ fn opasm_process_statement_impl(
         ),
     };
     Box::into_raw(Box::new(report))
+}
+
+#[no_mangle]
+/// # Safety
+/// request and its strings must remain readable for this call.
+pub unsafe extern "C" fn opforge_opasm_tokenize_with_config(
+    request: *const OpforgeOpasmProcessConfig,
+) -> *mut OpforgeOpasmTokenizeReport {
+    ffi_pointer_boundary(|| {
+        let report = match configured_statement(request) {
+            Err(e) => OpforgeOpasmTokenizeReport::error(
+                OpforgeProcessorStatus::InvalidRequest,
+                e,
+                0,
+                0,
+                0,
+            ),
+            Ok((processor, line, n)) => {
+                match api::asm::opasm::portable::tokenize_statement_with_processor(
+                    &processor, line, n,
+                ) {
+                    Ok(tokens) => OpforgeOpasmTokenizeReport::ok_opasm(tokens),
+                    Err(e) => OpforgeOpasmTokenizeReport::error(
+                        OpforgeProcessorStatus::ParseError,
+                        e.message,
+                        e.span.line,
+                        e.span.col_start,
+                        e.span.col_end,
+                    ),
+                }
+            }
+        };
+        Box::into_raw(Box::new(report))
+    })
+}
+
+#[no_mangle]
+/// # Safety
+/// request and its strings must remain readable for this call.
+pub unsafe extern "C" fn opforge_opasm_parse_with_config(
+    request: *const OpforgeOpasmProcessConfig,
+) -> *mut OpforgeOpasmParseReport {
+    ffi_pointer_boundary(|| {
+        let report = match configured_statement(request) {
+            Err(e) => {
+                let mut r = OpforgeOpasmParseReport::error(e, 0, 0, 0);
+                r.status = OpforgeProcessorStatus::InvalidRequest;
+                r
+            }
+            Ok((processor, line, n)) => {
+                match api::asm::opasm::portable::parse_statement_with_processor(&processor, line, n)
+                {
+                    Ok(parsed) => OpforgeOpasmParseReport::ok(parsed.ast),
+                    Err(e) => OpforgeOpasmParseReport::error(
+                        e.message,
+                        e.span.line,
+                        e.span.col_start,
+                        e.span.col_end,
+                    ),
+                }
+            }
+        };
+        Box::into_raw(Box::new(report))
+    })
 }
 
 fn process_report_ref(

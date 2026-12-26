@@ -456,6 +456,14 @@ fn exported_header_matches_rust_abi_contract() {
         data_label_case,
         constant_label_case
     );
+    layout!(
+        "opforge_expansion_view_v2",
+        ffi::OpforgeExpansionViewV2,
+        definition,
+        replacement,
+        body_line,
+        bundled
+    );
     fs::write(&source_path, c_source).expect("write header ABI source");
 
     let output = compile_header_abi_check(&compiler, &source_path, &object_path, &header_dir);

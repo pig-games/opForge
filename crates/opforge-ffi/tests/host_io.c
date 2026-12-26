@@ -6,7 +6,7 @@
 
 typedef struct host {
     size_t writes, reads;
-    int bad_source, fail_read, reject, malformed;
+    int bad_source, fail_read, reject, malformed, preview;
 } host;
 
 static const uint8_t expected[] = {7, 0, 255};
@@ -56,7 +56,9 @@ static uint32_t source(uint32_t op, const char *path, opforge_source_reply *out,
                 out->len = 2;
                 return OPFORGE_SOURCE_OK;
             }
-            text = (i == 2 && h->bad_source) ? "EXTRA .const 2\n.byte unknown_name\n" : contents[i];
+            if (i == 0 && h->preview) {
+                text = " XDEF _Answer\n_Answer:\n moveq #42,d0\n rts\n";
+            } else text = (i == 2 && h->bad_source) ? "EXTRA .const 2\n.byte unknown_name\n" : contents[i];
         } else if (op != OPFORGE_SOURCE_CANONICALIZE) return OPFORGE_SOURCE_MISSING;
     }
     out->data = (const uint8_t *)text;
@@ -222,6 +224,41 @@ int main(void) {
     assert(opforge_asm_report_lockstep_match_count(r) > 0);
     assert(opforge_lockstep_report_match_request_text(opforge_asm_report_lockstep(r), 0));
     opforge_asm_report_free(r);
+    h.preview = 1;
+    opforge_asm_request_v2_init(&q);
+    q.base.source.root_path = files[0];
+    q.base.execution.cpu_override = "68000";
+    q.base.output.emit_outputs = OPFORGE_DEFAULT_OUTPUTS_DISABLE;
+    q.syntax = OPFORGE_SYNTAX_MOT;
+    q.hunk_object_name_override = "answer.o";
+    q.source = source;
+    q.source_user_data = &h;
+    q.outputs = &sink;
+    q.capture_outputs = 1;
+    q.base.execution.execution_mode = OPFORGE_EXECUTION_MODE_VM;
+    r = opforge_asm_session_create_v2(&q, &s);
+    ok(r);
+    opforge_asm_report_free(r);
+    p = opforge_asm_session_prepare(s);
+    assert(p && !opforge_prepared_error(p));
+    {
+        const uint32_t line = 1;
+        r = opforge_prepared_preview_statements(p, &line, 1);
+        ok(r);
+        assert(opforge_asm_report_expansion_count(r) == 1);
+        assert(strstr(opforge_asm_report_expansion(r, 0).replacement, ".export _Answer"));
+        opforge_asm_report_free(r);
+        failed(opforge_prepared_preview_statements(p, NULL, 1));
+        r = opforge_prepared_asm_session_assemble(p);
+        ok(r);
+        assert(opforge_asm_report_output_count(r) == 1);
+        assert(strstr(opforge_asm_report_output(r, 0).path, "answer.o"));
+        assert(opforge_asm_report_output(r, 0).len > 4);
+        assert(h.writes == before + 1);
+        opforge_asm_report_free(r);
+    }
+    opforge_prepared_asm_session_free(p);
+    opforge_asm_session_free(s);
     q.syntax = 99;
     failed(opforge_asm_session_create_v2(&q, &s));
     assert(!s);
@@ -230,5 +267,26 @@ int main(void) {
     q.syntax_aliases.items = bins;
     failed(opforge_asm_assemble_v2(&q));
     failed(opforge_asm_check_v2(NULL));
+    {
+        opforge_opasm_process_config cfg = {" lda #1", 1, OPFORGE_EXECUTION_MODE_VM, "6502", NULL};
+        opforge_opasm_tokenize_report *tokens = opforge_opasm_tokenize_with_config(&cfg);
+        opforge_opasm_parse_report *parsed = opforge_opasm_parse_with_config(&cfg);
+        assert(tokens && opforge_opasm_tokenize_report_token_count(tokens) > 0);
+        assert(parsed && opforge_opasm_parse_report_kind(parsed) == OPFORGE_LINE_STATEMENT);
+        opforge_opasm_tokenize_report_free(tokens);
+        opforge_opasm_parse_report_free(parsed);
+    }
+    {
+        opforge_formatter_config_v1 config;
+        opforge_service_report_v1 *service;
+        assert(opforge_formatter_config_init_v1(&config) == OPFORGE_STATUS_OK);
+        config.mnemonic_case = 1;
+        service = opforge_formatter_format_source_v1("    lda #1\n", &config);
+        assert(service && strstr(opforge_service_report_text_v1(service), "LDA"));
+        opforge_service_report_free_v1(service);
+        service = opforge_registry_resolve_target_v1("6502");
+        assert(service && !strcmp(opforge_service_report_text_v1(service), "m6502"));
+        opforge_service_report_free_v1(service);
+    }
     return 0;
 }

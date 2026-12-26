@@ -65,6 +65,7 @@ struct Symbol {
 
 #[derive(Default, Clone)]
 pub(super) struct RunData {
+    previews: Vec<(CString, CString, u32, bool)>,
     sources: Vec<CString>,
     dependencies: Vec<CString>,
     symbols: Vec<Symbol>,
@@ -265,3 +266,65 @@ pub unsafe extern "C" fn opforge_prepared_origin(
         })
         .unwrap_or_default()
 }
+
+#[repr(C)]
+#[derive(Default)]
+pub struct OpforgeExpansionViewV2 {
+    pub definition: *const c_char,
+    pub replacement: *const c_char,
+    pub body_line: u32,
+    pub bundled: u8,
+}
+
+#[no_mangle]
+/// # Safety
+/// Pass a live prepared handle and count readable u32 line numbers.
+pub unsafe extern "C" fn opforge_prepared_preview_statements(
+    handle: *const OpforgePreparedAsmSession,
+    lines: *const u32,
+    count: usize,
+) -> *mut OpforgeAsmReport {
+    ffi_report_boundary("opforge_prepared_preview_statements", || {
+        let Some(p) = prepared_asm_session_ref(handle) else {
+            return into_report_handle(invalid_request_asm_report("null prepared handle"));
+        };
+        if let Some(error) = &p.failure {
+            return into_report_handle(error.clone());
+        }
+        let Some(prepared) = &p.prepared else {
+            return into_report_handle(invalid_request_asm_report("missing prepared session"));
+        };
+        if lines.is_null()
+            || count == 0
+            || count > isize::MAX as usize / std::mem::size_of::<api::asm::StatementExpansion>()
+        {
+            return into_report_handle(invalid_request_asm_report("invalid preview line array"));
+        }
+        let lines = unsafe { std::slice::from_raw_parts(lines, count) };
+        let mut report = OpforgeAsmReport::ok(Vec::new(), 0, 0, 0, 0);
+        match prepared.preview_statements(lines) {
+            Ok(Some(items)) => {
+                for item in items {
+                    let (definition, bundled) = match item.definition {
+                        api::asm::StatementDefinition::File(path) => (cstring(path), false),
+                        api::asm::StatementDefinition::Bundled(source) => (cstring(source), true),
+                    };
+                    report.run.previews.push((
+                        definition,
+                        cstring(item.replacement),
+                        item.body_line,
+                        bundled,
+                    ));
+                }
+            }
+            Ok(None) => {}
+            Err(err) => return into_report_handle(asm_report_from_workflow_result(Err(err))),
+        }
+        into_report_handle(report)
+    })
+}
+query!(opforge_asm_report_expansion_count, OpforgeAsmReport, report_ref, r => usize, r.run.previews.len());
+query!(opforge_asm_report_expansion, OpforgeAsmReport, report_ref, r,i => OpforgeExpansionViewV2,
+    r.run.previews.get(i).map(|(def, text, line, bundled)| OpforgeExpansionViewV2 {
+        definition: def.as_ptr(), replacement: text.as_ptr(), body_line: *line, bundled: (*bundled).into()
+    }).unwrap_or_default());

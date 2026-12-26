@@ -440,6 +440,22 @@ const char *opforge_prepared_file_path(const opforge_prepared_asm_session *prepa
 size_t opforge_prepared_file_line_count(const opforge_prepared_asm_session *prepared, size_t index);
 const char *opforge_prepared_file_line(const opforge_prepared_asm_session *prepared, size_t file_index, size_t line_index);
 
+/* Preview direct statement calls with one check and no output. Supply count > 0
+ * one-based root lines. The owned report contains all expansions in input order
+ * or zero when no stable preview exists. Definition is a path, or the embedded
+ * source itself when bundled is nonzero. Strings borrow the report. */
+typedef struct opforge_expansion_view_v2 {
+    const char *definition;
+    const char *replacement;
+    uint32_t body_line;
+    uint8_t bundled;
+} opforge_expansion_view_v2;
+opforge_asm_report *opforge_prepared_preview_statements(
+    const opforge_prepared_asm_session *prepared, const uint32_t *lines, size_t count
+);
+size_t opforge_asm_report_expansion_count(const opforge_asm_report *report);
+opforge_expansion_view_v2 opforge_asm_report_expansion(const opforge_asm_report *report, size_t index);
+
 /* Versioned in-memory host services. All strings are NUL-terminated UTF-8.
  * Initialize config with opforge_formatter_config_init_v1 before modifying fields.
  * struct_size must equal sizeof(opforge_formatter_config_v1).
@@ -802,6 +818,11 @@ void opforge_opasm_parse_report_free(opforge_opasm_parse_report *report);
  * Returned strings are borrowed from the report and remain valid until the
  * report is freed.
  */
+/* These calls share CPU, dialect and mode selection. Use the corresponding
+ * tokenize/parse/process report free function. Lower-level processor and
+ * registry constructors can return NULL on a caught panic. */
+opforge_opasm_tokenize_report *opforge_opasm_tokenize_with_config(const opforge_opasm_process_config *request);
+opforge_opasm_parse_report *opforge_opasm_parse_with_config(const opforge_opasm_process_config *request);
 opforge_opasm_process_report *opforge_opasm_process_statement(
     const opforge_opasm_process_config *request
 );

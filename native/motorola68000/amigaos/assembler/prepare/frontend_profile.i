@@ -253,10 +253,7 @@ profileNames	.block
 	lea LEXEMES(a6), a0
 	adda.l writer.TOKEN_BYTES+writer.Token.Offset(a3), a0
 	move.l writer.TOKEN_BYTES+writer.Token.Length(a3), d0
-	move.l d3, -(sp)
-	jsr profileImport.find
-	move.l (sp)+, d3
-	cmpi.l #profileImport.EQU_OP, d0
+	jsr profileImport.isEquate
 	bne.w keyword
 definition
 	moveq #1, d5

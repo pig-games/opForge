@@ -362,10 +362,8 @@ operationKind	.block
 lookup
 	cmpi.b #'.', (a0)
 	beq.w done
-	move.l Insn.OpBytes(a6), d0
-	bsr.w mnemonic
-	beq.w ordinary
-	; Unsized and noncanonical spellings need not be package mnemonics.
+	; Known branch and classic spellings take the same operand path as
+	; package mnemonics. Ask the dictionary only for the remaining heads.
 	bsr.w branchKind
 	bne.w ordinary
 	movea.l Insn.Op(a6), a0
@@ -375,6 +373,8 @@ lookup
 	movem.l (sp)+, d6
 	bne.w ordinary
 	move.l Insn.OpBytes(a6), d0
+	bsr.w mnemonic
+	beq.w ordinary
 	cmpi.l #10, d0
 	blo.w done
 	jsr profileImport.find

@@ -131,8 +131,6 @@ FirstField	.long ?
 SEQUENCE_BYTES = Sequence.FirstField+4
 State	.struct
 Cursor	.long ?
-Pc	.long ?
-Steps	.long ?
 Used	.long ?
 TokenCursor	.long ?
 TokenKind	.word ?
@@ -223,10 +221,12 @@ clear
 	add.l Request.OutputBytes(a5), d0
 	bcs.w programBad
 outputReady
-	; Immutable for this compile, including nested grouping execution.
-	; Private helpers and enabled telemetry preserve A3/A4.
+	; The program bounds stay fixed throughout nested execution.
+	; A2 walks the bounded [A3,A4) program. The public entry saves all three.
 	movea.l Request.Program(a5), a3
-	movea.l Request.ProgramBytes(a5), a4
+	movea.l a3, a4
+	adda.l Request.ProgramBytes(a5), a4
+	move.l Request.StepBudget(a5), d7
 	bsr.w execute
 	bne.w finish
 	cmpi.w #1, State.Values(a6)
@@ -273,21 +273,27 @@ restore
 	rts
 	.bend  ; compile
 	.priv
-; Execute the same canonical program at PC0, with separate output/call barriers.
-; A3=validated program,A4=length,A5=request,A6=scratch.
-; D0=status; other working registers private/clobbered, A3-A6 preserved.
+; A2=cursor,A4=end. Read an opcode or argument into D1 and advance A2.
+READ_BYTE	.macro invalid
+	cmpa.l a4, a2
+	bhs.w .invalid
+	moveq #0, d1
+	move.b (a2)+, d1
+	.endmacro
+
+; Start at PC0 with separate output/call barriers. Preserve the outer cursor
+; across nested execution. The VM call stack holds offsets, never addresses.
+; A3=program,A4=end,A5=request,A6=scratch. Nested executions share D7,
+; the unsigned remaining step budget. D0/CCR=status, A2-A6 preserved.
 execute	.block
-	move.l State.Pc(a6), -(sp)
+	move.l a2, -(sp)
 	move.w State.Calls(a6), -(sp)
 	move.w State.Outputs(a6), -(sp)
-	clr.l State.Pc(a6)
+	movea.l a3, a2
 next
-	move.l State.Steps(a6), d0
-	cmp.l Request.StepBudget(a5), d0
-	bhs.w stepsBad
-	addq.l #1, State.Steps(a6)
-	bsr.w programByte
-	bne.w done
+	subq.l #1, d7
+	bcs.w stepsBad
+	.READ_BYTE programBad
 	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_EXVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_EXPRESSION_FRONTEND
 	cmpi.w #OP_FAIL, d1
 	bhi.w programBad
@@ -311,14 +317,14 @@ end
 jump
 	bsr.w target
 	bne.w done
-	move.l d2, State.Pc(a6)
+	lea 0(a3, d2.l), a2
 	bra.w next
 conditional
 	bsr.w target
 	bne.w done
 	tst.w State.Predicate(a6)
 	beq.w next
-	move.l d2, State.Pc(a6)
+	lea 0(a3, d2.l), a2
 	bra.w next
 call
 	bsr.w target
@@ -334,9 +340,7 @@ call
 countRecursion
 	cmp.l d4, d0
 	bhs.w recursionReady
-	move.l CALLS(a6, d0.l), d1
-	swap d1
-	cmp.w d2, d1
+	cmp.w CALLS(a6, d0.l), d2
 	bne.w recursionNext
 	addq.w #1, d5
 	cmpi.w #MAX_DEPTH+1, d5
@@ -345,13 +349,12 @@ recursionNext
 	addq.l #4, d0
 	bra.w countRecursion
 recursionReady
-	lsl.l #2, d3
-	move.l d2, d1
-	swap d1
-	move.w State.Pc+2(a6), d1
-	move.l d1, CALLS(a6, d3.l)
+	move.w d2, CALLS(a6, d4.l)
+	move.l a2, d1
+	sub.l a3, d1
+	move.w d1, CALLS+2(a6, d4.l)
 	addq.w #1, State.Calls(a6)
-	move.l d2, State.Pc(a6)
+	lea 0(a3, d2.l), a2
 	bra.w next
 returning
 	moveq #0, d3
@@ -361,25 +364,22 @@ returning
 	subq.w #1, State.Calls(a6)
 	subq.w #1, d3
 	lsl.l #2, d3
-	move.l CALLS(a6, d3.l), d1
-	andi.l #65535, d1
-	move.l d1, State.Pc(a6)
+	moveq #0, d1
+	move.w CALLS+2(a6, d3.l), d1
+	lea 0(a3, d1.l), a2
 	bra.w next
 peekKind
-	bsr.w programByte
-	bne.w done
+	.READ_BYTE programBad
 	bsr.w kindMatch
 	bne.w done
 	bra.w next
 peekOperator
-	bsr.w programByte
-	bne.w done
+	.READ_BYTE programBad
 	bsr.w operatorMatch
 	bne.w done
 	bra.w next
 consumeKind
-	bsr.w programByte
-	bne.w done
+	.READ_BYTE programBad
 	bsr.w kindMatch
 	bne.w done
 	tst.w State.Predicate(a6)
@@ -388,8 +388,7 @@ consumeKind
 	beq.w buildSpan
 	bra.w advance
 consumeOperator
-	bsr.w programByte
-	bne.w done
+	.READ_BYTE programBad
 	bsr.w operatorMatch
 	bne.w done
 	tst.w State.Predicate(a6)
@@ -546,8 +545,7 @@ ternary
 	moveq #0, d4
 	bra.w operatorReady
 operation
-	bsr.w programByte
-	bne.w done
+	.READ_BYTE programBad
 	move.w d1, State.OperatorDetail(a6)
 	cmpi.w #1, d1
 	blo.w programBad
@@ -628,8 +626,7 @@ combined
 	bra.w next
 range
 	move.w #SYNTAX_RANGE, State.OperatorKind(a6)
-	bsr.w programByte
-	bne.w done
+	.READ_BYTE programBad
 	move.w d1, State.OperatorDetail(a6)
 	cmpi.w #3, d1
 	bhi.w programBad
@@ -776,7 +773,7 @@ syntaxBad
 	moveq #STATUS_SYNTAX, d0
 done
 	addq.l #4, sp
-	move.l (sp)+, State.Pc(a6)
+	movea.l (sp)+, a2
 	tst.l d0
 	rts
 ; Relative handler offsets for the current canonical opcodes. Holes fail;
@@ -1101,39 +1098,22 @@ done
 	rts
 	.bend  ; parseMember
 
-; Fetch one canonical program byte; A3=program,A4=length,A6=scratch.
-; D1=byte, D0/CCR=status; all other registers preserved. Every fetch is bounded.
-programByte	.block
-	move.l State.Pc(a6), d0
-	cmp.l a4, d0
-	bhs.w bad
-	moveq #0, d1
-	move.b 0(a3, d0.l), d1
-	addq.l #1, State.Pc(a6)
-	moveq #STATUS_OK, d0
-	rts
-bad
-	moveq #STATUS_PROGRAM, d0
-	rts
-	.bend  ; programByte
-
-; Read and validate LE u16 control target using the same A3/A4 program cache.
-; D2=offset; D0/CCR=status. Preserve A3-A6.
+; A2=cursor,A4=end. Read a bounded little-endian u16, possibly unaligned
+; on the 68020. D2=validated offset, D0/CCR=status. A3-A6 preserved.
 target	.block
-	bsr.w programByte
-	bne.w done
-	move.l d1, d2
-	bsr.w programByte
-	bne.w done
-	lsl.w #8, d1
-	or.w d1, d2
-	cmp.l a4, d2
+	move.l a4, d0
+	sub.l a2, d0
+	cmpi.l #2, d0
+	blo.w bad
+	moveq #0, d2
+	move.w (a2)+, d2
+	ror.w #8, d2
+	cmp.l Request.ProgramBytes(a5), d2
 	bhs.w bad
 	moveq #STATUS_OK, d0
-	bra.w done
+	rts
 bad
 	moveq #STATUS_PROGRAM, d0
-done
 	rts
 	.bend  ; target
 
@@ -1415,32 +1395,32 @@ done
 	rts
 	.bend  ; semanticError
 
-; D0=byte count; A1=reserved cursor,D7 scratch,D0/CCR=0.
+; D0=byte count; A1=reserved cursor,D0/CCR=0.
 ; Defer recipe-capacity errors until grammar completes: syntax, steps and
 ; depth retain their original cursor/priority. No subsequent bytes are written
 ; after an emitter failure; public Used/FieldCount remain zero on failure.
 room	.block
 	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
-	beq.w syntaxOnly
+	beq.w done
 	bsr.w writing
-	bne.w counted
-	move.l Request.OutputBytes(a5), d7
-	sub.l State.Used(a6), d7
+	bne.w countOnly
+	add.l State.Used(a6), d0
 	bcs.w bad
-	cmp.l d0, d7
-	blo.w bad
+	cmp.l Request.OutputBytes(a5), d0
+	bhi.w bad
 	movea.l Request.Output(a5), a1
 	adda.l State.Used(a6), a1
 	bra.w counted
 bad
 	move.l #STATUS_OUTPUT, State.EmitStatus(a6)
 counted
+	move.l d0, State.Used(a6)
+done
+	moveq #STATUS_OK, d0
+	rts
+countOnly
 	add.l d0, State.Used(a6)
-	moveq #STATUS_OK, d0
-	rts
-syntaxOnly
-	moveq #STATUS_OK, d0
-	rts
+	bra.w done
 	.bend  ; room
 ; CCR=Z only while payload writes are enabled; preserves all registers.
 writing	.block
@@ -1464,7 +1444,7 @@ done
 	moveq #STATUS_OK, d0
 	rts
 	.bend  ; requireTyped
-; D1=byte/LE word. D0/CCR=status; A1/D7 scratch; others preserved.
+; D1=byte/LE word. D0/CCR=status; A1 scratch; others preserved.
 emitByte	.block
 	moveq #1, d0
 	bsr.w room

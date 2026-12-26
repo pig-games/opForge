@@ -608,6 +608,32 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
     high.steps = 6;
     cases.push(high);
 
+    // Re-enter at PC zero for the inner expression. Its five steps count
+    // against the same budget as the four steps in the outer expression.
+    let mut group = typed_success("(1)");
+    group.program = vec![
+        Op::PeekKind as u8,
+        package::ExvmTokenKind::OpenParen as u8,
+        Op::JumpIfTrue as u8,
+        8,
+        0,
+        Op::BuildNumber as u8,
+        Op::Advance as u8,
+        Op::End as u8,
+        Op::ParseGrouping as u8,
+        Op::End as u8,
+    ];
+    group.steps = 9;
+    cases.push(failure(
+        group.tokens.clone(),
+        group.program.clone(),
+        group.capacity,
+        group.steps - 1,
+        5,
+        group.tokens.len() as u32,
+    ));
+    cases.push(group);
+
     let literal = numeric("1").0;
     for program in [
         vec![Op::PeekKind as u8],

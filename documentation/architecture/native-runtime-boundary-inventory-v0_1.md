@@ -413,11 +413,11 @@ Imports: `opforge.packages.format`, `opforge.packages.names`, `opforge.assembler
 
 Source: `native/motorola68000/amigaos/vm/exvm/runtime.asm`
 
-Entry: `compile`. Static routines: 36. Possible imports: 4. Section declarations: `code`, `data`.
+Entry: `compile`. Static routines: 35. Possible imports: 4. Section declarations: `code`, `data`.
 
 Literal include closure (4 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/telemetry_macros_enabled.i`, `native/motorola68000/amigaos/vm/exvm/syntax_events.i`.
 
-Routines: `compile`, `execute`, `parseSequence`, `parseStruct`, `parseIndex`, `parseMember`, `programByte`, `target`, `token`, `kindMatch`, `operatorMatch`, `construction`, `leaf`, `valuePush`, `push`, `pop`, `top`, `topAtCount`, `readFragment`, `valueName`, `semanticError`, `room`, `writing`, `requireTyped`, `emitByte`, `emitWord`, `literalLong`, `syntaxLeaf`, `syntaxBase`, `syntaxOperation`, `syntaxSequence`, `syntaxStruct`, `syntaxField`, `syntaxIndex`, `syntaxMember`, `syntaxEmit`.
+Routines: `compile`, `execute`, `parseSequence`, `parseStruct`, `parseIndex`, `parseMember`, `target`, `token`, `kindMatch`, `operatorMatch`, `construction`, `leaf`, `valuePush`, `push`, `pop`, `top`, `topAtCount`, `readFragment`, `valueName`, `semanticError`, `room`, `writing`, `requireTyped`, `emitByte`, `emitWord`, `literalLong`, `syntaxLeaf`, `syntaxBase`, `syntaxOperation`, `syntaxSequence`, `syntaxStruct`, `syntaxField`, `syntaxIndex`, `syntaxMember`, `syntaxEmit`.
 
 Imports: `opforge.vm.tkvm.abi`, `opforge.assembler.source.records`, `opforge.vm.exprvm.runtime`, `opforge.debug.runtime_profile`.
 

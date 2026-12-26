@@ -776,7 +776,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.assembler.output.hunk_image': ('1256749b9f1246960896cbb85c9cc4825e3c8032bc80d338374a9f5b6de52d91', 6, 0, ('code', 'hunk_image_code', 'code'), 12),
  'opforge.packages.loader': ('324a923ac1366385af4626cde4ffa758668eea3848f4d3572babf1819daf2bbb', 10, 8, ('code', 'bss'), 27),
  'opforge.packages.validation': ('783f4a244497fc6b371f321d56e51a15c251c472352d9c11e5ead77b75a448a6', 8, 15, ('code',), 13),
- 'opforge.vm.exvm.runtime': ('31fc864105d4d29a9b87ff41d60b58ac1316c1bf96492771a957716fa4a98611', 36, 4, ('code', 'data'), 158),
+ 'opforge.vm.exvm.runtime': ('67ed8e4e328e0e83a0a51b8a4f5848765e7959cea6710053bf7ff5af2c5ed49e', 35, 4, ('code', 'data'), 154),
  'opforge.vm.exprvm.runtime': ('6a1b2e6bdf245b267cb1dee0c213fe916c31bd617d6f0b9c451cf9774059e06c', 5, 1, ('code', 'bss'), 2),
  'opforge.vm.exprvm.i64_math': ('4687693b54bb682fe512ced3f588b5fa689a2f3ae27b629e90a66636f7949269',
                                 4,

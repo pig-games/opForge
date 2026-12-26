@@ -202,6 +202,29 @@ label, indentation and dotted name once per line. Built-in macro directives
 allow whitespace after the dot. An invocation requires its name immediately
 after the dot. Statement parsing still uses the registered statement hooks.
 
+The [statement scope](../crates/opforge-core/src/macro_processor/statement_scope.rs)
+builds a view of caller-visible names only when the processor needs it.
+Definitions, imports and seeding invalidate the view. Export consumes the
+table. Private helper calls borrow the declarations of the defining
+module. Each invocation still runs the VM matcher with its current source
+and validates the selected declaration. A [package spelling check](../crates/opforge-vm/src/packed_statement_vm/head.rs)
+rules out impossible declaration heads before tokenization.
+
+The [macro processor](../crates/opforge-core/src/macro_processor.rs)
+uses the definition found during name lookup for both argument parsing
+and expansion. Ordinary calls borrow it. An instruction-list parameter
+requires a copy before capture mutates the processor. Invocation arguments,
+generated labels and capture state still belong to the individual expansion.
+
+[Active source traversal](../crates/opforge-asm/src/active_sources.rs)
+borrows a range of physical origins while it processes a call. After the
+processor and its hooks have run, `expand_active_changes` can return
+`None` for one unchanged line. A successful expansion with no lines
+consumes the original row. Emitted rows keep their source locations.
+The [Motorola adapter](../crates/opforge-families/src/m68k/mot_source.rs)
+owns equate spelling and operand rewrites. The adapter checks visible
+names and declaration order in the current pass.
+
 The [Desktop preprocessor](../crates/opforge-asm/src/preprocess.rs) records
 statement definitions and invocations as ordered events, including checks
 that end in errors. `take_runtime_processing_traces` converts those events
@@ -268,6 +291,40 @@ can use a borrowed prefix and leaf. Lookup folds ASCII case in the same
 way for short and long keys. A dotted import owns its qualifier even if a
 forward target is missing. Bare names retain their lexical, global and
 import precedence, including shadowing by forward block declarations.
+
+For [typed values](../crates/opforge-asm/src/line.rs), a scope adds a prefix
+to the name. If no key in a small table ends in that spelling under ASCII
+case folding, the assembler can rule out every lexical scope and the global
+name together. An import can rename an item, so it still needs resolution.
+A capacity limit bounds the scan even after removals.
+
+[Binding resolution](../crates/opforge-asm/src/asmline_eval.rs) checks
+loop variables, scoped values and visible entries in order. Deciding
+whether to evaluate a typed value can borrow the binding. For a symbol
+entry, a recorded relocation takes precedence over an absolute declaration
+and then an inferred section. A dotted scalar offset still resolves its
+fields during evaluation, including any diagnostics. The check keeps no
+result between operands or across passes. The [test for a relocation
+target](../crates/opforge-asm/src/asmline_relocation.rs) keeps the scoped
+binding alongside the name used for relocation metadata. A private entry
+can affect target classification even if a read would fail. Each decision
+still checks the active iterator and current relocation state.
+
+A visible scalar covering the entire dotted name takes precedence over
+shorter record prefixes. An attached value or an unresolved field still
+needs the owner check.
+
+The [dependency traversal](../crates/opforge-types/src/symbol.rs)
+uses a stable ordering for roots and outgoing references. Visiting a
+name assigns its importer. A queued root can still be reached first
+through a different module.
+
+When an imported section has references outside blocks, the [layout
+pass](../crates/opforge-asm/src/engine.rs) borrows its labels and copies
+the target list once while recording the individual dependencies. Root
+sections contribute their references directly. Registration borrows the
+declared module name when present. It takes priority over a matching
+module prefix. Each source spelling retains its own set of targets.
 
 Each Desktop symbol table remembers up to 32 spellings of at most
 128 bytes. It can reuse a position or a miss only when the entry count
@@ -382,12 +439,21 @@ separate VM contracts:
     `PortableExprProgram` rather than depending on a mandatory post-parse Rust
     AST-lowering seam.
 
-Key entrypoints:
+The [runtime bridge](../crates/opforge-vm/src/vm_opcore.rs) parses expression
+tokens and evaluates programs under the selected family contract. The
+assembler can compile scalar and shape-preserving expressions with
+[`compile_core_expr_to_portable_program`](../crates/opforge-core/src/expr_vm.rs#L651) and
+[`compile_core_expr_to_portable_program_shape_preserving`](../crates/opforge-core/src/expr_vm.rs#L836).
+The first symbol keeps its original spelling in the program's first slot.
+The compiler indexes later spellings separately. Repeating a symbol uses
+its original index, including when all 65,536 indices are occupied.
 
-- parse an assembler expression token range into a portable program: [`crates/opforge-vm/src/vm_opcore.rs`](../crates/opforge-vm/src/vm_opcore.rs)
-- evaluate a portable expression program under the active family contract: [`crates/opforge-vm/src/vm_opcore.rs`](../crates/opforge-vm/src/vm_opcore.rs)
-- compile scalar or shape-preserving `EXPR` programs: [`crates/opforge-core/src/expr_vm.rs#L493`](../crates/opforge-core/src/expr_vm.rs#L493), [`crates/opforge-core/src/expr_vm.rs#L511`](../crates/opforge-core/src/expr_vm.rs#L511)
-- evaluate scalar or shape-preserving `EXPR` programs: [`crates/opforge-core/src/expr_vm.rs#L529`](../crates/opforge-core/src/expr_vm.rs#L529), [`crates/opforge-core/src/expr_vm.rs#L541`](../crates/opforge-core/src/expr_vm.rs#L541)
+[Member binding](../crates/opforge-asm/src/asmline_member_bindings.rs)
+identifies the declaration that owns a qualified name before the remaining
+fields are interpreted. A deferral check needs only that owner. Evaluation
+can borrow an unchanged literal or simple name. The [constant resolver](../crates/opforge-asm/src/asmline_constants.rs)
+collects dependencies and determines scalar eligibility in the same walk,
+visiting names even after a structured value has ruled out a scalar result.
 
 `PRVM` owns statement and operand-shape parsing. When a parser VM program uses
 `ParseOperandExprRange`, the subcall boundary is the pure expression token range
@@ -397,10 +463,7 @@ stay in PRVM/opasm handling include immediate operands, m68k tuple,
 postincrement and predecrement forms, register pairs, bitfield suffixes, and
 long-indirect bracket forms.
 
-The actual portable expression evaluator VM is implemented in `opcore::expr_vm`:
-
-- opcode definitions: [`crates/opforge-core/src/expr_vm.rs#L11-L128`](../crates/opforge-core/src/expr_vm.rs#L11-L128)
-- execution loop: [`crates/opforge-core/src/expr_vm.rs#L321-L442`](../crates/opforge-core/src/expr_vm.rs#L321-L442)
+Section [6.4](#64-portable-expression-evaluator-vm-expr) describes the evaluator.
 
 Covered scalar leaf, unary, arithmetic, shift, comparison, bitwise/logical,
 ternary, string-literal, and transparent scalar-wrapper expressions are now
@@ -505,6 +568,22 @@ within that call. Every request evaluates it against live assembler state.
 Results, layout requests, diagnostics and the expression budget remain
 specific to that evaluation.
 
+The selector resolves the package owner IDs in dialect, CPU and family
+order once per selection. Register lookups and implied-form checks use
+the same order as the encoding, fixup, branch and value programs. Each
+program still checks its kind and uses the selected package bytecode.
+Already lowercase mnemonic and shape keys stay borrowed.
+
+The [selector input](../crates/opforge-vm/src/execution_model/encoding_bridge.rs)
+borrows a fixed shape name for zero, one or two operands. Longer forms
+build a name from each component. An immediate destination in a pair
+keeps its wrapper except in the register-immediate form.
+
+A [package selection](../crates/opforge-vm/src/execution_model/selector_bridge.rs)
+carries the mnemonic ID and owner order into the final encoder for the
+same request. Family resolvers can map the spelling and therefore perform
+their own lookup. Both routes enforce the candidate budget.
+
 A selection remembers two register names of up to eight bytes and their
 scoped package lookups, including misses. Keys use the exact bytes and length.
 Longer names use the ordinary lookup. The next selection starts empty,
@@ -520,6 +599,12 @@ the selected program and `execute_encoding_program` runs its bytecode.
 For relocation decisions the assembler first looks for a potential target.
 When a target is possible, the absolute-value proof still considers the
 whole expression, including section differences and typed values.
+The [relocation check](../crates/opforge-asm/src/asmline_relocation.rs)
+uses the same typed VM result for the absolute check and the target
+section of a single operand. Position projections compare mapped output
+sections. An instruction can use a size suffix where data treats the
+same text as part of the name. Children, assignments and subsequent
+queries resolve against the current address and live symbol state.
 
 ### 4.12 Final output emission
 
@@ -699,10 +784,10 @@ The covered `EXVM` grammar is operand-shape-free expression syntax: literals, sy
 
 ### 6.4 Portable Expression Evaluator VM (`EXPR`)
 
-Definition and opcode table: [`crates/opforge-core/src/expr_vm.rs#L11-L128`](../crates/opforge-core/src/expr_vm.rs#L11-L128)  
-Scalar entrypoint: [`crates/opforge-core/src/expr_vm.rs#L529`](../crates/opforge-core/src/expr_vm.rs#L529)  
-Shape-preserving entrypoint: [`crates/opforge-core/src/expr_vm.rs#L541`](../crates/opforge-core/src/expr_vm.rs#L541)  
-Shared execution loop: [`crates/opforge-core/src/expr_vm.rs#L1007`](../crates/opforge-core/src/expr_vm.rs#L1007)
+[`ExprVmOpcode`](../crates/opforge-core/src/expr_vm.rs#L17) defines the operations.
+[`eval_portable_expr_program`](../crates/opforge-core/src/expr_vm.rs#L854) and
+[`eval_portable_expr_typed_program`](../crates/opforge-core/src/expr_vm.rs#L862) both use the
+[`eval_portable_expr_program_internal`](../crates/opforge-core/src/expr_vm.rs#L1109) execution loop.
 
 The active assembler-default evaluator path is `EXPR_VM_OPCODE_VERSION_V1`.
 `EXPR v1` is the current evaluator contract for the covered authoritative

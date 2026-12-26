@@ -2281,3 +2281,152 @@ A dash indicates no comparable vasm measurement.
 | 8,192 instructions | 303.08 ± 1.57 | 203.88 ± 0.73 | 122.89 ± 0.30 | 116.87 ± 0.59 | +61.5% (5/5) | 14.93 ± 0.08 | 64.6 ± 0.3% |
 | 32 MiB raw binary | 536.75 ± 1.21 | 186.87 ± 3.03 | 50.50 ± 0.55 | 49.28 ± 2.19 | +90.9% (5/5) | 10.18 ± 0.18 | 92.6 ± 0.4% |
 | 64 MiB Hunk includes | 829.08 ± 2.07 | 279.60 ± 3.79 | 72.58 ± 0.38 | 72.55 ± 2.40 | +91.5% (5/5) | — | — |
+
+## Desktop Rust Motorola source handling and repeated layout
+
+This series runs from `a3f470b3` to `f6da1103`. The starting release
+matches the previous series byte for byte. The [execution guide](../opforge-assembler-vm-path-guide-v0_1.md)
+describes the lifetimes of the borrowed input, symbol and selector data.
+Motorola translation and macro expansion through `5d1f40e5` preceded
+a fresh profile. Subsequent changes reduce work on each visit to a line.
+The assembler still runs every required layout pass.
+
+The Apple M4 Max ran separate processes built with rustc 1.100.1, the
+locked dependencies and the same package. Each input rotated through
+the starting build, the parent of the last implementation change and
+the final build, plus vasm where comparable. The tables show the start
+and end. After a warmup, each build ran eight times and the self-build
+ran five times. Each process had to match its expected files, exit code
+and diagnostic streams. Elapsed time, CPU time (user plus system) and
+peak resident size show median ± median absolute deviation. The reduction
+uses the median of the relative changes within rounds. Parentheses count
+the rounds won by the final build.
+
+### Desktop with the bundled package
+
+| Input | Start ms | End ms | Reduction | CPU ms | Peak MiB | vasm ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| Motorola | 991.07 ± 1.59 | 735.65 ± 0.95 | +25.8% (8/8) | 973.79 ± 1.64 → 716.84 ± 0.87 | 388.52 ± 0.77 → 387.05 ± 0.20 | 72.20 ± 0.29 |
+| Converted | 282.94 ± 1.06 | 260.60 ± 1.70 | +7.4% (8/8) | 263.67 ± 1.97 → 241.82 ± 1.87 | 386.82 ± 0.36 → 386.34 ± 0.10 | 72.75 ± 0.76 |
+| Self-build | 7422.31 ± 36.25 | 6023.66 ± 4.93 | +18.7% (5/5) | 7411.91 ± 34.21 → 6013.87 ± 5.34 | 445.48 ± 3.97 → 397.89 ± 0.86 | — |
+| Motorola instructions | 100.10 ± 0.21 | 77.51 ± 0.08 | +22.4% (8/8) | 88.51 ± 0.31 → 65.92 ± 0.18 | 25.09 ± 0.16 → 24.79 ± 0.03 | 8.84 ± 0.04 |
+| Motorola macros | 92.76 ± 0.38 | 72.49 ± 0.56 | +21.9% (8/8) | 80.77 ± 0.32 → 60.92 ± 0.21 | 24.97 ± 0.06 → 25.12 ± 0.03 | 7.59 ± 0.15 |
+| 6502 macros | 56.20 ± 0.06 | 53.31 ± 0.26 | +5.2% (8/8) | 44.47 ± 0.17 → 41.47 ± 0.16 | 25.09 ± 0.11 → 25.12 ± 0.05 | — |
+| Statement expansion | 35.38 ± 0.43 | 33.60 ± 0.50 | +6.0% (7/8) | 24.15 ± 0.16 → 21.90 ± 0.29 | 21.95 ± 0.11 → 22.08 ± 0.03 | — |
+| Imported operands | 94.08 ± 0.88 | 81.21 ± 0.42 | +12.8% (8/8) | 86.35 ± 0.94 → 74.22 ± 0.32 | 24.68 ± 0.09 → 24.48 ± 0.06 | — |
+| 2,561 relocations | 68.52 ± 0.38 | 61.51 ± 0.54 | +10.2% (8/8) | 61.14 ± 0.33 → 53.59 ± 0.13 | 23.84 ± 0.04 → 23.85 ± 0.05 | — |
+| 8,192 instructions | 115.81 ± 0.83 | 105.24 ± 1.03 | +8.8% (8/8) | 103.56 ± 0.95 → 93.77 ± 0.55 | 30.22 ± 0.09 → 29.80 ± 0.23 | 14.47 ± 0.15 |
+| Scoped symbols | 68.35 ± 0.22 | 65.25 ± 0.07 | +4.4% (7/8) | 57.45 ± 0.39 → 54.37 ± 0.27 | 25.43 ± 0.05 → 25.18 ± 0.03 | — |
+| 32 MiB raw binary | 51.41 ± 0.86 | 51.04 ± 1.09 | +0.6% (4/8) | 28.67 ± 0.21 → 28.96 ± 0.14 | 61.08 ± 0.07 → 61.09 ± 0.02 | 10.02 ± 0.12 |
+| 64 MiB Hunk includes | 73.23 ± 2.03 | 72.51 ± 1.03 | +0.2% (5/8) | 44.21 ± 0.20 → 44.14 ± 0.29 | 157.36 ± 0.05 → 157.27 ± 0.02 | — |
+| One NOP | 29.89 ± 1.49 | 29.14 ± 1.02 | +1.5% (4/8) | 13.82 ± 0.16 → 13.86 ± 0.14 | 21.06 ± 0.04 → 20.96 ± 0.01 | 3.02 ± 0.12 |
+| 6502 | 32.30 ± 0.13 | 31.70 ± 0.59 | +2.2% (6/8) | 21.01 ± 0.08 → 20.27 ± 0.10 | 22.31 ± 0.02 → 22.23 ± 0.04 | — |
+| Z80 | 33.40 ± 0.23 | 33.49 ± 0.42 | -0.1% (4/8) | 22.62 ± 0.23 → 22.26 ± 0.24 | 22.92 ± 0.08 → 22.81 ± 0.01 | — |
+
+The original ApolloInvaders uses `--cpu 68080 --syntax mot` and
+`--syntax-optimizations vasm-speed`. The converted input starts with
+the existing opForge source. Both comparisons use vasm on the original
+source. The load images agree across 26 hunks and 1,732 relocations.
+The opForge output must also match its own reference byte for byte.
+The self-build measures Rust assembling the AmigaOS sources on macOS.
+
+### VM-only with the explicit package
+
+| Input | Start ms | End ms | Reduction | CPU ms | Peak MiB | vasm ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| Converted | 281.22 ± 2.13 | 258.25 ± 1.95 | +8.4% (8/8) | 263.75 ± 1.14 → 239.21 ± 1.26 | 385.11 ± 0.11 → 385.79 ± 0.16 | 72.75 ± 0.76 |
+| Self-build | 7351.62 ± 17.04 | 5988.08 ± 13.03 | +18.4% (5/5) | 7342.77 ± 16.58 → 5978.11 ± 13.64 | 445.19 ± 4.83 → 386.06 ± 11.92 | — |
+| 6502 macros | 56.19 ± 0.06 | 53.22 ± 0.68 | +5.3% (8/8) | 44.78 ± 0.09 → 41.54 ± 0.48 | 24.68 ± 0.02 → 24.53 ± 0.16 | — |
+| Statement expansion | 35.38 ± 0.38 | 33.32 ± 0.17 | +6.5% (7/8) | 23.95 ± 0.28 → 21.62 ± 0.15 | 21.58 ± 0.05 → 21.44 ± 0.05 | — |
+| Imported operands | 92.59 ± 0.67 | 81.25 ± 0.87 | +12.2% (8/8) | 85.62 ± 0.50 → 73.55 ± 0.46 | 23.91 ± 0.09 → 24.02 ± 0.04 | — |
+| 2,561 relocations | 68.54 ± 0.52 | 60.63 ± 0.61 | +11.6% (8/8) | 61.02 ± 0.08 → 53.40 ± 0.13 | 23.02 ± 0.12 → 23.12 ± 0.07 | — |
+| 8,192 instructions | 114.04 ± 0.82 | 104.20 ± 0.96 | +8.3% (8/8) | 102.62 ± 0.85 → 92.09 ± 0.93 | 28.95 ± 0.03 → 29.06 ± 0.12 | 14.47 ± 0.15 |
+| Scoped symbols | 69.41 ± 0.08 | 66.20 ± 0.16 | +4.9% (8/8) | 57.92 ± 0.27 → 54.33 ± 0.27 | 24.84 ± 0.02 → 24.90 ± 0.11 | — |
+| 32 MiB raw binary | 51.26 ± 0.81 | 51.11 ± 0.55 | +0.3% (4/8) | 28.53 ± 0.21 → 28.69 ± 0.22 | 60.45 ± 0.04 → 60.46 ± 0.05 | 10.02 ± 0.12 |
+| 64 MiB Hunk includes | 74.96 ± 2.12 | 74.31 ± 1.41 | +0.5% (6/8) | 44.27 ± 0.38 → 44.03 ± 0.18 | 156.73 ± 0.02 → 156.68 ± 0.06 | — |
+| One NOP | 29.31 ± 0.29 | 28.87 ± 0.94 | +0.5% (4/8) | 13.94 ± 0.13 → 13.69 ± 0.36 | 20.31 ± 0.03 → 20.27 ± 0.09 | 3.02 ± 0.12 |
+| 6502 | 31.23 ± 0.56 | 31.25 ± 0.16 | +0.6% (5/8) | 20.31 ± 0.11 → 19.70 ± 0.12 | 21.88 ± 0.03 → 21.70 ± 0.08 | — |
+| Z80 | 32.98 ± 0.31 | 32.43 ± 0.02 | +2.0% (6/8) | 21.60 ± 0.22 → 20.75 ± 0.15 | 21.98 ± 0.05 → 21.69 ± 0.04 | — |
+
+VM-only continues to reject the original game with `asm402` at line 59
+in both package configurations. The exit code and diagnostic streams
+match the starting build. The VM-only comparison therefore uses the
+converted source.
+
+Five small cases had slightly longer paired times in the main series.
+A separate check ran both builds from the same path for 32 pairs.
+The Desktop fill, parse-cache and Z80 cases and the VM-only uncached
+parse all ran faster in that check. The VM-only HEX and S-record case
+split evenly, with a paired increase of 0.05 ± 2.51 ms. For one instruction
+the additional package modes varied by less than 0.6 ms
+in either direction. These small differences do not establish a speedup
+or a slowdown.
+
+### Costs inside successive layout passes
+
+Separate diagnostic runs enabled phase and execution profiling. Each
+build had six measured rounds and the self-build had three. The rows
+below come from the instrumented launches. The tables above use normal
+release launches. Totals for retries cover all stabilization episodes.
+
+| Input | Build | Retry calls | Initial layout ms | All retries ms | Final assembly ms |
+| --- | --- | --- | --- | --- | --- |
+| Motorola | `a3f470b3` | 5 | 237.10 ± 1.15 | 582.37 ± 1.58 | 124.45 ± 0.85 |
+| Motorola | `5d1f40e5` | 5 | 209.34 ± 0.74 | 449.27 ± 1.70 | 95.53 ± 0.50 |
+| Motorola | `f6da1103` | 5 | 204.54 ± 0.65 | 400.74 ± 4.70 | 86.38 ± 0.26 |
+| Converted | `a3f470b3` | 0 | 160.97 ± 0.63 | — | 59.97 ± 0.28 |
+| Converted | `5d1f40e5` | 0 | 161.88 ± 0.29 | — | 58.17 ± 0.39 |
+| Converted | `f6da1103` | 0 | 156.55 ± 0.19 | — | 48.57 ± 0.21 |
+| Self-build | `a3f470b3` | 4 | 2570.05 ± 2.82 | 3657.06 ± 3.54 | 773.94 ± 0.17 |
+| Self-build | `5d1f40e5` | 4 | 2553.74 ± 3.93 | 3619.92 ± 4.69 | 754.47 ± 2.85 |
+| Self-build | `f6da1103` | 4 | 2335.72 ± 7.80 | 2790.75 ± 0.37 | 560.92 ± 0.65 |
+
+The third and fourth retries on the original game each change only one
+instruction size, yet move 1,486 and 1,495 symbol entries. The fifth
+confirms stability. The converted source requires no retry. The self-build
+runs two layout sequences with two retries each, for four retries in all.
+
+### Allocation traffic and verification
+
+An instrumented Desktop build counted allocations separately from
+resizes. The request column reports the decrease in cumulative byte
+requests, including resizes. Peak live storage counts bytes held at
+the same time. Resident memory in the release measurements also
+includes executable pages and storage retained by the allocator.
+
+| Input | Allocations | MiB of requests saved | Peak live MiB |
+| --- | --- | --- | --- |
+| Motorola | 21,179,926 → 10,890,870 | +402.88 | 404.57 → 404.57 |
+| Converted | 4,029,005 → 3,281,728 | +24.31 | 434.21 → 434.21 |
+| Self-build | 111,821,392 → 89,165,372 | +858.82 | 280.82 → 280.82 |
+| Motorola macros | 1,922,623 → 1,083,516 | +28.48 | 12.77 → 12.75 |
+| Statement expansion | 441,073 → 353,474 | +6.04 | 10.27 → 10.27 |
+| Imported operands | 1,305,109 → 1,152,192 | +5.04 | 11.40 → 11.40 |
+| 2,561 relocations | 1,335,778 → 1,104,005 | +6.94 | 10.66 → 10.66 |
+| 8,192 instructions | 2,238,652 → 1,964,162 | +6.21 | 15.66 → 15.66 |
+
+Desktop executable size changed by +48 bytes and VM-only by
++64 bytes. All 742 CLI comparisons and 1,177,557 layout trace lines
+across 17 workloads matched. An independent build restored the repeated
+typed provenance queries at the original call sites and checked each
+answer. Across 23 workloads, adding the removed 271,418 VM calls and
+558,220 steps back to the retained work recovered the baseline counters
+by phase, program, position and opcode. Host exports matched for all
+421 sources, 20 support packages and both executables.
+
+### Cumulative change across four passes
+
+A separate series interleaved all six release builds on the same inputs.
+The two final columns of build measurements separate the source changes
+from the work prompted by the new profile. Values are elapsed ms across
+five measured rounds and four for the self-build. The reduction is
+relative to `bcd8318b`.
+
+| Input | `bcd8318b` | `92e50dc2` | `521e44c4` | `a3f470b3` | `5d1f40e5` | `f6da1103` | Reduction | vasm |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Motorola | 1965.90 ± 0.79 | 1469.34 ± 0.13 | 1099.13 ± 2.76 | 990.61 ± 1.09 | 795.28 ± 0.35 | 737.36 ± 2.99 | +62.5% (5/5) | 72.62 ± 0.34 |
+| Converted | 593.16 ± 0.67 | 439.50 ± 0.45 | 312.01 ± 0.50 | 281.46 ± 0.86 | 271.91 ± 0.64 | 260.17 ± 0.19 | +56.2% (5/5) | 72.31 ± 0.65 |
+| Self-build | 21218.40 ± 36.43 | 13711.25 ± 17.67 | 9402.25 ± 11.36 | 7411.51 ± 6.92 | 7245.61 ± 10.66 | 6033.03 ± 6.48 | +71.6% (4/4) | — |
+| Imported operands | 333.24 ± 0.42 | 233.95 ± 1.56 | 117.77 ± 1.11 | 92.33 ± 0.10 | 92.07 ± 0.94 | 81.52 ± 0.59 | +75.5% (5/5) | — |
+| 8,192 instructions | 298.55 ± 0.57 | 201.95 ± 0.61 | 122.18 ± 0.66 | 115.81 ± 0.19 | 112.27 ± 0.29 | 105.62 ± 0.04 | +64.6% (5/5) | 14.73 ± 0.10 |
+| Motorola macros | 213.09 ± 0.38 | 152.68 ± 0.08 | 95.91 ± 0.44 | 92.20 ± 0.42 | 76.41 ± 0.14 | 73.23 ± 0.59 | +65.5% (5/5) | 7.92 ± 0.13 |

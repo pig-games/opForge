@@ -125,6 +125,55 @@ impl BinaryResourceReader for Provider {
     }
 }
 
+fn emit_memory_outputs_to_callbacks(
+    callbacks: &OpforgeOutputCallbacks,
+    directories: &[PathBuf],
+    files: &[(PathBuf, Vec<u8>)],
+) -> Result<(), String> {
+    if directories.is_empty() && files.is_empty() {
+        return Ok(());
+    }
+
+    let write_file = callbacks.write_file.ok_or_else(|| {
+        "write_file callback must not be null when output callbacks are provided".to_string()
+    })?;
+
+    for dir in directories {
+        if let Some(create_dir) = callbacks.create_dir {
+            let dir = CString::new(dir.to_string_lossy().replace('\0', " "))
+                .expect("sanitized output directory should not contain NULs");
+            let ok = unsafe { create_dir(dir.as_ptr(), callbacks.user_data) };
+            if ok == 0 {
+                return Err(format!(
+                    "create_dir callback rejected output directory {}",
+                    dir.to_string_lossy()
+                ));
+            }
+        }
+    }
+
+    for (path, bytes) in files {
+        let path = CString::new(path.to_string_lossy().replace('\0', " "))
+            .expect("sanitized output path should not contain NULs");
+        let ok = unsafe {
+            write_file(
+                path.as_ptr(),
+                bytes.as_ptr(),
+                bytes.len(),
+                callbacks.user_data,
+            )
+        };
+        if ok == 0 {
+            return Err(format!(
+                "write_file callback rejected output path {}",
+                path.to_string_lossy()
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Delivery {
     sink: Option<MemoryOutputSink>,
@@ -143,31 +192,37 @@ impl Delivery {
             sink.clear();
         }
         let mut report = asm_report_from_workflow_result(run());
-        if let Some(sink) = &self.sink {
-            if report.status == OpforgeStatus::Ok {
-                if !self.capture && self.callbacks.is_none() && memory_output_sink_has_outputs(sink)
-                {
-                    report.status = OpforgeStatus::InvalidRequest;
-                    report.message = Some(cstring(
-                        "memory input produced outputs without capture or callbacks",
-                    ));
-                }
-                if self.capture {
-                    report.outputs = sink
-                        .files()
-                        .into_iter()
-                        .map(|(path, bytes)| (cstring(path.to_string_lossy()), bytes))
-                        .collect();
-                }
-                if let Some(callbacks) = &self.callbacks {
-                    if let Err(message) = emit_memory_outputs_to_callbacks(callbacks, sink) {
-                        report.status = OpforgeStatus::AssembleError;
-                        report.message = Some(cstring(message));
-                        report.code = Some(cstring("asm.workflow.io"));
-                    }
-                }
-            }
+        let Some(sink) = &self.sink else {
+            return report;
+        };
+        if report.status != OpforgeStatus::Ok {
             sink.clear();
+            return report;
+        }
+
+        // Snapshot once. Never hold a sink lock while calling the host.
+        let directories = sink.directories();
+        let files = sink.files();
+        sink.clear();
+        if let Some(callbacks) = &self.callbacks {
+            if let Err(message) = emit_memory_outputs_to_callbacks(callbacks, &directories, &files)
+            {
+                report.status = OpforgeStatus::AssembleError;
+                report.message = Some(cstring(message));
+                report.code = Some(cstring("asm.workflow.io"));
+            }
+        } else if !self.capture && !(directories.is_empty() && files.is_empty()) {
+            report.status = OpforgeStatus::InvalidRequest;
+            report.message = Some(cstring(
+                "memory input produced outputs without capture or callbacks",
+            ));
+            report.code = Some(cstring("asm.workflow.invalid_request"));
+        }
+        if self.capture {
+            report.outputs = files
+                .into_iter()
+                .map(|(path, bytes)| (cstring(path.to_string_lossy()), bytes))
+                .collect();
         }
         report
     }
@@ -183,10 +238,7 @@ fn build(request: *const OpforgeAsmRequest) -> Result<OpforgeAsmSession, FfiAsmR
     }
     // SAFETY: the caller supplies an initialized request of the checked size.
     let req = unsafe { &*request };
-    let (path, mut config) = build_grouped_high_level_config(req)?;
-    if path.as_os_str().is_empty() {
-        return Err(invalid_request_report("empty source.root_path"));
-    }
+    let (path, mut config) = assembly_config(req).map_err(invalid_request_report)?;
     let text = opt_c_str(req.source.text).map_err(invalid_request_report)?;
     match (req.source.provider, text) {
         (Some(_), Some(_)) => {

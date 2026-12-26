@@ -277,6 +277,33 @@ pub unsafe extern "C" fn opforge_registry_resolve_target(
     })
 }
 
+/// Scan source directives and resolve the selected line through the facade.
+/// # Safety
+/// Lines and optional default CPU must satisfy the header's UTF-8 contract.
+#[no_mangle]
+pub unsafe extern "C" fn opforge_registry_cpu_for_line(
+    lines: OpforgeStringList,
+    line: u32,
+    default_cpu: *const c_char,
+) -> *mut OpforgeServiceReport {
+    service_result(|| {
+        if line == 0 || lines.count > u32::MAX as usize {
+            return Err("invalid CPU scan line or count".into());
+        }
+        let registry = api::registry::default_asm_registry();
+        let fallback = api::registry::resolve_target_cpu(
+            &registry,
+            opt_c_str(default_cpu)?,
+            api::registry::default_cpu(),
+        )
+        .map_err(|e| e.to_string())?;
+        let lines = parse_string_list(lines, "lines")?;
+        let transitions = api::registry::scan_cpu_transitions(&lines, &registry);
+        let cpu = api::registry::resolve_cpu_for_line(line, &transitions, Some(fallback));
+        Ok(text_result(cpu.as_str().to_string()))
+    })
+}
+
 /// Route a line through the facade editor boundary with the default runtime.
 /// The result uses the existing opasm process-report accessors and free function.
 /// # Safety

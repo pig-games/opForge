@@ -143,6 +143,10 @@ int main(void) {
     q.struct_size--;
     failed(opforge_asm_assemble(&q));
     q.struct_size++;
+    static const char *const defines[] = {"HOST=1"};
+    q.source.defines.items = defines;
+    q.source.defines.count = 1;
+    q.source.pp_macro_depth = 37;
     q.source.root_path = files[0];
     q.execution.cpu_override = "6502";
     q.output.bin_specs.items = bins;
@@ -158,6 +162,9 @@ int main(void) {
     q.source.user_data = &h;
     q.output.callbacks = &sink;
     q.output.capture_outputs = 1;
+    q.source.text = "ignored";
+    failed(opforge_asm_assemble(&q)); /* ambiguous root */
+    q.source.text = NULL;
     saved = opforge_asm_assemble(&q);
     verify(saved);
     assert(h.writes == 5);
@@ -175,6 +182,10 @@ int main(void) {
     p = opforge_asm_session_prepare(s);
     assert(p && !opforge_prepared_error(p));
     assert(!strcmp(opforge_prepared_root_module_id(p), "main"));
+    assert(opforge_prepared_default_syntax(p) == OPFORGE_SYNTAX_OPFORGE);
+    assert(opforge_prepared_source_max_depth(p) == 37);
+    assert(opforge_prepared_define_count(p) == 1 && !strcmp(opforge_prepared_define(p, 0), "HOST=1"));
+    assert(!opforge_prepared_define(p, 1));
     assert(opforge_prepared_root_path(p) && opforge_prepared_cpu_name(p));
     assert(opforge_prepared_dependency_count(p) && opforge_prepared_dependency(p, 0));
     assert(opforge_prepared_origin_count(p) && opforge_prepared_origin(p, 0).line);
@@ -206,6 +217,8 @@ int main(void) {
     h.bad_source = 1;
     r = opforge_asm_assemble(&q);
     assert(opforge_diag_count_from_asm_report(r) > 0);
+    assert(opforge_asm_report_error_kind(r) && opforge_diag_kind_from_asm_report(r, 0));
+    assert(!opforge_diag_parser_error_from_asm_report(r, SIZE_MAX).message);
     assert(opforge_diag_severity_from_asm_report(r, 0) == OPFORGE_DIAGNOSTIC_ERROR);
     assert(opforge_diag_code_from_asm_report(r, 0) && opforge_diag_line_from_asm_report(r, 0) == 2);
     assert(strstr(opforge_diag_file_from_asm_report(r, 0), "leaf.inc"));
@@ -258,6 +271,7 @@ int main(void) {
     assert(p && !opforge_prepared_error(p));
     {
         const uint32_t line = 1;
+        assert(opforge_prepared_default_syntax(p) == OPFORGE_SYNTAX_MOT);
         r = opforge_prepared_preview_statements(p, &line, 1);
         ok(r);
         assert(opforge_asm_report_expansion_count(r) == 1);
@@ -274,6 +288,9 @@ int main(void) {
     }
     opforge_prepared_asm_session_free(p);
     opforge_asm_session_free(s);
+    q.output.callbacks = NULL;
+    q.output.capture_outputs = 0;
+    failed(opforge_asm_assemble(&q)); /* no destination for a memory object */
     q.source.syntax = 99;
     failed(opforge_asm_session_create(&q, &s));
     assert(!s);
@@ -282,6 +299,16 @@ int main(void) {
     q.source.syntax_aliases.items = bins;
     failed(opforge_asm_assemble(&q));
     failed(opforge_asm_check(NULL));
+    if (opforge_asm_request_init(&q, sizeof(q)) != OPFORGE_STATUS_OK) return 1;
+    q.source.root_path = "broken.asm";
+    q.source.text = ".module main\nLD A,\n.endmodule\n";
+    q.execution.cpu_override = "8085";
+    r = opforge_asm_check(&q);
+    {
+        opforge_parser_error_view error = opforge_diag_parser_error_from_asm_report(r, 0);
+        assert(error.message && error.line == 2);
+    }
+    failed(r);
     {
         opforge_opasm_process_config cfg = {" lda #1", 1, OPFORGE_EXECUTION_MODE_VM, "6502", NULL};
         opforge_opasm_tokenize_report *tokens = opforge_opasm_tokenize_with_config(&cfg);
@@ -295,10 +322,20 @@ int main(void) {
         opforge_formatter_config config;
         opforge_service_report *service;
         assert(opforge_formatter_config_init(&config, sizeof(config)) == OPFORGE_STATUS_OK);
-        config.mnemonic_case = 1;
+        config.mnemonic_case = OPFORGE_CASE_UPPER;
         service = opforge_formatter_format_source("    lda #1\n", &config);
         assert(service && strstr(opforge_service_report_text(service), "LDA"));
         opforge_service_report_free(service);
+        {
+            const char *const source_lines[] = {" nop", " .cpu 8085", " nop"};
+            opforge_string_list lines = {source_lines, 3};
+            service = opforge_registry_cpu_for_line(lines, 3, "6502");
+            assert(service && !strcmp(opforge_service_report_text(service), "8085"));
+            opforge_service_report_free(service);
+            service = opforge_registry_cpu_for_line(lines, 1, "6502");
+            assert(service && !strcmp(opforge_service_report_text(service), "m6502"));
+            opforge_service_report_free(service);
+        }
         service = opforge_registry_resolve_target("6502");
         assert(service && !strcmp(opforge_service_report_text(service), "m6502"));
         opforge_service_report_free(service);

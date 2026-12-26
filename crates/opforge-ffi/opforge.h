@@ -147,8 +147,12 @@ typedef struct opforge_output_callbacks {
  * including destruction. Independent sessions may run concurrently. Callbacks
  * must be safe on the calling thread, must not reenter related handles, throw,
  * unwind or longjmp, and must synchronize shared state across independent calls.
- * Null handles and out-of-range indices yield NULL or zero for new queries.
+ * Query handles only while live. Do not free borrowed pointers.
  * Never pass dangling, unaligned or undersized storage, including callback data.
+ * A nonempty string list needs count non-NULL strings in a contiguous pointer
+ * array. Counted buffers must fit in PTRDIFF_MAX bytes. Text excludes the NUL.
+ * Build with release-ffi for unwind containment. Invalid pointers, exceptions
+ * crossing a callback boundary and process aborts are outside this contract.
  */
 enum {
     OPFORGE_SYNTAX_OPFORGE = 0,
@@ -276,9 +280,11 @@ typedef struct opforge_opcore_module_item_report opforge_opcore_module_item_repo
  * names derive a filename. Objects require an explicit name. Hunk executable and
  * object selection are mutually exclusive. No directives are injected.
  *
- * Assemble, check and session_create return owned reports, including on invalid input, I/O errors
- * or caught Rust panics. Inspect status and message. Creation clears out_session
- * on failure and transfers ownership on success.
+ * Assemble, check and session_create return owned reports, including on
+ * invalid input, I/O errors or caught Rust panics. Inspect status, code and
+ * message, then call opforge_asm_report_free. Creation clears out_session
+ * on failure and transfers ownership on success. Free sessions and prepared
+ * sessions using the matching *_free functions. Preparation errors are borrowed.
  */
 opforge_status opforge_asm_request_init(opforge_asm_request *request, size_t size);
 opforge_asm_report *opforge_asm_assemble(const opforge_asm_request *request);
@@ -349,6 +355,10 @@ typedef struct opforge_origin_view {
     uint8_t continuation;
     uint8_t macro_scope;
     uint8_t caller_relative;
+    const char *template_owner;
+    uint8_t search_binary_roots;
+    uint8_t has_reviewed_statement;
+    uint32_t reviewed_syntax; /* available when has_reviewed_statement is nonzero */
 } opforge_origin_view;
 typedef struct opforge_trace_view {
     const opforge_processing_trace *trace;
@@ -356,6 +366,23 @@ typedef struct opforge_trace_view {
     uint8_t pass;
 } opforge_trace_view;
 
+typedef struct opforge_parser_error_view {
+    const char *message;
+    const char *file;
+    uint32_t line;
+    size_t col_start;
+    size_t col_end;
+} opforge_parser_error_view;
+
+/* Error kinds are assembler, cli, conditional, directive, expression,
+ * instruction, io, parser, preprocess or symbol. NULL means unavailable.
+ * The run's kind is present only for an underlying AsmRunError. A missing
+ * parser attachment yields a zeroed view with NULL message. */
+const char *opforge_asm_report_error_kind(const opforge_asm_report *report);
+const char *opforge_diag_kind_from_asm_report(const opforge_asm_report *report, size_t index);
+opforge_parser_error_view opforge_diag_parser_error_from_asm_report(
+    const opforge_asm_report *report, size_t index
+);
 /* Workflow code is NULL on success. A diagnostic source is optional. */
 const char *opforge_asm_report_code(const opforge_asm_report *report);
 const char *opforge_diag_source_from_asm_report(const opforge_asm_report *report, size_t index);
@@ -380,6 +407,10 @@ const char *opforge_prepared_root_path(const opforge_prepared_asm_session *prepa
 const char *opforge_prepared_root_module_id(const opforge_prepared_asm_session *prepared);
 const char *opforge_prepared_cpu_name(const opforge_prepared_asm_session *prepared);
 const char *opforge_prepared_root_file(const opforge_prepared_asm_session *prepared);
+uint32_t opforge_prepared_default_syntax(const opforge_prepared_asm_session *prepared);
+size_t opforge_prepared_source_max_depth(const opforge_prepared_asm_session *prepared);
+size_t opforge_prepared_define_count(const opforge_prepared_asm_session *prepared);
+const char *opforge_prepared_define(const opforge_prepared_asm_session *prepared, size_t index);
 size_t opforge_prepared_dependency_count(const opforge_prepared_asm_session *prepared);
 const char *opforge_prepared_dependency(const opforge_prepared_asm_session *prepared, size_t index);
 size_t opforge_prepared_origin_count(const opforge_prepared_asm_session *prepared);
@@ -405,8 +436,24 @@ opforge_asm_report *opforge_prepared_preview_statements(
 size_t opforge_asm_report_expansion_count(const opforge_asm_report *report);
 opforge_expansion_view opforge_asm_report_expansion(const opforge_asm_report *report, size_t index);
 
-/* Versioned in-memory host services. All strings are NUL-terminated UTF-8.
- * Initialize config with opforge_formatter_config_init before modifying fields.
+enum {
+    OPFORGE_REGISTRY_CPU_SUPPORT = 0,
+    OPFORGE_REGISTRY_CAPABILITIES = 1,
+    OPFORGE_CASE_KEEP = 0,
+    OPFORGE_CASE_UPPER = 1,
+    OPFORGE_CASE_LOWER = 2,
+    OPFORGE_LABEL_CASE_LOWER_CAMEL = 3,
+    OPFORGE_LABEL_CASE_UPPER_CAMEL = 4,
+    OPFORGE_LABEL_CASE_UPPER_SNAKE = 5,
+    OPFORGE_INDENT_SPACE = 0,
+    OPFORGE_INDENT_TAB = 1,
+    OPFORGE_COLON_KEEP = 0,
+    OPFORGE_COLON_WITH = 1,
+    OPFORGE_COLON_WITHOUT = 2
+};
+
+/* In-memory host services. All strings are NUL-terminated UTF-8.
+ * Call opforge_formatter_config_init(&config, sizeof(config)) before use.
  * struct_size must equal sizeof(opforge_formatter_config).
  * Boolean settings accept 0/1. indent_char: 0 space, 1 tab.
  * Case settings: 0 keep, 1 upper, 2 lower. Label cases additionally accept
@@ -436,10 +483,15 @@ typedef struct opforge_formatter_config {
 typedef struct opforge_service_report opforge_service_report;
 opforge_status opforge_formatter_config_init(opforge_formatter_config *config, size_t size);
 opforge_service_report *opforge_formatter_format_source(const char *source, const opforge_formatter_config *config);
-/* kind: 0 CPU support, 1 capabilities; format: 0 text, 1 JSON. */
+/* Use OPFORGE_REGISTRY_* and OPFORGE_OUTPUT_FORMAT_* constants. */
 opforge_service_report *opforge_registry_report(uint32_t kind, uint32_t format);
 /* Null name resolves the facade default CPU; aliases resolve to canonical IDs. */
 opforge_service_report *opforge_registry_resolve_target(const char *name);
+/* Scan a list of source lines for CPU transitions. Return the canonical CPU
+ * for the given one-based line. NULL default_cpu selects the facade default. */
+opforge_service_report *opforge_registry_cpu_for_line(
+    opforge_string_list lines, uint32_t line, const char *default_cpu
+);
 /* Route through the default editor runtime; use the existing opasm process
  * report accessors and opforge_opasm_process_report_free for this result. */
 opforge_opasm_process_report *opforge_editor_route_line(const char *line, uint32_t line_num);

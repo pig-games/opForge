@@ -175,12 +175,15 @@ fn real_desktop_c_clients_match_cli_and_rust_facade() {
             let gcc = env::var_os("OPFORGE_APOLLO_GCC")
                 .map(PathBuf::from)
                 .or_else(|| {
-                    env::var_os("HOME").map(PathBuf::from).map(|p| {
-                        p.join("ApolloCrossDev/Compilers/GCC-6.50-Dev/bin/m68k-amigaos-gcc")
-                    })
+                    env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .map(|p| {
+                            p.join("ApolloCrossDev/Compilers/GCC-6.50-Dev/bin/m68k-amigaos-gcc")
+                        })
+                        .filter(|p| p.is_file())
                 });
-            if let Some(gcc) = gcc.filter(|p| p.is_file()) {
-                run(Command::new(gcc)
+            if let Some(gcc) = gcc {
+                run(Command::new(&gcc)
                     .args(["-nostdlib", "-nostartfiles", "-Wl,-e,_main"])
                     .arg(crate_root.join("tests/fixtures/desktop/caller.c"))
                     .arg(c_out.join("out.o"))
@@ -189,6 +192,7 @@ fn real_desktop_c_clients_match_cli_and_rust_facade() {
                 assert!(fs::read(root.join("apollo-caller"))
                     .unwrap()
                     .starts_with(&1011u32.to_be_bytes()));
+                eprintln!("Verified freestanding 68k link with {}", gcc.display());
             } else {
                 eprintln!("Apollo GCC unavailable: optional Amiga link skipped");
             }

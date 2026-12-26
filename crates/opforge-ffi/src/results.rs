@@ -33,6 +33,10 @@ pub struct OpforgeOriginView {
     pub continuation: u8,
     pub macro_scope: u8,
     pub caller_relative: u8,
+    pub template_owner: *const c_char,
+    pub search_binary_roots: u8,
+    pub has_reviewed_statement: u8,
+    pub reviewed_syntax: u32,
 }
 
 #[repr(C)]
@@ -65,6 +69,7 @@ struct Symbol {
 
 #[derive(Default, Clone)]
 pub(super) struct RunData {
+    error_kind: Option<api::diagnostics::AsmErrorKind>,
     previews: Vec<(CString, CString, u32, bool)>,
     sources: Vec<CString>,
     dependencies: Vec<CString>,
@@ -145,6 +150,7 @@ pub(super) fn asm_report_from_workflow_result(
                     e.runtime_processing_traces(),
                     e.lockstep_report(),
                 );
+                report.run.error_kind = Some(e.kind());
                 report
             } else {
                 OpforgeAsmReport::error(status, Vec::new(), 0, 0, 0, 0, err.to_string())
@@ -155,14 +161,23 @@ pub(super) fn asm_report_from_workflow_result(
     }
 }
 
+struct OriginText {
+    file: Option<CString>,
+    unexpanded: Option<CString>,
+    template_owner: Option<CString>,
+}
+
 #[derive(Default)]
 pub(super) struct PreparedData {
     path: CString,
     module: CString,
     cpu: CString,
     root: Option<CString>,
+    defines: Vec<CString>,
+    syntax: u32,
+    max_depth: usize,
     dependencies: Vec<CString>,
-    origins: Vec<(Option<CString>, Option<CString>)>,
+    origins: Vec<OriginText>,
     files: Vec<(CString, Vec<CString>)>,
 }
 
@@ -180,15 +195,17 @@ impl PreparedData {
             module: cstring(p.root_module_id()),
             cpu: cstring(p.cpu_name()),
             root: map.root_file.as_deref().map(cstring),
+            defines: lines(&map.preprocess_defines),
+            syntax: syntax_id(map.default_syntax),
+            max_depth: map.source_max_depth,
             dependencies: paths(p.dependency_files()),
             origins: map
                 .origins()
                 .iter()
-                .map(|o| {
-                    (
-                        o.file.as_deref().map(cstring),
-                        o.unexpanded.as_deref().map(cstring),
-                    )
+                .map(|o| OriginText {
+                    file: o.file.as_deref().map(cstring),
+                    unexpanded: o.unexpanded.as_deref().map(cstring),
+                    template_owner: o.template_owner.as_deref().map(cstring),
                 })
                 .collect(),
             files,
@@ -196,8 +213,54 @@ impl PreparedData {
     }
 }
 
+fn syntax_id(syntax: api::SourceSyntax) -> u32 {
+    match syntax {
+        api::SourceSyntax::Opforge => OPFORGE_SYNTAX_OPFORGE,
+        api::SourceSyntax::Mot => OPFORGE_SYNTAX_MOT,
+    }
+}
+
 fn metadata<'a>(handle: *const OpforgePreparedAsmSession) -> Option<&'a PreparedData> {
     prepared_asm_session_ref(handle)?.metadata.as_ref()
+}
+
+fn error_kind(kind: api::diagnostics::AsmErrorKind) -> *const c_char {
+    use api::diagnostics::AsmErrorKind::*;
+    match kind {
+        Assembler => c"assembler",
+        Cli => c"cli",
+        Conditional => c"conditional",
+        Directive => c"directive",
+        Expression => c"expression",
+        Instruction => c"instruction",
+        Io => c"io",
+        Parser => c"parser",
+        Preprocess => c"preprocess",
+        Symbol => c"symbol",
+    }
+    .as_ptr()
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct OpforgeParserErrorView {
+    pub message: *const c_char,
+    pub file: *const c_char,
+    pub line: u32,
+    pub col_start: usize,
+    pub col_end: usize,
+}
+
+fn parser_error(report: &OpforgeAsmReport, index: usize) -> Option<OpforgeParserErrorView> {
+    let parse = report.diagnostics.get(index)?.parser_error.as_ref()?;
+    let (message, file) = report.diagnostic_detail(index)?.parser.as_ref()?;
+    Some(OpforgeParserErrorView {
+        message: message.as_ptr(),
+        file: ptr(file.as_ref()),
+        line: parse.location.line,
+        col_start: parse.location.col_start.unwrap_or_default(),
+        col_end: parse.location.col_end.unwrap_or_default(),
+    })
 }
 
 macro_rules! query {
@@ -211,6 +274,9 @@ macro_rules! query {
     }
 }
 query!(opforge_asm_report_code, OpforgeAsmReport, report_ref, r => *const c_char, ptr(r.code.as_ref()));
+query!(opforge_asm_report_error_kind, OpforgeAsmReport, report_ref, r => *const c_char, r.run.error_kind.map_or(std::ptr::null(), error_kind));
+query!(opforge_diag_kind_from_asm_report, OpforgeAsmReport, report_ref, r,i => *const c_char, r.diagnostics.get(i).map_or(std::ptr::null(), |d| error_kind(d.error.kind())));
+query!(opforge_diag_parser_error_from_asm_report, OpforgeAsmReport, report_ref, r,i => OpforgeParserErrorView, parser_error(r, i).unwrap_or_default());
 query!(opforge_diag_source_from_asm_report, OpforgeAsmReport, report_ref, r,i => *const c_char, ptr(r.diagnostic_details.get(i).and_then(|d| d.source.as_ref())));
 query!(opforge_asm_report_source_line_count, OpforgeAsmReport, report_ref, r => usize, r.run.sources.len());
 query!(opforge_asm_report_source_line, OpforgeAsmReport, report_ref, r,i => *const c_char, ptr(r.run.sources.get(i)));
@@ -231,6 +297,10 @@ query!(opforge_prepared_root_path, OpforgePreparedAsmSession, metadata, m => *co
 query!(opforge_prepared_root_module_id, OpforgePreparedAsmSession, metadata, m => *const c_char, m.module.as_ptr());
 query!(opforge_prepared_cpu_name, OpforgePreparedAsmSession, metadata, m => *const c_char, m.cpu.as_ptr());
 query!(opforge_prepared_root_file, OpforgePreparedAsmSession, metadata, m => *const c_char, ptr(m.root.as_ref()));
+query!(opforge_prepared_default_syntax, OpforgePreparedAsmSession, metadata, m => u32, m.syntax);
+query!(opforge_prepared_source_max_depth, OpforgePreparedAsmSession, metadata, m => usize, m.max_depth);
+query!(opforge_prepared_define_count, OpforgePreparedAsmSession, metadata, m => usize, m.defines.len());
+query!(opforge_prepared_define, OpforgePreparedAsmSession, metadata, m,i => *const c_char, ptr(m.defines.get(i)));
 query!(opforge_prepared_dependency_count, OpforgePreparedAsmSession, metadata, m => usize, m.dependencies.len());
 query!(opforge_prepared_dependency, OpforgePreparedAsmSession, metadata, m,i => *const c_char, ptr(m.dependencies.get(i)));
 query!(opforge_prepared_origin_count, OpforgePreparedAsmSession, metadata, m => usize, m.origins.len());
@@ -249,19 +319,20 @@ pub unsafe extern "C" fn opforge_prepared_origin(
     prepared_asm_session_ref(handle)
         .and_then(|p| {
             let o = p.prepared.as_ref()?.source_map().origins().get(index)?;
-            let (file, unexpanded) = p.metadata.as_ref()?.origins.get(index)?;
+            let text = p.metadata.as_ref()?.origins.get(index)?;
             Some(OpforgeOriginView {
-                file: ptr(file.as_ref()),
-                unexpanded: ptr(unexpanded.as_ref()),
+                file: ptr(text.file.as_ref()),
+                unexpanded: ptr(text.unexpanded.as_ref()),
                 line: o.line,
-                syntax: match o.syntax {
-                    api::SourceSyntax::Opforge => OPFORGE_SYNTAX_OPFORGE,
-                    api::SourceSyntax::Mot => OPFORGE_SYNTAX_MOT,
-                },
+                syntax: syntax_id(o.syntax),
                 generated: o.is_generated().into(),
                 continuation: o.is_continuation().into(),
                 macro_scope: o.is_macro_scope().into(),
                 caller_relative: o.is_caller_relative().into(),
+                template_owner: ptr(text.template_owner.as_ref()),
+                search_binary_roots: o.search_binary_roots.into(),
+                has_reviewed_statement: o.reviewed_statement.is_some().into(),
+                reviewed_syntax: o.reviewed_statement.map_or(0, syntax_id),
             })
         })
         .unwrap_or_default()

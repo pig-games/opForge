@@ -177,29 +177,6 @@ fn exported_header_matches_rust_abi_contract() {
          _Static_assert(OPFORGE_PROCESSOR_STATUS_RETURNED == {processor_status_returned}, \"processor status returned mismatch\");\n\
          _Static_assert(OPFORGE_EXPR_BINARY == {expr_binary_kind}, \"expr binary kind mismatch\");\n\
          _Static_assert(OPFORGE_LINE_USE == {line_use_kind}, \"line use kind mismatch\");\n\
-         _Static_assert(sizeof(opforge_asm_request) == {asm_request_size}, \"asm request size mismatch\");\n\
-         _Static_assert(_Alignof(opforge_asm_request) == {asm_request_align}, \"asm request align mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_request, source) == {asm_request_source_offset}, \"asm request source offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_request, execution) == {asm_request_execution_offset}, \"asm request execution offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_request, output) == {asm_request_output_offset}, \"asm request output offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_request, diagnostics) == {asm_request_diagnostics_offset}, \"asm request diagnostics offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_source_options, output_base) == {asm_source_options_output_base_offset}, \"asm source options output_base offset mismatch\");\n\
-         _Static_assert(sizeof(opforge_asm_execution_options) == {asm_execution_options_size}, \"asm execution options size mismatch\");\n\
-         _Static_assert(_Alignof(opforge_asm_execution_options) == {asm_execution_options_align}, \"asm execution options align mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_execution_options, execution_mode) == {asm_execution_options_execution_mode_offset}, \"asm execution options execution_mode offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_execution_options, cpu_override) == {asm_execution_options_cpu_override_offset}, \"asm execution options cpu_override offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_execution_options, max_loop_iterations) == {asm_execution_options_max_loop_iterations_offset}, \"asm execution options max_loop_iterations offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_execution_options, opasm_package_path) == {asm_execution_options_opasm_package_path_offset}, \"asm execution options opasm_package_path offset mismatch\");\n\
-         _Static_assert(sizeof(opforge_asm_output_options) == {asm_output_options_size}, \"asm output options size mismatch\");\n\
-         _Static_assert(_Alignof(opforge_asm_output_options) == {asm_output_options_align}, \"asm output options align mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_output_options, out_dir) == {asm_output_options_out_dir_offset}, \"asm output options out_dir offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_output_options, output_format) == {asm_output_options_output_format_offset}, \"asm output options output_format offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_output_options, go_addr) == {asm_output_options_go_addr_offset}, \"asm output options go_addr offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_output_options, bin_specs) == {asm_output_options_bin_specs_offset}, \"asm output options bin_specs offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_output_options, fill_byte) == {asm_output_options_fill_byte_offset}, \"asm output options fill_byte offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_output_options, fill_byte_set) == {asm_output_options_fill_byte_set_offset}, \"asm output options fill_byte_set offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_output_options, labels_file) == {asm_output_options_labels_file_offset}, \"asm output options labels_file offset mismatch\");\n\
-         _Static_assert(offsetof(opforge_asm_output_options, no_outputs) == {asm_output_options_no_outputs_offset}, \"asm output options no_outputs offset mismatch\");\n\
          /* Public high-level assembler entrypoints: keep this block aligned with opforge.h. */\n\
          static opforge_status (*asm_request_init_fn)(opforge_asm_request *, size_t) = opforge_asm_request_init;\n\
          static opforge_asm_report *(*assemble_fn)(const opforge_asm_request *) = opforge_asm_assemble;\n\
@@ -301,40 +278,40 @@ fn exported_header_matches_rust_abi_contract() {
         status_invalid = OpforgeStatus::InvalidRequest as u32,
         status_assemble_error = OpforgeStatus::AssembleError as u32,
         output_format_text = OPFORGE_OUTPUT_FORMAT_TEXT,
-        output_format_json = 1,
-        label_format_default = 0,
+        output_format_json = ffi::OPFORGE_OUTPUT_FORMAT_JSON,
+        label_format_default = ffi::OPFORGE_LABEL_OUTPUT_FORMAT_DEFAULT,
         label_format_vice = OPFORGE_LABEL_OUTPUT_FORMAT_VICE,
-        label_format_ctags = 2,
+        label_format_ctags = ffi::OPFORGE_LABEL_OUTPUT_FORMAT_CTAGS,
         processor_status_ok = OpforgeProcessorStatus::Ok as u32,
         processor_status_returned = OpforgeProcessorStatus::Returned as u32,
         expr_binary_kind = 18,
         line_use_kind = 4,
-        asm_request_size = std::mem::size_of::<OpforgeAsmRequest>(),
-        asm_request_align = std::mem::align_of::<OpforgeAsmRequest>(),
-        asm_request_source_offset = std::mem::offset_of!(OpforgeAsmRequest, source),
-        asm_request_execution_offset = std::mem::offset_of!(OpforgeAsmRequest, execution),
-        asm_request_output_offset = std::mem::offset_of!(OpforgeAsmRequest, output),
-        asm_request_diagnostics_offset = std::mem::offset_of!(OpforgeAsmRequest, diagnostics),
-        asm_source_options_output_base_offset = std::mem::offset_of!(OpforgeAsmSourceOptions, output_base),
-        asm_execution_options_size = std::mem::size_of::<OpforgeAsmExecutionOptions>(),
-        asm_execution_options_align = std::mem::align_of::<OpforgeAsmExecutionOptions>(),
-        asm_execution_options_execution_mode_offset = std::mem::offset_of!(OpforgeAsmExecutionOptions, execution_mode),
-        asm_execution_options_cpu_override_offset = std::mem::offset_of!(OpforgeAsmExecutionOptions, cpu_override),
-        asm_execution_options_max_loop_iterations_offset = std::mem::offset_of!(OpforgeAsmExecutionOptions, max_loop_iterations),
-        asm_execution_options_opasm_package_path_offset = std::mem::offset_of!(OpforgeAsmExecutionOptions, opasm_package_path),
-        asm_output_options_size = std::mem::size_of::<OpforgeAsmOutputOptions>(),
-        asm_output_options_align = std::mem::align_of::<OpforgeAsmOutputOptions>(),
-        asm_output_options_out_dir_offset = std::mem::offset_of!(OpforgeAsmOutputOptions, out_dir),
-        asm_output_options_output_format_offset = std::mem::offset_of!(OpforgeAsmOutputOptions, output_format),
-        asm_output_options_go_addr_offset = std::mem::offset_of!(OpforgeAsmOutputOptions, go_addr),
-        asm_output_options_bin_specs_offset = std::mem::offset_of!(OpforgeAsmOutputOptions, bin_specs),
-        asm_output_options_fill_byte_offset = std::mem::offset_of!(OpforgeAsmOutputOptions, fill_byte),
-        asm_output_options_fill_byte_set_offset = std::mem::offset_of!(OpforgeAsmOutputOptions, fill_byte_set),
-        asm_output_options_labels_file_offset = std::mem::offset_of!(OpforgeAsmOutputOptions, labels_file),
-        asm_output_options_no_outputs_offset = std::mem::offset_of!(OpforgeAsmOutputOptions, no_outputs),
     );
 
     let mut c_source = c_source;
+    macro_rules! constants {
+        ($($name:ident),+) => {{
+            use std::fmt::Write;
+            $(writeln!(c_source, "_Static_assert({} == {}, \"value {}\");", stringify!($name), ffi::$name, stringify!($name)).unwrap();)+
+        }};
+    }
+    constants!(
+        OPFORGE_ABI_VERSION,
+        OPFORGE_SYNTAX_OPFORGE,
+        OPFORGE_SYNTAX_MOT,
+        OPFORGE_SOURCE_READ,
+        OPFORGE_SOURCE_STAT,
+        OPFORGE_SOURCE_LIST,
+        OPFORGE_SOURCE_CANONICALIZE,
+        OPFORGE_SOURCE_OK,
+        OPFORGE_SOURCE_ERROR,
+        OPFORGE_SOURCE_MISSING,
+        OPFORGE_SOURCE_DIRECTORY,
+        OPFORGE_DEFAULT_OUTPUTS_DEFAULT,
+        OPFORGE_DEFAULT_OUTPUTS_ENABLE,
+        OPFORGE_DEFAULT_OUTPUTS_DISABLE,
+        OPFORGE_LABEL_OUTPUT_FORMAT_NATIVE
+    );
     macro_rules! layout {
         ($c:literal, $rust:ty, $($field:ident),+) => {{
             use std::fmt::Write;
@@ -343,6 +320,22 @@ fn exported_header_matches_rust_abi_contract() {
             $(writeln!(c_source, "_Static_assert(offsetof({}, {}) == {}, \"offset {}.{}\");", $c, stringify!($field), std::mem::offset_of!($rust, $field), $c, stringify!($field)).unwrap();)+
         }};
     }
+    layout!("opforge_string_list", ffi::OpforgeStringList, items, count);
+    layout!(
+        "opforge_asm_diagnostics_options",
+        ffi::OpforgeAsmDiagnosticsOptions,
+        debug_conditionals,
+        tab_size
+    );
+    layout!(
+        "opforge_opasm_process_config",
+        ffi::OpforgeOpasmProcessConfig,
+        line,
+        line_num,
+        execution_mode,
+        cpu_id,
+        dialect_override
+    );
     layout!(
         "opforge_asm_request",
         ffi::OpforgeAsmRequest,
@@ -443,7 +436,20 @@ fn exported_header_matches_rust_abi_contract() {
         generated,
         continuation,
         macro_scope,
-        caller_relative
+        caller_relative,
+        template_owner,
+        search_binary_roots,
+        has_reviewed_statement,
+        reviewed_syntax
+    );
+    layout!(
+        "opforge_parser_error_view",
+        ffi::OpforgeParserErrorView,
+        message,
+        file,
+        line,
+        col_start,
+        col_end
     );
     layout!(
         "opforge_trace_view",
@@ -510,6 +516,47 @@ fn exported_release_ffi_library_exposes_full_header_symbol_surface() {
             symbol_names.iter().any(|s| s == name),
             "missing declaration {name}"
         );
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        // Check the reverse direction too. An orphan export may collide with
+        // a public typedef even when every declared function links.
+        #[cfg(target_os = "macos")]
+        let args = ["-g", "-U", "-j"];
+        #[cfg(target_os = "linux")]
+        let args = ["-D", "--defined-only", "--format=just-symbols"];
+        let symbols = Command::new("nm")
+            .args(args)
+            .arg(&library_path)
+            .output()
+            .unwrap();
+        assert!(
+            symbols.status.success(),
+            "{}",
+            String::from_utf8_lossy(&symbols.stderr)
+        );
+        for symbol in String::from_utf8(symbols.stdout).unwrap().lines() {
+            let name = symbol.trim_start_matches('_');
+            if name.starts_with("opforge_") {
+                assert!(
+                    symbol_names.iter().any(|s| s == name),
+                    "undeclared export {name}"
+                );
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let id = Command::new("otool")
+            .arg("-D")
+            .arg(&library_path)
+            .output()
+            .unwrap();
+        assert!(id.status.success());
+        assert!(String::from_utf8(id.stdout)
+            .unwrap()
+            .lines()
+            .any(|line| line == "@rpath/libopforge.dylib"));
     }
     let mut missing = Vec::new();
 

@@ -203,6 +203,7 @@ impl Delivery {
         // Snapshot once. Never hold a sink lock while calling the host.
         let directories = sink.directories();
         let files = sink.files();
+        let has_outputs = !(directories.is_empty() && files.is_empty());
         sink.clear();
         if let Some(callbacks) = &self.callbacks {
             if let Err(message) = emit_memory_outputs_to_callbacks(callbacks, &directories, &files)
@@ -211,7 +212,7 @@ impl Delivery {
                 report.message = Some(cstring(message));
                 report.code = Some(cstring("asm.workflow.io"));
             }
-        } else if !self.capture && !(directories.is_empty() && files.is_empty()) {
+        } else if !self.capture && has_outputs {
             report.status = OpforgeStatus::InvalidRequest;
             report.message = Some(cstring(
                 "memory input produced outputs without capture or callbacks",

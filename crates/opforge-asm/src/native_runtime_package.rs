@@ -1632,12 +1632,10 @@ fn write_candidate(
         row + 10,
         if recipe == 6 {
             0
+        } else if let CandidateRecipe::SemanticSequence { stages } = &candidate.recipe {
+            word(stages.len())?
         } else {
-            if let CandidateRecipe::SemanticSequence { stages } = &candidate.recipe {
-                word(stages.len())?
-            } else {
-                word(execution_inputs.len())?
-            }
+            word(execution_inputs.len())?
         },
     );
     set_long(out, row + 12, inputs_offset);

@@ -2430,3 +2430,62 @@ relative to `bcd8318b`.
 | Imported operands | 333.24 ± 0.42 | 233.95 ± 1.56 | 117.77 ± 1.11 | 92.33 ± 0.10 | 92.07 ± 0.94 | 81.52 ± 0.59 | +75.5% (5/5) | — |
 | 8,192 instructions | 298.55 ± 0.57 | 201.95 ± 0.61 | 122.18 ± 0.66 | 115.81 ± 0.19 | 112.27 ± 0.29 | 105.62 ± 0.04 | +64.6% (5/5) | 14.73 ± 0.10 |
 | Motorola macros | 213.09 ± 0.38 | 152.68 ± 0.08 | 95.91 ± 0.44 | 92.20 ± 0.42 | 76.41 ± 0.14 | 73.23 ± 0.59 | +65.5% (5/5) | 7.92 ± 0.13 |
+
+## AmigaOS expression execution and source preparation
+
+These runs compare the same 68020 multi-CPU release configuration on an
+A6000. The columns give the original build (`5f3c35e8`), the expression
+VM change (`f21478b3`) and both changes (`0f6e1857`). Each value is the
+median elapsed time in seconds ± median absolute deviation across three
+runs. Project order rotated within each release, as did the order of the
+instruction, data and import tests. We ran the macro test separately.
+Positive percentages give the reduction from the original median. The
+clock resolves 0.02 seconds. A single tick provides little evidence of a gain.
+
+| A6000 workload | Original | VM cursor and steps | Source checks | Total saved |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed cold self-build, 240 modules | 277.96 ± 0.22 | 273.82 ± 0.00 | 270.46 ± 0.02 | +2.70% |
+| ApolloInvaders, Motorola | 73.76 ± 0.06 | 73.36 ± 0.06 | 72.82 ± 0.20 | +1.27% |
+| ApolloInvaders, converted | 52.54 ± 0.20 | 52.18 ± 0.28 | 52.00 ± 0.02 | +1.03% |
+| 16,384 instructions | 11.24 ± 0.00 | 11.14 ± 0.00 | 10.92 ± 0.00 | +2.85% |
+| 8,192 data directives | 14.08 ± 0.02 | 13.80 ± 0.00 | 13.60 ± 0.00 | +3.41% |
+| 2,048 import-heavy lines | 7.06 ± 0.00 | 6.92 ± 0.00 | 6.88 ± 0.02 | +2.55% |
+| 512 macro calls and 1,024 splices | 7.02 ± 0.00 | 6.96 ± 0.00 | 6.94 ± 0.00 | +1.14% |
+
+The assembler's `Finished` time excludes transfer, result retrieval and
+output checks. The board does not report CPU time separately. Both
+ApolloInvaders sources used 330 assets and matched the BLAKE2s digest
+of the 147,704,096-byte Rust Hunk. Each cold self-build rebuilt all 240
+modules and matched the fixed 514,204-byte Rust reference byte for byte.
+The smaller cases also matched independently specified bytes.
+
+The [native execution contract](../architecture/native-runtime-boundary-contract-v0_1.md#requests-callbacks-and-storage)
+keeps the same EXVM grammar, opcode accounting and public results. An
+isolated arithmetic test ran 16 expressions 8,192 times. Its median
+AmigaCtl job time fell from 17.18 to 13.04 seconds with the cursor in
+a register and to 12.82 seconds with the shared step counter as well.
+That 25.4% reduction concerns the component test. Whole programs spend
+most of their time elsewhere. The [source checks](../architecture/native-runtime-boundary-contract-v0_1.md#source-records-and-captured-templates)
+avoid saving registers for absent template work and share the parsed
+directive head between error handling and splicing.
+
+### Space and output checks
+
+The multi-CPU executable shrank from 1,606,212 to 1,606,096 bytes.
+The external-package executable shrank from 515,536 to 515,420 bytes.
+Separate phase measurements used an emulated 68020 with 8 MiB total
+and installed Workbench with a plain background. Cold peak owned
+storage fell from 5,130,120 to 5,130,104 bytes. Linked storage fell
+from 604,588 to 604,480 bytes. The 65,536-byte stack and the operating
+system are separate. No owned storage remained after the measured runs.
+
+The cold self-build matched across all three revisions on fixed inputs.
+Changing one input produced the same new Hunk on all three. Each warm
+build reproduced that changed Hunk. All 240 stored objects matched.
+Each revision also assembled its own current source against a fresh Rust
+reference, rebuilding 240 modules cold, two after changing one input and
+zero on a warm build. The physical and emulated self-build trees differ.
+
+The separate positive packed-range test still rejects the same input
+on 68020 and 6502 as it did at `5f3c35e8`. Rust accepts that case.
+The 12 expected range rejections remain separate from this discrepancy.

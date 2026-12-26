@@ -77,6 +77,21 @@ the search. CPU, state, operand and source-name selection stay with the
 respective callers. The index borrows the admitted package only during
 preparation and never enters a packed record.
 
+## Source records and captured templates
+
+The frontend checks for an active captured body once for the two local
+passes around conditional selection. Selection and branch expiry preserve
+the handle in D3 and cannot change the active template frame. They still
+run for ordinary records. Authored declaration queries keep their writer
+map. Generated operands require a live lexical map before inspection.
+
+For active records outside private lexical blocks, the frontend obtains
+the directive head and qualifier from the shared scope parser. A selected
+source error takes precedence when its condition and loop are settled.
+The scope classifier identifies splices. The frontend passes the original
+dot token in A3 to `templates.spliceBody`, which checks the position,
+argument and current body owner. This borrow ends before replay resumes.
+
 ## Tokenizer byte classification
 
 `vm.tkvm.char_predicates` owns the native single-line byte flags used by
@@ -607,6 +622,14 @@ operand IDs and folding; compound expressions use canonical typed output. The
 same executor's classification policy supplies postorder field events to source
 binding without imposing evaluator restrictions on grammar-only classification.
 No source pointers or scratch borrows escape compilation.
+
+The 68020 EXVM executor keeps the program cursor in A2 between the
+validated start in A3 and exclusive end in A4. It checks each operand
+before reading it, including both bytes of a conditional target even
+when the branch is untaken. Targets and return offsets are unsigned
+16-bit offsets from the program start. Nested expressions restore the
+outer cursor and share the remaining step count in D7. Public register
+preservation, capacity errors and the order of budget checks are unchanged.
 
 PRVM emits requests/continuations rather than invoking assembly orchestration.
 Statement invocation queries canonical closed definitions through existing source

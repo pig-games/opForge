@@ -206,7 +206,7 @@ pub(super) fn selector_to_candidate(
             .model
             .core
             .branch_program(expr_ctx.resolved, program_id)
-            .map_err(&branch_error)?;
+            .map_err(branch_error)?;
         let provisional = requested_candidate.is_none()
             && expr_ctx.assembler_ctx.pass() == 1
             && package::branch_projects_provisional_target(program);

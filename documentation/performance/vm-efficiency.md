@@ -2489,3 +2489,88 @@ zero on a warm build. The physical and emulated self-build trees differ.
 The separate positive packed-range test still rejects the same input
 on 68020 and 6502 as it did at `5f3c35e8`. Rust accepts that case.
 The 12 expected range rejections remain separate from this discrepancy.
+
+## AmigaOS symbol lookup and operand preparation on the A6000
+
+The merged build `7c0f59ea` is the starting point. Each column includes
+the changes to its left. Times are medians in seconds for three fresh jobs per
+build. Each job used the uninstrumented multi-CPU executable. We rotated the
+three projects and the five smaller cases separately.
+
+| A6000 workload | Merged | Query path | Import routes | Package roles | Operand plans |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 240 modules, fixed cold build | 270.44 | 269.32 | 267.96 | 263.06 | 261.20 |
+| ApolloInvaders, Motorola | 73.14 | 73.36 | 73.64 | 70.60 | 70.34 |
+| ApolloInvaders, converted | 52.18 | 52.52 | 52.22 | 50.98 | 51.02 |
+| 2,048 import-heavy lines | 6.90 | 6.82 | 6.84 | 4.06 | 4.06 |
+| 16,384 local symbol references | 11.66 | 11.66 | 11.64 | 6.12 | 6.14 |
+| 16,384 instructions | 10.92 | 11.06 | 11.02 | 11.06 | 10.80 |
+| 8,192 data directives | 13.62 | 13.58 | 13.54 | 8.34 | 8.30 |
+| 512 macro calls, 1,024 splices | 6.96 | 6.96 | 6.92 | 5.76 | 5.80 |
+
+- `42dc3eb3` passes the original query path from the binder to the provider.
+  A remapped target can have a different identity.
+- `c82500b0` reuses a complete import path without splitting it again when
+  no alias matched. It avoids rewriting an already explicit lexical entry.
+  These first two changes helped the self-build but cost 0.50 seconds on
+  Motorola and 0.10 seconds on the instruction control in this series.
+- `a4e3d6c7` caches the most recent package directive ID and role per scope.
+  We measured it together with `cf6870fb`, which keeps existing names
+  readable relative to their owner when source IDs run out.
+  The local and imported name cases repeat data directives. Their timings
+  include directive classification as well as symbol resolution.
+- `eff5c61b` defers name capture until a statement needs it. The
+  [operand service](../architecture/operand-source-forms.md#host-and-native-responsibility)
+  can rule out an instruction ID before constructing a full request.
+  The adapter still checks bounded operand spans and separators.
+
+### Repeating the endpoints
+
+We repeated every workload twice with the final executable first and the
+merged build second. The table includes all five runs per endpoint, with
+median absolute deviation after ±. The clock resolves 0.02 seconds. Compare
+small differences with the spread. Time comes from the assembler's `Finished`
+line, excluding transfer and output verification. CPU time was unavailable.
+
+| A6000 workload | Merged, s | Final, s | Seconds saved | Time saved |
+| --- | ---: | ---: | ---: | ---: |
+| 240 modules, fixed cold build | 270.46 ± 0.10 | 261.20 ± 0.78 | +9.26 | +3.42% |
+| ApolloInvaders, Motorola | 73.22 ± 0.16 | 70.56 ± 0.14 | +2.66 | +3.63% |
+| ApolloInvaders, converted | 52.18 ± 0.04 | 51.02 ± 0.10 | +1.16 | +2.22% |
+| 2,048 import-heavy lines | 6.88 ± 0.02 | 4.08 ± 0.02 | +2.80 | +40.70% |
+| 16,384 local symbol references | 11.66 ± 0.02 | 6.14 ± 0.02 | +5.52 | +47.34% |
+| 16,384 instructions | 10.96 ± 0.06 | 10.80 ± 0.02 | +0.16 | +1.46% |
+| 8,192 data directives | 13.64 ± 0.02 | 8.32 ± 0.02 | +5.32 | +39.00% |
+| 512 macro calls, 1,024 splices | 6.96 ± 0.00 | 5.80 ± 0.00 | +1.16 | +16.67% |
+
+All 152 timed jobs passed output verification. Each cold self-build on the
+A6000 rebuilt all 240 modules on the same input tree
+and reproduced the 514,204-byte Rust reference. Both ApolloInvaders builds
+matched the BLAKE2s digest of the complete 147,704,096-byte Rust Hunk. Each
+smaller case matched Rust and independently specified bytes.
+
+A separate 8 MiB emulator run recorded 53,279 cache hits in 58,486 package
+role lookups (91.1%). Each scope keeps one ID and one role in four bytes. A package
+attachment invalidates both as a pair. With the final operand changes, PRVM
+ruled out a match for 126,861 of 126,871 mnemonic probes. The adapter scanned
+203,207 raw operand spans. These are counts from diagnostic self-builds.
+
+The multi-CPU executable grew from 1,606,096 to 1,606,180 bytes. The external
+package executable grew from 515,420 to 515,504 bytes. The 8 MiB cold
+self-build used 5,130,120 peak owned bytes, 16 more than the starting build.
+Linked storage plus peak owned memory grew by 104 bytes to 5,734,688 bytes.
+The operating system and 65,536-byte stack are separate. No owned storage
+remained after the measured runs.
+
+The emulator rebuilt 240 modules cold, two after changing one source file
+and none on the warm run. On fixed inputs all five builds produced identical
+cold, changed and warm outputs across versions. All 240 stored objects and
+normalized dependency records matched. The emulated fixed tree differs from
+the physical test tree.
+
+The [identity growth test](../../native/motorola68000/amigaos/tests/assembler/scope_identity_growth.asm)
+now passes at 74 MiB, including rejection after the last ID. It returned 20
+on the merged build. With 8 MiB the full 62,848-name stress case still
+returns 20 on both builds. A smaller test using the last two IDs checks
+owner-relative hits and misses at 8 MiB. The two positive packed-range cases
+described above also retain their original failures.

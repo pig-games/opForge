@@ -158,8 +158,15 @@ lookup	.block
 	bra.w lookupPath
 	.bend  ; lookup
 
-; Same contract, with D4=known owner path, and insertion permitted.
+; D4=known owner. Check the same two word limits as reserveIdentities
+; before interning a path. Existing bindings remain usable at capacity.
 resolveName	.block
+	moveq #0, d2
+	move.w layout.State.Count(a6), d0
+	cmpi.w #LIMIT, d0
+	beq.w lookupPath
+	add.w layout.State.Base(a6), d0
+	bcs.w lookupPath
 	moveq #1, d2
 	bra.w lookupPath
 	.bend  ; resolveName

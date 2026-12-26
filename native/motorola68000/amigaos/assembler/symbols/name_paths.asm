@@ -52,11 +52,10 @@ configure	.block
 	rts
 	.bend  ; configure
 
-; A0=State,A1=name,D0=bytes,D3=owner path or zero. D1=path,D0/CCR=status.
-; Add missing components and edges. Other registers kept.
+; A0=State,A1=name,D0=bytes,D2=allow insertion,D3=owner path or zero.
+; D0/CCR=status,D1=path or zero on a read-only miss. Other registers kept.
 resolveBelow	.block
 	movem.l d2-d4, -(sp)
-	moveq #1, d2
 	moveq #0, d4
 	bsr.w parse
 	movem.l (sp)+, d2-d4

@@ -497,6 +497,13 @@ name binder rather than implementing separate lookup rules. Independent module
 extraction would require an explicit state/ABI design; literal inclusion does
 not provide that isolation.
 
+The last usable source identity depends on both the word-sized count and the
+package base. At either limit the binder looks up existing paths without
+inserting new components or edges. It passes the same parent path in both
+modes. This keeps a failed child lookup from consuming spelling storage or
+resolving a same-named root binding. Table reservation checks both limits
+again before any new identity can be published.
+
 Directive classification checks the configured end directive first. For IDs
 below the source base, the scope can reuse the last package ID and its shared
 keyword role, including a successful dictionary lookup with no matching role.

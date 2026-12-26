@@ -313,21 +313,15 @@ findBinding	.block
 	rts
 	.bend  ; findBinding
 
-; Same inputs and outputs, D4=known parent path for the inserting lookup.
+; Same inputs and outputs. D4=known parent path for either lookup mode.
 findBindingBelow	.block
 	movem.l d3-d5/a0, -(sp)
 	move.l d1, d5
 	tst.l State.NamesRetired(a0)
 	bne.w bad
 	lea State.Names(a0), a0
-	tst.l d2
-	beq.w find
 	move.l d4, d3
 	jsr paths.resolveBelow
-	bra.w path
-find
-	jsr paths.find
-path
 	lea -State.Names(a0), a0
 	bne.w bad
 	move.l d1, d2

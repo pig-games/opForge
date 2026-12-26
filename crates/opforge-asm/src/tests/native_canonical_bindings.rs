@@ -139,6 +139,8 @@ probeRun .block
     .endfor
     bsr.w lengthOrigins
     bne.w finish
+    bsr.w exhaustedOwner
+    bne.w finish
     moveq #0, d7
 finish
     lea Scope, a0
@@ -148,6 +150,44 @@ finish
     tst.l d0
     rts
     .bend ; probeRun
+; Only two source IDs remain. An existing root name is not a child of
+; itself. Read-only lookup must still start at the actual owner path.
+exhaustedOwner .block
+    lea Scope, a0
+    jsr scopes.release
+    move.l #65534, d0
+    moveq #0, d1
+    jsr scopes.begin
+    bne.w done
+    lea Scope, a1
+    lea Outer, a0
+    moveq #5, d0
+    jsr scopes.bindOrigin
+    bne.w done
+    cmpi.l #65534, d1
+    bne.w bad
+    move.w #1, Scope+layout.State.Current
+    .for occurrence in {0, 1}
+    lea Scope, a1
+    lea Item, a0
+    moveq #4, d0
+    jsr scopes.bindOrigin
+    bne.w done
+    cmpi.l #65535, d1
+    bne.w bad
+    lea Scope, a1
+    lea Outer, a0
+    moveq #5, d0
+    jsr scopes.bindOrigin
+    beq.w bad
+    .endfor
+    moveq #0, d0
+done
+    rts
+bad
+    moveq #88, d0
+    rts
+    .bend ; exhaustedOwner
 readItem .block
     lea Scope+layout.LEXICAL_STATE, a0
     lea Entry, a1

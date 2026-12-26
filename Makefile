@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Erik van der Tier
 
-.PHONY: build release clean fmt clippy audit quality-gate workflow-gate arch-boundary-gate native-68000-format-check native-68000-format native-68000-redundant-test-check native-68000-ccr-cleanup-round native-reference-parity-completion reference reference-test test test-core test-external-oracle test-external-oracle-mos6502-64tass test-vm-runtime test-vm-runtime-artifact test-vm-runtime-intel test-vm-rollout-criteria test-vm-parity test-vm-opasm-modes test-build-profile-matrix test-build-combo-smoke ci-core ci-vm-mos6502 ci-vm-intel8080 build-cli build-lsp build-ffi build-ffi-release test-ffi-packaging build-vm-package build-vm-runtime-artifact vm-only-build vm-only-release vm-only-build-embedded vm-only-release-embedded vm-only-build-unbundled vm-only-release-unbundled vm-only-build-unbundled-artifact vm-only-release-unbundled-artifact manual-pdf loc
+.PHONY: build release clean fmt clippy audit quality-gate workflow-gate arch-boundary-gate native-68000-format-check native-68000-format native-68000-redundant-test-check native-68000-ccr-cleanup-round native-reference-parity-completion reference reference-test test test-core test-external-oracle test-external-oracle-mos6502-64tass test-vm-runtime test-vm-runtime-artifact test-vm-runtime-intel test-vm-rollout-criteria test-vm-parity test-vm-opasm-modes test-build-profile-matrix test-build-combo-smoke ci-core ci-vm-mos6502 ci-vm-intel8080 build-cli build-lsp build-ffi build-ffi-release test-ffi-packaging build-vm-package build-vm-runtime-artifact vm-only-build vm-only-release vm-only-build-embedded vm-only-release-embedded vm-only-build-unbundled vm-only-release-unbundled vm-only-build-unbundled-artifact vm-only-release-unbundled-artifact manual-pdf manual-pdf-latex loc
 
 MANUAL_MD := documentation/opForge-reference-manual.md
 REPO_ROOT := $(shell cd "$$(dirname "$(strip $(MAKEFILE_LIST))")" && pwd -P)
@@ -215,7 +215,12 @@ reference-test:
 reference:
 	opForge_UPDATE_REFERENCE=1 cargo test -p asm examples_match_reference_outputs -- --nocapture
 
+# Default to the styled review PDF. Requires Pandoc GFM, WeasyPrint and Liberation fonts.
 manual-pdf:
+	python3 scripts/workflow/build_reference_manual.py
+
+# Optional XeLaTeX fallback uses the same source, but a different print layout.
+manual-pdf-latex:
 	mkdir -p documentation
 	pandoc $(MANUAL_MD) --from gfm --lua-filter=documentation/reference-manual-links.lua --include-in-header=documentation/reference-manual-print.tex --pdf-engine=xelatex -V geometry:margin=0.65in -V fontsize=10pt -V mainfont='Arial Unicode MS' -V sansfont='Arial' -V monofont='Menlo' -o $(MANUAL_PDF)
 

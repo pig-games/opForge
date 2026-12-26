@@ -3230,10 +3230,20 @@ Hunk executables are relocated by the **AmigaOS** loader. See [the Hunk appendix
 
 #### Standalone Hunk objects
 
-On AmigaOS, use `opforge answer.s --cpu 68020 --hunk-object answer.o`
-with one implicit CODE section. Omit the `.output` line from the example
-below. The native CLI accepts an optional output filename and defaults to
-`.o`. It supports module-level `.export` of address labels, local 32-bit
+Both editions can generate a relocatable Amiga `HUNK_UNIT` from a flat source
+with one implicit CODE section. For example:
+
+```sh
+opforge --cpu 68020 answer.s --hunk-object answer.o
+```
+
+Omit the `.output` line from the source example below when using the CLI flag.
+The **PC edition** requires the output filename. On **AmigaOS**, the filename
+may be omitted (`opforge --cpu 68020 answer.s --hunk-object`), in which case
+the output uses the derived basename and `.o` extension. Place the input
+before the flag when omitting the filename.
+
+The object writer supports module-level `.export` of address labels, local 32-bit
 relocations and resolved same-section branches. Use `.extern` for absolute
 long references or 68k `jsr _Vector(a6)` calls. With `allow_absolute`, a
 later absolute integer definition produces `EXT_ABS`. The 68k Motorola
@@ -3251,11 +3261,9 @@ Specify `memory=any`, `memory=chip` or `memory=fast` at most once per
 Logical mappings and additional output declarations are unsupported on
 this native object path.
 
-On Desktop, generate a relocatable Amiga `HUNK_UNIT` with a source declaration
-or use `opforge --cpu 68000 --hunk-object answer.o answer.s` for a flat
-source without a `.output` declaration. The CLI requires a filename and
-preserves its extension. Use only one of `--hunk` and `--hunk-object` on
-the command line. A separate source output can coexist at a different path.
+On the **PC edition**, the explicit CLI output filename retains its extension.
+Use only one of `--hunk` and `--hunk-object` on the command line. On the
+**PC edition**, a separate source output can coexist at a different path.
 
 ```asm
 .cpu 68000
@@ -3423,13 +3431,23 @@ it. An invalid archive produces a diagnostic. The automatic producer build runs
 in ordinary filesystem assemblies. Prepared Rust API sessions and sessions with
 custom I/O can use the declaration with a prebuilt archive.
 
-On **AmigaOS**, the assembler accepts relative archive paths, including paths
-found through `-I`. The limits are 127 declared symbol bindings, 16 emitted
-hunks, 1 MiB per input archive, and 1 MiB of initialized bytes across the
-linked sections.
-Every usable export in a declared namespace counts toward the binding limit.
+Both editions accept relative archive paths, including paths found through `-I`.
+The **PC edition** also accepts absolute paths within the allowed search roots.
 The executable includes only the archive members needed by the program and
 their dependencies.
+
+Implementation limits for archive linking:
+
+| Resource | **AmigaOS** | **PC edition** |
+|----------|------------|----------------|
+| Declared symbol bindings | 127 | No equivalent fixed limit |
+| Emitted hunks | 32 | No equivalent fixed limit |
+| Input archive size | 1 MiB per archive | No equivalent fixed limit |
+| Initialized bytes across linked sections | 1 MiB total | No equivalent fixed limit |
+
+Every usable export in a declared namespace counts toward the binding limit on
+**AmigaOS**. These are host implementation limits, not differences in the
+`.linklib` directive or member-selection rules.
 
 To link a prebuilt caller object that imports `arith.answer`, use the **PC edition**’s
 `link` subcommand:
@@ -3535,9 +3553,12 @@ Both editions can attach debugger information to a Hunk executable.
 - Omit `debug` for a plain executable. The option belongs to the source
   `.output` directive.
 
-PUAE uses the paths recorded by the assembler. For **AmigaOS** builds these can be
-AmigaDOS paths such as `Work:worker.inc`. Breakpoints can use the recorded
-location, for example `Work:worker.inc:4`.
+A debugger that supports Hunk LINE information can use the recorded source file
+and line to locate code. One example is the optional
+[PUAE Amiga Debugger and Profiler](https://github.com/grahambates/vscode-puae-debugger).
+An **AmigaOS** build may record line 4 of `Work:worker.inc`. Opening that
+location in a host editor may require matching the debugger's source path to
+the recorded path.
 
 **AmigaOS** debug builds replay module source to retain line locations. Ordinary
 builds can reuse compiled modules through the OFM cache.
@@ -3575,13 +3596,15 @@ Inputs:
   The options are repeatable. Defaults are `s, asm` and `i, inc` when the
   respective list is not set. A direct file uses the assembly list;
   folder entry selection accepts either list. These options do not
-  change which extensions are scanned for modules.
+  change which extensions are scanned for modules. **AmigaOS** uses its
+  built-in extension rules and does not accept these options.
 - `-I, --include-path <DIR>`: adds an include search root (repeatable).
   See [textual includes](#71-textual-includes) for filename lookup.
 - `-M, --module-path <DIR>`: adds a module search root (repeatable).
   The entry file’s directory comes first; additional roots follow in
   the order specified. On the **PC edition**, directories from
-  `OPFORGE_MODULE_PATHS` precede the command-line roots.
+  `OPFORGE_MODULE_PATHS` precede the command-line roots. On **AmigaOS**,
+  supply additional module roots with `-M`.
   See [module search and dependency order](#module-search-and-dependency-order).
 
 Outputs:
@@ -3589,10 +3612,11 @@ Outputs:
 - `-x, --hex [FILE]`: Intel HEX output (optional filename).
 - `-s, --srec [FILE]`: Motorola S-record output (optional filename).
 - `--hunk [FILE]`: **AmigaOS** Hunk executable output (optional filename).
-- `--hunk-object FILE` writes a [standalone Hunk object](#standalone-hunk-objects)
-  on the **PC edition**. On **AmigaOS**, `--hunk-object [FILE]` writes an
-  implicit CODE object and defaults to `.o` when the filename is omitted.
-  Use a source output declaration for an **AmigaOS** object with named sections.
+- `--hunk-object FILE`: writes a [standalone Hunk object](#standalone-hunk-objects)
+  with an implicit CODE section in both editions. On **AmigaOS**, the filename
+  is optional and defaults to the derived basename with `.o`; put the input
+  before the flag when omitting it. Use a source output declaration for an
+  object with named sections.
 - `-b, --bin [FILE:ssss:eeee|ssss:eeee|FILE]`: binary image with optional range(s),
   repeatable (`ssss`/`eeee` are 4-8 hex digits).
 - `--dependencies <FILE>`: write Makefile-compatible dependency rules.
@@ -3642,10 +3666,11 @@ Other options:
   See [instruction helpers](motorola-source-migration.md#instruction-and-sdk-helpers)
   for operand limits. The option never enables the profile by itself.
 - `--no-env` skips opForge configuration variables and their validation.
-  AmigaOS reads only `OPFORGE_SYNTAX`.
   It leaves explicit options, source directives and the operating system
-  environment intact. Normally `--cpu` overrides `OPFORGE_CPU`, and `-D`
-  overrides matching names in comma-separated `OPFORGE_DEFINES`.
+  environment intact. **AmigaOS** reads only `OPFORGE_SYNTAX`; supply the CPU,
+  definitions and other options explicitly. On the **PC edition**, `--cpu`
+  overrides `OPFORGE_CPU`, and `-D` overrides matching names in comma-separated
+  `OPFORGE_DEFINES`.
 - `--cpu <ID>`: select the initial CPU before source parsing (`.cpu` in source
   can still override later). It uses the same case-insensitive canonical names
   and registered aliases as `.cpu`; for example, `6502` resolves to `m6502`.

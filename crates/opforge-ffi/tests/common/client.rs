@@ -30,7 +30,18 @@ pub fn compile(source: &Path, output: &Path, cpp: bool, library: &Path) {
         .get_compiler();
     let mut command = compiler.to_command();
     let include = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work_dir = output.parent().unwrap();
     if compiler.is_like_msvc() {
+        // cl.exe treats the '?' in a canonical Windows path as a wildcard.
+        // Link by basename in the isolated client directory beside the DLL.
+        let import = library.with_extension("dll.lib");
+        let import = if import.is_file() {
+            import
+        } else {
+            library.with_extension("lib")
+        };
+        let name = import.file_name().unwrap();
+        std::fs::copy(&import, work_dir.join(name)).expect("stage MSVC import library");
         command
             .arg("/nologo")
             .arg(if cpp { "/std:c++14" } else { "/std:c11" })
@@ -38,11 +49,7 @@ pub fn compile(source: &Path, output: &Path, cpp: bool, library: &Path) {
             .arg("/WX")
             .arg(format!("/I{}", include.display()))
             .arg(source)
-            .arg(if library.with_extension("dll.lib").exists() {
-                library.with_extension("dll.lib")
-            } else {
-                library.with_extension("lib")
-            })
+            .arg(name)
             .arg(format!("/Fe{}", output.display()));
     } else {
         command
@@ -59,6 +66,6 @@ pub fn compile(source: &Path, output: &Path, cpp: bool, library: &Path) {
             .arg("-o")
             .arg(output);
     }
-    command.current_dir(output.parent().unwrap());
+    command.current_dir(work_dir);
     run(&mut command);
 }

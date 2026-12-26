@@ -51,25 +51,22 @@ structuredLocalRewind	.block
 TOK = writer.TOKEN_BYTES
 INSPECT_LAYOUT_CELL = 4
 ; A5=frontend,A6=scratch,A3=authoring frontend or zero for a generated record.
-; Use the live TKVM ordinals and writer map to replace only complete structured
-; operands. Keep the original text for spelling, warnings and listings.
+; Only generated records with a live lexical map can inspect a captured body.
+; Guard expressions can also contain .declared in authored records.
+; D0/CCR=status,A0 scratch. Other registers preserved.
 inspectStructuredOperands	.block
-	movem.l d1-d7/a0-a4, -(sp)
 	clr.w CONDITION_STATE+conditionals.State.InspectedOperand(a6)
-	; A consumed template definition leaves an empty writer record while
-	; its authored tokens still describe the definition, not an invocation.
+	; Consumed definitions leave authored tokens but an empty writer record.
 	movea.l Frame.Output(a5), a0
 	cmpi.b #writer.RECORD_HEADER_BYTES-1, writer.RecordHeader.Length(a0)
 	beq.w ordinary
-	; Only guard expressions can contain a declaration query here. Preserve
-	; the lexical map so a second query sees the corrected packed offsets.
 	cmpa.w #0, a3
-	bne.w authored
+	bne.w mapped
 	movea.l a6, a0
 	adda.l #TEMPLATE_STATE, a0
 	tst.w templates.State.LexicalReady(a0)
-	beq.w body
-authored
+	beq.w ordinary
+mapped
 	bsr.w declarationGuard
 	bne.w body
 	bsr.w inspectDeclared
@@ -79,12 +76,19 @@ body
 	bne.w ordinary
 	tst.l Frame.QueryBody(a5)
 	beq.w ordinary
-	movea.l a6, a0
-	adda.l #TEMPLATE_STATE, a0
-	tst.w templates.State.LexicalReady(a0)
-	beq.w ordinary
-	jsr templates.hasCapturedBody
-	beq.w ordinary
+	jsr templates.hasCapturedBody  ; both guard helpers preserve the template state in A0
+	bne.w inspectCapturedOperands
+ordinary
+	moveq #0, d0
+done
+	rts
+	.bend  ; inspectStructuredOperands
+
+; A5=frontend,A6=scratch. D0/CCR=status. Other registers preserved.
+; Use the live TKVM ordinals and corrected writer offsets to replace complete
+; structured operands. Keep the original text for spelling and listings.
+inspectCapturedOperands	.block
+	movem.l d1-d7/a0-a4, -(sp)
 	movea.l Frame.Output(a5), a4
 	btst #scopes.LEXICAL_BLOCK_BIT, writer.RecordHeader.Flags(a4)
 	bne.w ordinary
@@ -246,7 +250,7 @@ done
 	movem.l (sp)+, d1-d7/a0-a4
 	tst.l d0
 	rts
-	.bend  ; inspectStructuredOperands
+	.bend  ; inspectCapturedOperands
 
 ; D1=layout capture base. Publish one active check per slot before this row.
 ; D0/CCR=status; preserve the operand scanner's registers.

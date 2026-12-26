@@ -228,19 +228,17 @@ hasCapturedBody	.block
 	.bend  ; hasCapturedBody
 
 SPLICE_NAME_EXPECTED = 2
-; A0=writer record,A1=scope,A2=template state. D0/CCR=status,
-; D1=static capture, zero ordinary, or bit31|layout slot with D2=choices.
+; A0=writer record,A1=scope,A2=template state,A3=unqualified splice dot
+; selected by the shared scope classifier. D0/CCR=status, D1=static capture
+; or bit31|layout slot with D2=choices.
 ; Other registers preserved.
 spliceBody	.block
 	movem.l d3-d4/a0-a3/a6, -(sp)
 	movea.l a2, a6
-	bsr.w spliceHead
-	tst.l d0
-	beq.w ordinary
-	lea source.RECORD_HEADER_BYTES(a0), a3
+	lea source.RECORD_HEADER_BYTES(a0), a2
 	cmpa.l a3, a2
 	bne.w bad  ; a splice cannot own a declaration of its own
-	lea 1+source.NAME_TOKEN_BYTES(a2), a3
+	lea 1+source.NAME_TOKEN_BYTES(a3), a3
 	moveq #0, d2
 	move.b source.RecordHeader.Length(a0), d2
 	addq.l #1, d2
@@ -280,10 +278,6 @@ staticBody
 	beq.w bad
 	moveq #0, d0
 	bra.w done
-ordinary
-	moveq #0, d1
-	moveq #0, d0
-	bra.w done
 syntax
 	moveq #0, d1
 	moveq #SPLICE_NAME_EXPECTED, d0
@@ -298,22 +292,3 @@ done
 	.bend  ; spliceBody
 
 	.priv
-; A0=record,A1=scope. D0=1 for the shared splice head, A2=dot on match.
-spliceHead	.block
-	jsr scopes.directiveHead
-	bne.w ordinary
-	tst.b 4(a2)
-	bne.w ordinary
-	move.l a0, -(sp)
-	move.l d1, d0
-	movea.l a1, a0
-	jsr scopes.classifyDirective
-	movea.l (sp)+, a0
-	cmpi.l #scopes.KEY_SPLICE, d0
-	bne.w ordinary
-	moveq #1, d0
-	rts
-ordinary
-	moveq #0, d0
-	rts
-	.bend  ; spliceHead

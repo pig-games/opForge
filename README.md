@@ -223,6 +223,12 @@ To inspect the currently registered CPU and capability surface directly, use
 
 ## Embedding
 
+For C and C++, build the shared library with `make build-ffi-release` and use
+the matching `opforge.h`. The [desktop v1 guide](documentation/libopforge-c-api.md)
+covers linking, the optional static archive, and the feature checklist.
+The [complete C example](crates/opforge-ffi/examples/embed.c) returns a
+68k Hunk object directly in memory.
+
 Embedding documentation:
 
 - [libopforge Developer Guide](documentation/libopforge-developer-guide.md): current Rust embedding surface, workspace layering, and preview API boundaries
@@ -267,6 +273,8 @@ make test
 make reference-test
 make test-external-oracle
 make build-ffi-release
+make build-ffi-static
+make test-ffi-packaging
 make build-amigaos-package
 ```
 

@@ -2,8 +2,7 @@
 
 This cookbook collects short `libopforge` embedding recipes for common host shapes.
 
-These recipes target the current published pre-1.0 `libopforge` surface in
-`v0.9.7`, not a finalized stable API.
+Use the host API and examples from the same checkout during the beta.
 
 ## 1. Quick chooser
 
@@ -13,7 +12,7 @@ These recipes target the current published pre-1.0 `libopforge` surface in
 | a long-lived service, worker, GUI, or callback-driven integration | `libopforge::asm::AssemblerSession::builder(...)` | owned/session shape keeps host state stable across requests | `documentation/libopforge-developer-guide-examples/libopforge_filesystem.rs` |
 | in-memory sources or outputs | `libopforge::io::MemorySourceProvider` and `MemoryOutputSink` | avoids filesystem assumptions and fits editors, tests, and sandboxed hosts | `documentation/libopforge-developer-guide-examples/libopforge_in_memory.rs` |
 | dependency inspection before final emission | `prepare()` or `AssemblerSession::prepare()` | exposes CPU choice, source map, and dependency files before output emission | `documentation/libopforge-developer-guide-examples/libopforge_prepared.rs` |
-| a C or C++ host boundary | `crates/opforge-ffi` session and request APIs | mirrors the same owned/session model without inventing a second orchestration layer | `crates/opforge-ffi/src/lib.rs` |
+| a C or C++ host boundary | `crates/opforge-ffi` session and request APIs | mirrors the same owned/session model without inventing a second orchestration layer | [embed.c](../crates/opforge-ffi/examples/embed.c) |
 
 ## 2. Recipe: short-lived Rust build command
 
@@ -77,17 +76,75 @@ This recipe focuses on diagnostics without generating listings, hex, labels, or 
 
 If your tool also exposes line-level editing features, pair this with `libopforge::opcore`, `libopforge::processing`, or `libopforge::asm::opasm` rather than reparsing every edit as a full build.
 
-## 7. Recipe: non-Rust host through FFI
+## 7. Embedding from C or C++
 
-This recipe covers hosts that cannot call the Rust facade directly.
+[Build and run the complete C example](libopforge-c-api.md#build-and-package)
+to create a Hunk object directly from Motorola source. It uses the same
+request as a filesystem build. Include [opforge.h](../crates/opforge-ffi/opforge.h)
+and initialize the request before setting fields.
 
-1. Build the shared library with `make build-ffi-release` or `cargo build -p ffi --profile release-ffi --locked --lib`.
-2. Use the `opforge_asm_*_with_request(...)` and session-oriented APIs around `opforge_asm_request`.
-3. Treat the FFI boundary as a thin wrapper over the same session/report model documented for Rust hosts.
+```c
+opforge_asm_request q;
+if (opforge_asm_request_init(&q, sizeof q) != OPFORGE_STATUS_OK) return 1;
+q.source.root_path = "callable.s";
+q.source.syntax = OPFORGE_SYNTAX_MOT;
+q.execution.cpu_override = "68080";
+q.output.emit_outputs = OPFORGE_DEFAULT_OUTPUTS_DISABLE;
+q.output.hunk_object_name_override = "callable.o";
+q.output.capture_outputs = 1;
+opforge_asm_report *r = opforge_asm_assemble(&q);
+if (!r) return 1;
+int ok = opforge_asm_report_status(r) == OPFORGE_STATUS_OK;
+if (ok) {
+    opforge_output_view object = opforge_asm_report_output(r, 0);
+    /* Copy or consume object.data and object.len here. */
+    ok = object.path && object.len != 0;
+}
+opforge_asm_report_free(r);
+return ok ? 0 : 1;
+```
 
-Do not ship the shared library from a workspace-wide `cargo build --release`; that build path uses the workspace release profile instead of the unwind-safe `release-ffi` profile required by the report-returning FFI entrypoints.
+The [fixture](../crates/opforge-ffi/tests/fixtures/desktop/callable.s) needs
+object output because it has an unresolved external reference. Disabling
+default outputs avoids unrelated absolute artifacts. To write the file on
+disk, leave `capture_outputs` at zero and inspect the report status. To select
+a Hunk executable or S-record for absolute source, set `hunk_name_override`
+or `srec_name_override`. For syntax aliases, supply an array of UTF-8 strings
+such as `"SHORT_BEQ=BEQ"` and its count in `source.syntax_aliases`.
 
-Reference implementation: `crates/opforge-ffi/src/lib.rs`.
+### Choosing I/O
+
+- For an unsaved editor buffer, set `source.text` and keep a logical
+  `source.root_path` for naming and filesystem dependency lookup.
+- For a virtual tree, set `source.provider` and `source.user_data`. Implement
+  read, stat, directory listing and canonicalization, including binary reads.
+  Return missing for lookup misses and error for failed operations. The
+  [host I/O client](../crates/opforge-ffi/tests/host_io.c) supplies the root,
+  an imported module, an include and an embedded binary.
+- For either memory source, capture outputs, install `output.callbacks`, or
+  do both. The library buffers complete files and delivers them in path order
+  after assembly succeeds. Honor dependency append in the host when requested.
+  A rejected write fails the report. Earlier writes may already be visible.
+- Use `opforge_asm_check` for validation without writes. Set
+  `output.no_outputs` to suppress every output on an assembly run, including
+  source-directed files, labels and dependencies.
+
+### Reusing work and handling errors
+
+1. Call `opforge_asm_session_create(&q, &session)`. Check and free its owned
+   report. The session copies strings and callback tables. Keep callback code
+   and context alive until the last related handle is freed.
+2. Use `opforge_asm_session_check` or `opforge_asm_session_assemble` to pick up
+   changes to provider files. To reuse prepared work, call
+   `opforge_asm_session_prepare` and inspect the borrowed `opforge_prepared_error`
+   before accessing origins, file snapshots, CPU and dependencies.
+3. Run `opforge_prepared_asm_session_assemble` or `opforge_prepared_asm_session_check`.
+   Inspect the workflow code and message on failure. Enumerate diagnostics
+   with `opforge_diag_count_from_asm_report` and the indexed diagnostic queries
+   for source locations, related spans, notes, help and fixits.
+4. Free each run report after consuming its borrowed data. Release handles
+   with `opforge_prepared_asm_session_free` and `opforge_asm_session_free`.
+   Independent sessions can run concurrently. Serialize each session family.
 
 ## 8. Common rules that hold across recipes
 

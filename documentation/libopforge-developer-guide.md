@@ -2,13 +2,8 @@
 
 This guide is for developers who want to embed opForge as a library, build new tools on top of it, or integrate it into an existing build/editor/runtime environment.
 
-It documents the current published `libopforge` host surface in this
-branch/worktree as of `v0.9.7`.
-
-> Status note: `libopforge` `v0.9.7` is a published pre-1.0 preview API. It is
-> the recommended current integration path, but names, signatures, module
-> boundaries, defaults, and behavior may still change across future `0.x`
-> releases.
+This guide follows the current beta checkout. Build C and C++ hosts with the
+matching [desktop v1 header and library](libopforge-c-api.md).
 
 ## 1. Integration map
 
@@ -131,7 +126,8 @@ Use `check()` when you want validation without output-side effects.
 
 In the current API, `check()` explicitly normalizes the output configuration so
 it disables default outputs, labels, dependency output, binary specs, and
-output-file overrides before assembling. Internally that means forcing
+most output-file overrides before assembling. It retains Hunk object selection
+to validate implicit sections and exports. Internally that means forcing
 `no_outputs = true`, which makes `check()` the right background-validation call
 for editor tooling and CI-style validation.
 
@@ -143,6 +139,7 @@ Use a prepared flow when you need the boundary between expansion/preparation and
 - inspect `cpu_name()`
 - inspect `source_map()`
 - inspect `dependency_files()`
+- preview direct statement expansions with `preview_statements()`
 - reuse the prepared state for later `assemble()` or `check()`
 
 This is especially useful in tools that want to present dependency/source-map metadata before deciding whether to emit artifacts.
@@ -252,6 +249,8 @@ Useful report accessors:
 - `error_count()`
 - `warning_count()`
 - `source_lines()`
+- `symbols()` for completed labels and variables, including module and visibility
+- `dependency_files()` for the completed run, including active binary assets
 - `runtime_processing_traces()`
 - `lockstep_report()`
 
@@ -305,32 +304,40 @@ brand new families from downstream code. For that work, go directly to the
 workspace registry/family crates and treat it as advanced platform
 development.
 
-## 9. FFI and non-Rust hosts
+## 9. Desktop C and C++ hosts
 
-`crates/opforge-ffi` mirrors the current Rust API shape rather than inventing a
-separate orchestration model.
+Start with the [C example](../crates/opforge-ffi/examples/embed.c) and
+[embedding recipes](libopforge-embedding-cookbook.md#7-embedding-from-c-or-c).
+The [parity checklist and package instructions](libopforge-c-api.md) track
+the public Rust operations and the C projections available in this checkout.
 
-The FFI surface is split into:
+The v1 request groups source, execution, output and diagnostics. Pass the
+client's struct size to `opforge_asm_request_init`. A mismatch fails before
+the library writes into the caller's storage. All high-level calls use the
+same conversion to `OwnedAssemblerConfig` and the same Rust `AssemblerSession`.
+The facade controls defaults, preprocessing, encoding, relocation, naming
+and output policy. New assembler features belong in the facade first.
 
-- high-level `opforge_asm_*` entrypoints for assembly, session handles, prepared sessions, and reports
-- lower-level `opforge_opcore_*` entrypoints for generic language tooling
-- lower-level `opforge_opasm_*` entrypoints for statement tooling
-- `opforge_registry_*`, `opforge_processing_*`, and `opforge_lockstep_*` groups for introspection
+The source adapter implements `SourceProvider` and `BinaryResourceReader`.
+A virtual filesystem may be consulted during prepared execution for deferred
+resources. A runtime package selected by path is still loaded from disk.
+A host sink uses `MemoryOutputSink` for one run and takes a sorted snapshot
+before calling C. Plan for the cost of buffering the output. Captured bytes,
+symbols and trace views belong to the result and survive another run.
+Prepared metadata belongs to the prepared handle. Runtime dependencies can
+include additional files discovered after preparation.
 
-For non-Rust consumers, use the high-level `opforge_asm_*_with_request(...)` and session-oriented APIs built around `opforge_asm_request`.
+The lower-level groups expose core language operations, configured processor
+services, registry queries, formatting, traces and lockstep reports. Follow
+the ownership documented in [opforge.h](../crates/opforge-ffi/opforge.h).
+For example, assembly lockstep data is borrowed, while a separately allocated
+processor lockstep report has its own free function.
 
-Concrete non-Rust host recipes are in `documentation/libopforge-embedding-cookbook.md`.
-
-If you are shipping the shared library for a host integration, build it with the unwind-safe FFI profile:
-
-- `make build-ffi-release`, or
-- `cargo build -p ffi --profile release-ffi --locked --lib`
-
-Do not distribute the FFI library produced indirectly by a workspace-wide `cargo build --release`; the workspace release profile is `panic = "abort"`, while the report-returning FFI entrypoints are designed to return structured internal-error reports across panic boundaries. The plain convenience constructor `opforge_asm_session_create_with_request(...)` is intentionally a nullable-handle path and collapses internal panics to `NULL`.
-
-The FFI implementation is a useful reference even for Rust developers because
-it shows how to map the owned/session model into long-lived handles and
-callback-driven I/O without bypassing the documented library path.
+Keep the header and Rust definitions synchronized. Run `cargo test -p ffi --locked`
+after changes. The ABI test checks C sizes, alignment, field offsets, signatures
+and shared-library exports. Compiled clients exercise the release boundary
+including callback failures and panic containment. Preserve the unwind-safe
+`release-ffi` profile for all distributable builds.
 
 ## 10. Existing tool integrations in this repo
 

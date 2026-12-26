@@ -12,6 +12,17 @@ Path	.long ?  ; shared folded path for this lexical identity
 Spelling	.long ?  ; exact retained source spelling ID
 	.endstruct
 BRIDGE_BYTES = Bridge.Spelling+4
+	.priv
+; Resolve an entry's own length and its canonical name together. No values,
+; declaration flags, alias routes or borrowed addresses live in this table.
+PathSlot	.struct
+Path	.long ?  ; zero is empty
+Index	.word ?
+Length	.word ?
+	.endstruct
+PATH_SLOTS = 64
+PATH_SLOT_BYTES = PathSlot.Length+2
+	.pub
 State	.struct
 Bridge	.res memory.Block.Used+4
 Index	.res memory.Block.Used+4  ; two entry ordinals plus one per path ID
@@ -24,8 +35,9 @@ NamesRetired	.long ?
 PrefixOwner	.word ?  ; entry ordinal plus one, zero when empty
 PrefixLength	.word ?
 PrefixPath	.long ?
+EntryPaths	.res PATH_SLOTS*PATH_SLOT_BYTES
 	.endstruct
-STATE_BYTES = State.PrefixPath+4
+STATE_BYTES = State.EntryPaths+PATH_SLOTS*PATH_SLOT_BYTES
 LIMIT = 65535
 NAME_LIMIT = paths.TEXT_LIMIT
 NAME_RESIDENT_BYTES = paths.RESIDENT_BYTES
@@ -36,6 +48,16 @@ NAME_BUDGET = 65536; spelling payload only; entries remain resident through rele
 ; Leave space for configuration's other live owners on small systems. The
 ; adaptive pager can retain extra pages when there is spare Fast RAM.
 CONFIGURATION_NAME_BUDGET = 8*pager.PAGE_BYTES
+	.priv
+; A0=State,D0=validated ordinal. D1 scratch, A2=direct-mapped slot.
+PATH_SLOT	.macro
+	move.l d0, d1
+	andi.w #PATH_SLOTS-1, d1
+	mulu.w #PATH_SLOT_BYTES, d1
+	lea State.EntryPaths(a0), a2
+	adda.w d1, a2
+.endmacro
+
 .ifdef OPFORGE_BUILD_LIBOPFORGE
 	.section front_code, kind=code
 .else
@@ -251,30 +273,33 @@ done
 	.bend  ; appendBinding
 
 ; A0=State,A1=caller-owned Entry,D0=lexical index. D0/CCR=status; others kept.
-; No borrowed page pointer escapes this copied API.
+; Dense entries survive name retirement. Check the index independently of
+; the spelling bridge. No borrowed page pointer escapes this copied API.
 readEntry	.block
-	movem.l d1/a0/a2/a6, -(sp)
-	movea.l a0, a6
+	cmp.l State.Count(a0), d0
+	bhs.w invalidIndex
+	movem.l d1/a0, -(sp)
 	move.l d0, d1
-	bsr.w row
-	bne.w done
 	mulu.w #records.ENTRY_BYTES, d1
-	lea State.Entries(a6), a0
+	lea State.Entries(a0), a0
 	moveq #records.ENTRY_BYTES, d0
 	jsr pager.copy
-done
-	movem.l (sp)+, d1/a0/a2/a6
-	bra.w status
+	movem.l (sp)+, d1/a0
+	bne.w status
+	rts
 	.bend  ; readEntry
 
 ; Same inputs as readEntry. Commit copied bytes before releasing the mutable view.
 writeEntry	.block
-	movem.l d1-d7/a0-a6, -(sp)
+	cmp.l State.Count(a0), d0
+	bhs.w invalidIndex
+	movem.l d1-d3/d5-d6/a0-a2/a5-a6, -(sp)
+	; Invalidate before acquiring the mutable view, including failed writes.
+	.PATH_SLOT
+	clr.l PathSlot.Path(a2)
 	movea.l a0, a6
 	movea.l a1, a5
 	move.l d0, d1
-	bsr.w row
-	bne.w done
 	mulu.w #records.ENTRY_BYTES, d1
 	lea State.Entries(a6), a0
 	jsr pager.acquire
@@ -298,7 +323,7 @@ short
 	jsr pager.releaseView
 	moveq #1, d0
 done
-	movem.l (sp)+, d1-d7/a0-a6
+	movem.l (sp)+, d1-d3/d5-d6/a0-a2/a5-a6
 	bra.w status
 	.bend  ; writeEntry
 
@@ -336,24 +361,71 @@ done
 	bra.w status
 	.bend  ; findBindingBelow
 
+	.priv
+; A0=State,D0=lexical spelling ID. Return one bridge field in D1/CCR, D0 scratch.
+; Restore A0 before either caller checks the value. No text lease is needed.
+READ_BRIDGE	.macro fieldArg, badArg
+	tst.l State.NamesRetired(a0)
+	bne.w .badArg
+	cmp.l State.Count(a0), d0
+	bhs.w .badArg
+	move.l a0, -(sp)
+	movea.l State.Bridge+memory.Block.Pointer(a0), a0
+	mulu.w #BRIDGE_BYTES, d0
+	move.l .fieldArg(a0, d0.l), d1
+	movea.l (sp)+, a0
+.endmacro
+
+	.pub
 ; A0=State,D0=lexical spelling ID -> D1=interned path. D0/CCR=status.
+; Preserve all other registers.
 namePath	.block
-	movem.l a2/a6, -(sp)
-	movea.l a0, a6
-	tst.l State.NamesRetired(a6)
-	bne.w bad
-	bsr.w row
-	bne.w done
-	move.l Bridge.Path(a2), d1
-	beq.w bad
+	.READ_BRIDGE Bridge.Path, invalidIndex
+	beq.w invalidIndex
 	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
-done
-	movem.l (sp)+, a2/a6
-	bra.w status
+	rts
 	.bend  ; namePath
+
+; A0=State,D0=entry index. D0/CCR=status,D1=canonical path,D2=entry
+; length. Other registers kept. Aliases retain the original spelling ID.
+entryPath	.block
+	cmp.l State.Count(a0), d0
+	bhs.w invalidIndex
+	tst.l State.NamesRetired(a0)
+	bne.w invalidIndex
+	move.l a2, -(sp)
+	.PATH_SLOT
+	move.l PathSlot.Path(a2), d1
+	beq.w load
+	cmp.w PathSlot.Index(a2), d0
+	bne.w load
+	moveq #0, d2
+	move.w PathSlot.Length(a2), d2
+	moveq #0, d0
+	movea.l (sp)+, a2
+	rts
+load
+	clr.l PathSlot.Path(a2)
+	move.w d0, PathSlot.Index(a2)
+	move.l a1, -(sp)
+	suba.w #records.ENTRY_BYTES, sp
+	movea.l sp, a1
+	bsr.w readEntry
+	bne.w done
+	moveq #0, d2
+	move.w records.Entry.Length(a1), d2
+	move.l records.Entry.Name(a1), d0
+	bsr.w namePath
+	bne.w done
+	move.w d2, PathSlot.Length(a2)
+	move.l d1, PathSlot.Path(a2)  ; publish only after both checked reads
+	moveq #0, d0
+done
+	adda.w #records.ENTRY_BYTES, sp
+	movea.l (sp)+, a1
+	movea.l (sp)+, a2
+	rts
+	.bend  ; entryPath
 
 ; Numeric path queries for the current lexical session. Only D0/CCR and
 ; the documented component outputs change. Calls borrow no text pages.
@@ -487,27 +559,22 @@ done
 ; A0=State,A1=buffer,D0=canonical lexical identity,D1=full or prefix length.
 ; D0/CCR=status; others kept. Includes a newly written zero terminator.
 copyName	.block
-	movem.l d1/d7/a0/a2/a6, -(sp)
-	movea.l a0, a6
-	tst.l State.NamesRetired(a6)
-	bne.w bad
+	cmpi.l #1, d1
+	blo.w invalidIndex
+	cmpi.l #records.NAME_BYTES-1, d1
+	bhi.w invalidIndex
+	movem.l d1/d7/a0, -(sp)
 	move.l d1, d7
-	cmpi.l #1, d7
-	blo.w bad
-	cmpi.l #records.NAME_BYTES-1, d7
-	bhi.w bad
-	bsr.w row
-	bne.w done
-	move.l Bridge.Spelling(a2), d1
-	lea State.Names(a6), a0
+	.READ_BRIDGE Bridge.Spelling, bad
+	lea State.Names(a0), a0
 	move.l d7, d0
 	jsr paths.copy
-	bra.w done
+	movem.l (sp)+, d1/d7/a0
+	bne.w status
+	rts
 bad
-	moveq #1, d0
-done
-	movem.l (sp)+, d1/d7/a0/a2/a6
-	bra.w status
+	movem.l (sp)+, d1/d7/a0
+	bra.w invalidIndex
 	.bend  ; copyName
 
 ; A0=State -> D0/CCR=sticky storage status; other registers kept.
@@ -559,24 +626,17 @@ status	.block
 	tst.l d0
 	beq.w done
 	move.l #1, State.Failure(a0)
-done
 	tst.l d0
+done
 	rts
 	.bend  ; status
 
-; D0=index,A6=State -> A2=Bridge row,D0/CCR=status. No payload lease escapes.
-row	.block
-	cmp.l State.Count(a6), d0
-	bhs.w bad
-	mulu.w #BRIDGE_BYTES, d0
-	movea.l State.Bridge+memory.Block.Pointer(a6), a2
-	adda.l d0, a2
-	moveq #0, d0
-	rts
-bad
+; A0=State. Latch an invalid lexical index or spelling, return D0/CCR=1.
+invalidIndex	.block
 	moveq #1, d0
+	move.l d0, State.Failure(a0)
 	rts
-	.bend  ; row
+	.bend  ; invalidIndex
 
 ; A0=complete source Entry,A1=destination Entry. Clobbers A0/A1; CCR unspecified.
 ; Only writeEntry uses this fixed-size copy while holding its mutable pager lease.

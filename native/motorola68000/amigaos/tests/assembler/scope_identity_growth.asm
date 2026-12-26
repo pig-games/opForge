@@ -7,6 +7,7 @@
 .use opforge.assembler.symbols.scopes as scopes
 .use opforge.assembler.symbols.lexical_store as lexical
 .use opforge.assembler.symbols.scope_layout as layout
+.use opforge.packages.format as pkg
 .use opforge.platform.memory as memory
 .use opforge.platform.paged_store as pager
 .priv
@@ -131,12 +132,71 @@ next
 	jsr scopes.count
 	cmpi.l #65536, d0
 	bne.w bad
+	bra.w directiveRoles
+bad
+	moveq #1, d0
+	rts
+.bend  ; cases
+
+; At the word boundary, distinguish an immutable package ID from a source
+; identity and from the same ID in a replacement capsule. D0/CCR=status.
+; Restarts Scope without a package. Clobbers D1/A0-A1.
+directiveRoles	.block
+	lea Scope, a0
+	lea Capsule, a1
+	move.l #pkg.HEADER_BYTES, pkg.Header.Dictionary(a1)
+	move.l #1, pkg.Header.DictionaryCount(a1)
+	move.w #BASE, pkg.Header.NameCount(a1)
+	move.w #3, Witness+pkg.DictionaryEntry.Length
+	move.w #BASE-1, Witness+pkg.DictionaryEntry.Name
+	move.l UseName, Spelling
+	jsr scopes.configureLoops
+	bne.w bad
+	.for occurrence in {0, 1}
+	move.l #BASE-1, d0
+	jsr scopes.classifyDirective
+	cmpi.l #scopes.KEY_USE, d0
+	bne.w bad
+	.endfor
+	move.w #BASE-1, layout.State.EndDirective(a0)
+	move.l #BASE-1, d0
+	jsr scopes.classifyDirective
+	cmpi.l #scopes.KEY_END, d0
+	bne.w bad
+	clr.w layout.State.EndDirective(a0)
+	; Reuse the same backing address for a new package. Its name has no role.
+	move.l OtherName, Spelling
+	jsr scopes.configureLoops
+	bne.w bad
+	move.l #65535, d0
+	jsr scopes.classifyDirective
+	bne.w bad
+	.for occurrence in {0, 1}
+	move.l #BASE-1, d0
+	jsr scopes.classifyDirective
+	bne.w bad
+	.endfor
+	move.l PubName, Spelling
+	jsr scopes.configureLoops
+	bne.w bad
+	move.l #BASE-1, d0
+	jsr scopes.classifyDirective
+	cmpi.l #scopes.KEY_PUB, d0
+	bne.w bad
+	jsr scopes.release
+	move.l #BASE, d0
+	moveq #0, d1
+	jsr scopes.begin
+	bne.w bad
+	move.l #BASE-1, d0
+	jsr scopes.classifyDirective
+	bne.w bad
 	moveq #0, d0
 	rts
 bad
 	moveq #1, d0
 	rts
-.bend  ; cases
+.bend  ; directiveRoles
 ; D6=index. D0/CCR=status,D1=ID. Clobbers D2-D3/A0-A1; keeps D4-D7/A2-A6.
 bindIndex	.block
 	move.w d6, d2
@@ -163,6 +223,10 @@ OutputName	.byte "Work:scope-identity-growth.bin", 0
 Result	.byte $5a
 Name	.byte "n0000"
 Hex	.byte "0123456789ABCDEF"
+.align 2
+UseName	.byte "UsE", 0
+OtherName	.byte "xyz", 0
+PubName	.byte "pub", 0
 .endsection
 .section bss, kind=bss
 .align 4
@@ -173,6 +237,9 @@ EntryCopy	.res byte, scopes.ENTRY_BYTES
 DosBase	.res long, 1
 OutputHandle	.res long, 1
 ReturnCode	.res long, 1
+Capsule	.res byte, pkg.HEADER_BYTES
+Witness	.res byte, pkg.DICTIONARY_ENTRY_BYTES
+Spelling	.res byte, 4
 .endsection
 .output "scope-identity-growth.hunk", format=hunk, sections=entry, code, data, bss
 .endmodule

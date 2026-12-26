@@ -26,6 +26,7 @@ begin	.block
 	clr.w layout.State.LoopDepth(a0)
 	clr.w layout.State.Deferred(a0)
 	clr.l layout.State.Package(a0)
+	move.w #-1, PACKAGE_ID(a0)
 	clr.l layout.State.DependencyResolve(a0)
 	clr.l layout.State.DependencyTemplateProbe(a0)
 	clr.l layout.State.DependencyContext(a0)
@@ -93,6 +94,8 @@ done
 ; A0=scope state,A1=validated package. Keep only the preparation policy owner.
 ; D0/CCR=0; other registers preserved. No pointers enter packed output.
 configureLoops	.block
+	; A reattached capsule can reuse the previous address and numeric IDs.
+	move.w #-1, PACKAGE_ID(a0)
 	move.l a1, layout.State.Package(a0)
 	moveq #0, d0
 	rts
@@ -104,6 +107,8 @@ release	.block
 	movem.l a0-a1, -(sp)
 	movea.l a0, a1
 	clr.w layout.State.Active(a1)
+	clr.l layout.State.Package(a1)
+	move.w #-1, PACKAGE_ID(a1)
 	lea layout.LEXICAL_STATE(a1), a0
 	jsr lexical.release
 	lea INDEX(a1), a0

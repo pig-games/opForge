@@ -257,33 +257,61 @@ done
 ; D0=numeric directive ID. Returns D0=KEY_* code, zero for other directives.
 ; A6=state; preserves other registers. Package .end is supplied by caller.
 keyword	.block
-	movem.l d1-d4/a0-a3, -(sp)
-	.VIEW_ENTER a6
 	cmp.w layout.State.EndDirective(a6), d0
 	beq.w end
-	moveq #0, d2
-	move.w d0, d2
+	cmp.w layout.State.Base(a6), d0
+	blo.w packageName
 	sub.w layout.State.Base(a6), d0
-	bcs.w packageName
 	cmp.w layout.State.Count(a6), d0
 	bhs.w none
-	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, none
-	.VIEW_NAME a6, a3, a0, ViewFrame.Name1, a6, none
+	movem.l d1-d4/a0-a3, -(sp)
+	.VIEW_ENTER a6
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, unavailable
+	.VIEW_NAME a6, a3, a0, ViewFrame.Name1, a6, unavailable
 	moveq #0, d4
 	move.w records.Entry.Length(a3), d4
-	bra.w leaf
+	bsr.w leaf
+	bra.w done
+unavailable
+	moveq #0, d0
+done
+	.VIEW_LEAVE a6
+	movem.l (sp)+, d1-d4/a0-a3
+	rts
+end
+	moveq #KEY_END, d0
+	rts
+none
+	moveq #0, d0
+	rts
 packageName
-	; A contextual package head can also name a shared source directive.
-	; Classify its package spelling witness like a source-bound identity;
-	; metadata processing has already consumed heads in its active context.
-	movea.l layout.State.Package(a6), a0
-	move.l a0, d0
+	; Only a validated package witness is immutable until the next attachment.
+	; Remember its shared role (including zero), never a pointer or a failed read.
+	cmp.w PACKAGE_ID(a6), d0
+	bne.w resolve
+	moveq #0, d0
+	move.w PACKAGE_ROLE(a6), d0
+	rts
+resolve
+	tst.l layout.State.Package(a6)
 	beq.w none
-	move.l d2, d0
+	movem.l d1-d5/a0-a3, -(sp)
+	movea.l layout.State.Package(a6), a0
+	andi.l #$ffff, d0
+	move.l d0, d5
 	jsr package_names.spelling
-	bne.w none
+	bne.w missing
 	movea.l a1, a0
 	move.l d1, d4
+	bsr.w leaf
+	move.w d0, PACKAGE_ROLE(a6)
+	move.w d5, PACKAGE_ID(a6)
+	bra.w resolved
+missing
+	moveq #0, d0
+resolved
+	movem.l (sp)+, d1-d5/a0-a3
+	rts
 leaf
 	movea.l a0, a1
 	move.l d4, d0
@@ -296,17 +324,7 @@ leafScan
 leafNext
 	subq.w #1, d0
 	bne.w leafScan
-	bsr.w matchKeyword
-	bra.w done
-end
-	moveq #KEY_END, d0
-	bra.w done
-none
-	moveq #0, d0
-done
-	.VIEW_LEAVE a6
-	movem.l (sp)+, d1-d4/a0-a3
-	rts
+	bra.w matchKeyword
 	.bend  ; keyword
 
 ; A0=directive leaf,D4=bytes. Match the shared directive table without binding.

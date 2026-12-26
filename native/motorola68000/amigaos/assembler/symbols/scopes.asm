@@ -116,7 +116,10 @@ SECTION_STATE = IMPORT_STATE+imports.SCRATCH_BYTES
 STRUCT_STATE = SECTION_STATE+sections.SCRATCH_BYTES
 BINDING_PLANS = STRUCT_STATE+structs.SCRATCH_BYTES
 VIEWS = BINDING_PLANS+plans.STATE_BYTES
-SCRATCH_BYTES = VIEWS+4
+; Only a package ID below Base can match. $ffff is always outside that range.
+PACKAGE_ID = VIEWS+4
+PACKAGE_ROLE = PACKAGE_ID+2
+SCRATCH_BYTES = PACKAGE_ROLE+2
 	.include "scope_views.i"
 .ifdef OPFORGE_BUILD_LIBOPFORGE
 	.section front_code, kind=code
@@ -139,7 +142,7 @@ SCRATCH_BYTES = VIEWS+4
 
 	.pub
 ; A0=numeric writer record,A1=scope. D0=existing shared scope KEY_* role;
-; other registers preserved. Read-only: reuse the normal directive resolver.
+; other registers preserved. No binding effects. May remember a package role.
 statementRole	.block
 	movem.l d1-d3/a0-a2/a6, -(sp)
 	movea.l a1, a6

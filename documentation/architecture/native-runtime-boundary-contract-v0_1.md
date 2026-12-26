@@ -497,6 +497,14 @@ name binder rather than implementing separate lookup rules. Independent module
 extraction would require an explicit state/ABI design; literal inclusion does
 not provide that isolation.
 
+Directive classification checks the configured end directive first. For IDs
+below the source base, the scope can reuse the last package ID and its shared
+keyword role, including a successful dictionary lookup with no matching role.
+These two words belong to preparation scratch. A new session, release or
+package attachment invalidates the pair even when a capsule address is reused.
+Failed reads and source-bound names stay outside this lookup. The maximum word
+ID can be a source identity and never identifies a package entry below the base.
+
 A dotted namespace opener binds each component through `bindCanonicalOrigin`.
 The scope view holds a copy of the original spelling while the store grows.
 The first component uses `KIND_NAMESPACE`. The remaining components use

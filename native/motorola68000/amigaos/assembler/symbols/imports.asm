@@ -3677,6 +3677,34 @@ findDeclaredPath	.block
 	moveq #0, d1
 	jsr lexical.lookupPath
 	bne.w done
+	bsr.w readDeclared
+done
+	rts
+	.bend  ; findDeclaredPath
+
+; Lookup-only binder adapter. A0/D0=spelling,A6=scope. Return D0/CCR=status,
+; D1=target and A0=query path, like the allocating binder. Other registers kept.
+findDeclaredBind	.block
+	movem.l d2/a1, -(sp)
+	suba.w #records.ENTRY_BYTES, sp
+	movea.l a0, a1
+	lea layout.LEXICAL_STATE(a6), a0
+	moveq #0, d1
+	moveq #0, d2
+	jsr lexical.findBinding
+	bne.w done
+	movea.l sp, a1
+	bsr.w readDeclared
+	movea.l d2, a0
+done
+	adda.w #records.ENTRY_BYTES, sp
+	movem.l (sp)+, d2/a1
+	rts
+	.bend  ; findDeclaredBind
+
+; A0=lexical store,A1=destination,D1=index plus one. D0/CCR=status,
+; D1=target and A0=declared entry on success. Preserve the query path in D2.
+readDeclared	.block
 	tst.w d1
 	beq.w bad
 	move.l d1, d0
@@ -3689,67 +3717,12 @@ findDeclaredPath	.block
 	move.w records.Entry.Target(a1), d1
 	movea.l a1, a0
 	moveq #0, d0
+done
 	rts
 bad
 	moveq #1, d0
-done
 	rts
-	.bend  ; findDeclaredPath
-
-; Lookup-only binder adapter: discard the copied Entry before returning.
-; A0/D0=name,A1=scope ignored,A6=scope. D0/status,D1=target; no view escapes.
-findDeclaredBind	.block
-	movem.l a0-a1, -(sp)
-	suba.w #records.ENTRY_BYTES, sp
-	movea.l sp, a1
-	bsr.w findDeclared
-	adda.w #records.ENTRY_BYTES, sp
-	movem.l (sp)+, a0-a1
-	tst.l d0
-	rts
-	.bend  ; findDeclaredBind
-
-; A0/D0=name bytes,A1=caller Entry destination,A6=scope.
-; D0=status,D1=target,A0=caller-owned declared Entry.
-; Preserve remaining registers. Only the value namespace has declarations.
-findDeclared	.block
-	movem.l d2/a1-a4, -(sp)
-	suba.w #records.ENTRY_BYTES, sp
-	movea.l a1, a4
-	movea.l a0, a1
-	lea layout.LEXICAL_STATE(a6), a0
-	moveq #0, d1
-	moveq #0, d2
-	jsr lexical.findBinding
-	bne.w bad
-	tst.w d1
-	beq.w bad
-	move.l d1, d0
-	subq.w #1, d0
-	movea.l sp, a1
-	jsr lexical.readEntry
-	bne.w bad
-	movea.l sp, a3
-	btst #records.DECLARED_BIT, records.Entry.Flags+1(a3)
-	beq.w bad
-	moveq #0, d1
-	move.w records.Entry.Target(a3), d1
-	movea.l a4, a0
-	movea.l a4, a1
-	moveq #records.ENTRY_BYTES/4-1, d2
-copyEntry
-	move.l (a3)+, (a1)+
-	dbra d2, copyEntry
-	moveq #0, d0
-	bra.w done
-bad
-	moveq #1, d0
-done
-	adda.w #records.ENTRY_BYTES, sp
-	movem.l (sp)+, d2/a1-a4
-	tst.l d0
-	rts
-	.bend  ; findDeclared
+	.bend  ; readDeclared
 
 ; D0=path,A5=binder,A6=scope. Bind an already indexed origin, optionally
 ; demanding a provider facet. Other binders and new identities use the
@@ -3800,9 +3773,10 @@ done
 
 ; A0/D0=qualified name,A5=binder,A6=scope state. D0/status,D1/ID,D2scratch;
 ; A0/A1 scratch. No process pointer is stored in preparation metadata.
-; Optional DependencyResolve: A0/D0=original spelling, or null A0/D0=path.
-; D1=bound consumer ID,
-; A1=scope,A2=DependencyContext. D0=0 success,1 invalid,2 absent (retain D1).
+; On success the binder returns the interned query path in A0. The scope
+; is global here, so no owner prefix was added to the supplied spelling.
+; DependencyResolve takes D0=query path,D1=consumer ID,A0/D2=original spelling
+; (null A0 for bindPath),A1=scope,A2=context. D0=0 success,1 invalid,2 absent (keep D1).
 ; All other registers are preserved. Resolve preserves existing local facets.
 globalBind	.block
 	movem.l d2/a0-a3, -(sp)
@@ -3822,8 +3796,9 @@ globalBind	.block
 	; The ordinary binder owns caller-local identity and spelling precedence.
 	; A dependency resolver fills only facets for this demanded spelling. It
 	; must preserve local declarations and never enumerate provider exports.
+	move.l a0, d0
 	movea.l 8(sp), a0
-	move.l (sp), d0
+	move.l (sp), d2
 	movea.l a6, a1
 	movea.l layout.State.DependencyContext(a6), a2
 	jsr (a3)

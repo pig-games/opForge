@@ -32,7 +32,15 @@ probeRun .block
     cmpi.l #SOURCE_ID_BASE+1, d1
     bne.w finish
     move.l d1, d6
+    move.l a0, d3
     bsr.w readItem
+    bne.w finish
+    ; The scoped leaf owns the query path even after its target is remapped.
+    move.l Entry+records.Entry.Name, d0
+    lea Scope+layout.LEXICAL_STATE, a0
+    jsr lexical.namePath
+    bne.w finish
+    cmp.l d3, d1
     bne.w finish
     move.w Entry+records.Entry.Flags, d0
     andi.w #scopes.EXPLICIT, d0
@@ -51,6 +59,8 @@ probeRun .block
     bne.w finish
     cmpi.l #REMAPPED_TARGET, d1
     bne.w finish
+    cmpa.l d3, a0
+    bne.w finish
     bsr.w unchanged
     bne.w finish
     lea Qualified, a0
@@ -59,6 +69,8 @@ probeRun .block
     jsr scopes.bindCanonicalOrigin
     bne.w finish
     cmp.l d6, d1
+    bne.w finish
+    cmpa.l d3, a0
     bne.w finish
     bsr.w unchanged
     bne.w finish
@@ -251,6 +263,8 @@ lengthOrigin .block
     lea Scope, a1
     jsr scopes.bindOrigin
     bne.w done
+    cmpa.w #0, a0
+    bne.w bad
     move.l d1, d6
     cmpi.w #1, Scope+layout.State.FirstBound
     bne.w bad

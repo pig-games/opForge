@@ -80,8 +80,7 @@ MEMBER = 1
 TEMPLATE = 2
 ORIGIN_VALUE = 3
 ORIGIN_MEMBER = 4
-RESOLVE_QUERY_BYTES = records.ENTRY_BYTES+records.NAME_BYTES
-RESOLVE_STACK_BYTES = RESOLVE_QUERY_BYTES+4
+RESOLVE_STACK_BYTES = records.ENTRY_BYTES+records.NAME_BYTES
 	.priv
 READY_PENDING = 0; consumer identity allocated; owning drain still owes publication
 READY_LOCAL = 1; local binding completed by its value/template policy
@@ -344,7 +343,8 @@ done
 	.bend  ; materialize
 	.pub
 
-; Import callback. A0/D0=original bytes, or null A0 with D0=bound query path.
+; Import callback. D0=interned query path, independent of the consumer target.
+; A0/D2=original bytes, or null A0 to read the indexed origin spelling.
 ; D1=consumer ID,A1=scope,A2=State. D0/CCR=status,D1=ID; others preserved.
 ; Choose the longest registered prefix before reading text for the wire lookup.
 resolve	.block
@@ -353,23 +353,10 @@ resolve	.block
 	suba.w #RESOLVE_STACK_BYTES, sp
 	movea.l a2, a6
 	movea.l a0, a5
-	move.l d0, d7
-	move.l d0, RESOLVE_QUERY_BYTES(sp)
+	move.l d2, d7
 	move.l d1, d6
 	movea.l State.Scope(a6), a4
-	cmpa.w #0, a5
-	beq.w route
-	; The text binder has already interned this query, which may differ from
-	; the spelling of an aliased target.
-	movea.l a5, a1
-	lea layout.LEXICAL_STATE(a4), a0
-	moveq #0, d1
-	moveq #0, d2
-	jsr lexical.findBinding
-	bne.w bad
-	move.l d2, d7
-route
-	move.l d7, d0
+	tst.l d0
 	beq.w absent
 	.HOTSPOT_BSR #HOTSPOT_PROVIDER_PREFIX, prefixFind
 	bne.w bad
@@ -406,7 +393,10 @@ valueFresh
 	bne.w bad
 	bra.w spellingReady
 copySpelling
-	move.l RESOLVE_QUERY_BYTES(sp), d7
+	cmp.l d4, d7
+	bls.w bad
+	cmpi.l #records.NAME_BYTES-1, d7
+	bhi.w bad
 	move.l d7, d0
 copyByte
 	move.b (a5)+, (a1)+

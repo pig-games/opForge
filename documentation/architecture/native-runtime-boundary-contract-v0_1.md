@@ -528,6 +528,14 @@ fatal. Forward completion delegates to this same capture path rather than
 repeating a lexical shortcut. The capture frame adds eight stack bytes; persistent
 state is unchanged.
 
+The scope binder returns the interned query path in A0 alongside the selected
+identity in D1. A remapped target can have a different path. Unindexed lookup
+origins return zero. Global import binding clears the owner for the call and
+passes the query path in D0 to the provider, with the original spelling in
+A0/D2. An indexed origin can instead supply a null A0 and let the provider read
+its spelling after prefix selection. Both paths check current declarations,
+visibility and provider state. No borrowed text pointer survives the call.
+
 Lookup-only `imports.qualifiedTarget` remains shared by ordinary qualification
 and prefix probes without a configured dependency provider. Shortened probes
 bypass the full-name route cache. Admission reuses cached aliases, but rescans a

@@ -293,6 +293,8 @@ startLine	.block
 
 ; Writer callback: A0/D0=lexical bytes, A1=state; D0/CCR=status,
 ; D1=numeric ID, D2=preparation-only explicit-name marker. Preserves D3-D7/A2-A6.
+; A0=interned query path, zero for an unindexed origin. A remapped target
+; can have a different path. Global import binding uses the query identity.
 ; Package lookup precedes this callback; only source names arrive here.
 bind	.block
 	moveq #0, d2
@@ -554,6 +556,7 @@ bound
 canonicalIdentity
 	move.w records.Entry.Target(a3), d1
 identityReady
+	movea.l d4, a0
 	move.l d5, d2
 	moveq #0, d0
 	bra.w done

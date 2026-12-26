@@ -102,20 +102,20 @@ run	.block
 	bne.w failed
 	move.w #abi.PRVM_TOKEN_KIND_COLON, Facets+abi.PRVM_TOKEN_RECORD_SIZE+abi.TokenRecord.Kind
 	moveq #40, d7
-	move.b #1, Plan+1
+	move.b #1, Plan+service.Plan.Reserved
 	moveq #abi.PRVM_STATUS_INVALID_PROGRAM, d5
 	bsr.w rejection
 	bne.w failed
 	cmpi.l #1, d2
 	bne.w failed
-	clr.b Plan+1
+	clr.b Plan+service.Plan.Reserved
 	moveq #41, d7
-	move.b #1, Plan+6
+	move.b #1, Plan+service.PLAN_HEADER_BYTES+service.Row.Qualifier
 	bsr.w rejection
 	bne.w failed
 	cmpi.l #11, d2
 	bne.w failed
-	clr.b Plan+6
+	clr.b Plan+service.PLAN_HEADER_BYTES+service.Row.Qualifier
 	moveq #abi.PRVM_STATUS_INVALID_TOKEN, d5
 	move.w #2, abi.PRVM_OPERAND_SURFACE_FRAME_MNEMONIC(a4)
 	moveq #42, d7
@@ -137,6 +137,22 @@ run	.block
 	cmpi.l #abi.PRVM_STATUS_INVALID_PROGRAM, d0
 	bne.w failed
 	moveq #44, d7
+	; Only a complete plan can prove absence. A short length must keep
+	; the full request path, even for an unrelated mnemonic.
+	lea Plan, a0
+	moveq #2, d1
+	moveq #PlanEnd-Plan-1, d0
+	jsr service.mayMatch
+	beq.w failed
+	lea Plan, a0
+	moveq #PlanEnd-Plan, d0
+	jsr service.mayMatch
+	bne.w failed
+	lea Plan, a0
+	moveq #1, d1
+	moveq #PlanEnd-Plan, d0
+	jsr service.mayMatch
+	beq.w failed
 	bsr.w adapterControls
 	bne.w failed
 	moveq #0, d0
@@ -165,7 +181,7 @@ clear
 	move.l #3, abi.PRVM_FRAME_TOKEN_COUNT(a4)
 	move.w #abi.PRVM_TOKEN_RECORD_SIZE, abi.PRVM_FRAME_TOKEN_RECORD_SIZE(a4)
 	move.l #Plan, abi.PRVM_FRAME_PROGRAM_PTR(a4)
-	move.l #14, abi.PRVM_FRAME_PROGRAM_LEN(a4)
+	move.l #PlanEnd-Plan, abi.PRVM_FRAME_PROGRAM_LEN(a4)
 	move.l #Result, abi.PRVM_FRAME_RESULT_PTR(a4)
 	move.l #32, abi.PRVM_FRAME_RESULT_CAPACITY(a4)
 	move.l #100, abi.PRVM_FRAME_STEP_BUDGET(a4)
@@ -210,7 +226,7 @@ adapterControls	.block
 	moveq #60, d7
 	lea Package, a1
 	move.l #Plan-Package, package.Header.OperandSourcePlan(a1)
-	move.l #14, package.Header.OperandSourceBytes(a1)
+	move.l #PlanEnd-Plan, package.Header.OperandSourceBytes(a1)
 	bsr.w resetRecord
 	lea MutableRecord, a0
 	lea Package, a1
@@ -251,12 +267,60 @@ expectedByte
 	bne.w failed
 	cmpi.b #abi.PRVM_TOKEN_KIND_COLON, MutableRecord+17
 	bne.w failed
+	moveq #63, d7
+	; A visitor still sees both original operands when the plan has no row.
+	lea ordinaryVisitor, a2
+	lea Visits, a3
+	clr.l (a3)
+	moveq #22, d0
+	jsr adapter.lineWithVisitor
+	bne.w failed
+	cmpi.l #2, (a3)
+	bne.w failed
+	moveq #64, d7
+	; An unrelated mnemonic still rejects truncated names, unbalanced groups
+	; and empty operands, without publishing any rewrite.
+	move.b #20, MutableRecord
+	moveq #22, d0
+	jsr adapter.line
+	cmpi.l #2, d0
+	bne.w failed
+	move.b #21, MutableRecord
+	move.b #abi.PRVM_TOKEN_KIND_OPEN_PAREN, MutableRecord+17
+	moveq #22, d0
+	jsr adapter.line
+	cmpi.l #2, d0
+	bne.w failed
+	move.b #abi.PRVM_TOKEN_KIND_COLON, MutableRecord+17
+	move.b #abi.PRVM_TOKEN_KIND_COMMA, MutableRecord+8
+	moveq #22, d0
+	jsr adapter.line
+	cmpi.l #2, d0
+	bne.w failed
+	cmpi.b #21, MutableRecord
+	bne.w failed
 	moveq #0, d0
 	rts
 failed
 	moveq #1, d0
 	rts
 	.bend  ; adapterControls
+
+; D0=ordinal, D1=separator, A2=descriptor, A3=visit counter. D0/CCR=status.
+ordinaryVisitor	.block
+	cmp.l (a3), d0
+	bne.w bad
+	cmpi.l #-1, d1
+	bne.w bad
+	cmpa.w #0, a2
+	bne.w bad
+	addq.l #1, (a3)
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; ordinaryVisitor
 resetRecord	.block
 	lea Record, a0
 	lea MutableRecord, a1
@@ -280,6 +344,7 @@ Plan	.byte abi.PRVM_OP_OPERAND_SURFACE, 0
 	.word 7
 	.byte abi.PRVM_TOKEN_KIND_COLON, abi.PRVM_OPERAND_SURFACE_ANY_QUALIFIER+abi.PRVM_OPERAND_SURFACE_DOTTED_CALLEE
 	.byte abi.OP_PUBLISH, abi.OP_END
+PlanEnd
 Overlap	.byte abi.PRVM_OP_OPERAND_SURFACE, 0
 	.word 2
 	.for 2
@@ -304,5 +369,6 @@ Facets
 Request	.res byte, abi.PRVM_OPERAND_SURFACE_REQUEST_SIZE
 Result	.res byte, abi.PRVM_RESULT_RECORD_SIZE
 MutableRecord	.res byte, 256
+Visits	.res long, 1
 	.endsection
 	.endmodule

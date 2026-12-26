@@ -75,16 +75,22 @@ the form, then the existing expression parser parses both children and builds
 the existing `Expr::Call`. Other family operand adapters remain available for
 their separate syntaxes.
 
-Native assembler preparation builds equivalent lexical facets from bounded
-source spans and calls the same PRVM v1 service. The adapter owns source
-framing; PRVM owns only the generic plan operation and does not depend on
-assembler token helpers. Successful descriptors stage canonical call
-envelopes while preserving child bytes and source provenance. The adapter
-preflights aggregate growth against caller capacity and the 256-byte packed
-record bound, then publishes the complete record atomically. A dotted call adds
-seven packed bytes; an undotted call adds six. Scratch allocation is skipped
-when the plan has no rows. With a nonempty plan the current native adapter uses
-about 5.6 KiB of stack scratch, including the facet and staging buffers.
+Native preparation checks demand for original names before reserving the
+observation frame. A visitor still receives every operand in the service's
+domain, including operands with no selected row. Without a visitor, an empty
+plan needs no operand scratch. For a nonempty validated plan, PRVM can rule
+out a mnemonic by numeric ID. In that case the adapter keeps the bounded raw
+span and separator checks and skips building lexical facets and a request.
+It uses the same token framing as the facet builder. The 256-byte packed
+record bounds the token count even when every token is one byte.
+
+Every potential match, uncertain plan length or visitor takes the full PRVM
+v1 path. Only PRVM selects qualifiers, operand positions and forms. Successful
+descriptors stage canonical call envelopes while preserving child bytes and
+source provenance. The adapter checks aggregate growth against caller capacity
+and the 256-byte record bound before publishing the complete record. A dotted
+call adds seven packed bytes and an undotted call adds six. The active adapter
+uses about 5.6 KiB of stack scratch, including the facet and staging buffers.
 Existing register proofs and reference-policy masks operate on the resulting
 offsets, and only existing projections can promote register candidates.
 

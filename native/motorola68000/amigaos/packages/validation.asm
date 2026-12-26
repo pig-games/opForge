@@ -744,8 +744,8 @@ tokenizerStates
 	jsr operandSurface.validateProgram
 	bne.w bad
 	moveq #0, d6
-	move.w 2(a3), d6
-	addq.l #4, a3
+	move.w operandSurface.Plan.Count(a3), d6
+	addq.l #operandSurface.PLAN_HEADER_BYTES, a3
 operandSourceRow
 	tst.l d6
 	beq.w accepted

@@ -5778,7 +5778,6 @@ bindInstructionLine	.block
 	suba.w #scopes.REFERENCE_POLICY_BYTES, sp
 	movea.l Frame.Output(a5), a0
 	movea.l Frame.Package(a5), a1
-	move.l Frame.Capacity(a5), d0
 	bsr.w observeInstructionNames
 	bne.w done
 	lea SCOPE_STATE(a6), a2
@@ -5939,19 +5938,23 @@ clearNameFacts	.block
 	rts
 	.bend  ; clearNameFacts
 
+; A0=record,A1=package,A5=frontend,A6=scratch. D0/CCR=status, D1 scratch.
 ; Capture source-form boundaries before rewriting, then observe the original
 ; lexical view after the adapter releases its facet workspace. No name spelling
 ; is recovered from bound symbols or promoted register identities.
 ; @opforge-owner: opforge.assembler.prepare.frontend
 ; @opforge-role: delegation
 observeInstructionNames	.block
-	movem.l d1-d7/a0-a4, -(sp)
+	jsr nameObservations.demand
+	bne.w finish
+	tst.l d1
+	bne.w observed
+	move.l Frame.Capacity(a5), d0
+	jmp operand_surface.line
+observed
+	movem.l d2/a0-a4, -(sp)
 	suba.w #nameSource.FRAME_BYTES, sp
 	movea.l sp, a4
-	jsr nameObservations.demand
-	bne.w bad
-	tst.l d1
-	beq.w ordinary
 	move.l d1, nameSource.Frame.Demand(a4)
 	clr.l nameSource.Frame.Captured(a4)
 	movea.l a6, a0
@@ -6005,18 +6008,13 @@ lexicalReady
 	movea.l a4, a0
 	jsr nameSource.collect
 	bra.w done
-ordinary
-	movea.l Frame.Output(a5), a0
-	movea.l Frame.Package(a5), a1
-	move.l Frame.Capacity(a5), d0
-	jsr operand_surface.line
-	bra.w done
 bad
 	moveq #1, d0
 done
 	adda.w #nameSource.FRAME_BYTES, sp
-	movem.l (sp)+, d1-d7/a0-a4
+	movem.l (sp)+, d2/a0-a4
 	tst.l d0
+finish
 	rts
 	.bend  ; observeInstructionNames
 

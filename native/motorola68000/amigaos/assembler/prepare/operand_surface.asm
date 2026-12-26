@@ -76,7 +76,7 @@ lineWithVisitor	.block
 	; metadata needs no operand scratch or record traversal on unaffected targets.
 	move.l a1, -(sp)
 	adda.l package.Header.OperandSourcePlan(a1), a1
-	tst.w 2(a1)
+	tst.w service.Plan.Count(a1)
 	movea.l (sp)+, a1
 	bne.w active
 	cmpa.w #0, a2
@@ -111,9 +111,27 @@ active
 	move.w abi.PackedName.Id(a0), Work.Mnemonic(a5)
 	move.b abi.PackedName.Qualifier(a0), Work.Qualifier(a5)
 	addq.l #abi.PRVM_PACKED_NAME_BYTES, a0
+	cmpa.l a1, a0
+	bhs.w success
 	move.l a0, Work.Cursor(a5)
 	clr.l Work.Ordinal(a5)
 	clr.l Work.Growth(a5)
+	; The validated plan may have no row for this mnemonic. Keep rawSpan
+	; and separator validation on every operand. Only PRVM can select a
+	; qualifier, operand or rewrite. Visitors always get the full traversal.
+	movea.l Work.Package(a5), a0
+	movea.l a0, a2
+	adda.l package.Header.OperandSourcePlan(a0), a2
+	tst.l Work.Visitor(a5)
+	bne.w request
+	move.l package.Header.OperandSourceBytes(a0), d0
+	move.w Work.Mnemonic(a5), d1
+	movea.l a2, a0
+	jsr service.mayMatch
+	bne.w request
+	suba.l a4, a4
+	bra.w operand
+request
 	lea Work.Results(a5), a0
 	moveq #3*abi.PRVM_RESULT_RECORD_SIZE/4-1, d0
 clearResults
@@ -133,8 +151,7 @@ clearRequest
 	move.l Work.Bytes(a5), abi.PRVM_FRAME_SOURCE_LEN(a4)
 	movea.l Work.Package(a5), a0
 	move.l package.Header.OperandSourceBytes(a0), abi.PRVM_FRAME_PROGRAM_LEN(a4)
-	adda.l package.Header.OperandSourcePlan(a0), a0
-	move.l a0, abi.PRVM_FRAME_PROGRAM_PTR(a4)
+	move.l a2, abi.PRVM_FRAME_PROGRAM_PTR(a4)
 	move.l #abi.PRVM_RESULT_RECORD_SIZE, abi.PRVM_FRAME_RESULT_CAPACITY(a4)
 	move.w Work.Mnemonic(a5), abi.PRVM_OPERAND_SURFACE_FRAME_MNEMONIC(a4)
 	move.b Work.Qualifier(a5), abi.PRVM_OPERAND_SURFACE_FRAME_QUALIFIER(a4)
@@ -150,6 +167,8 @@ operand
 	cmpa.l a0, a6
 	beq.w invalid
 	move.l a6, Work.OperandEnd(a5)
+	cmpa.w #0, a4
+	beq.w advance
 	movea.l a6, a1
 	lea Work.Facets(a5), a2
 	clr.l Work.Count(a5)
@@ -226,6 +245,7 @@ invoke
 nextOperand
 	bsr.w notify
 	bne.w invalid
+advance
 	addq.l #1, Work.Ordinal(a5)
 	movea.l Work.OperandEnd(a5), a0
 	cmpa.l Work.End(a5), a0

@@ -6,6 +6,12 @@
 	.use opforge.vm.prvm.request as request
 	.include "../../debug/telemetry_macros.i"
 	.pub
+Plan	.struct
+Opcode	.byte ?
+Reserved	.byte ?
+Count	.word ?
+	.endstruct
+PLAN_HEADER_BYTES = Plan.Count+2
 Row	.struct
 Mnemonic	.word ?
 Qualifier	.byte ?
@@ -27,6 +33,36 @@ Closers	.res abi.PRVM_OPERAND_SURFACE_MAX_TOKENS
 WORK_BYTES = Work.Closers+abi.PRVM_OPERAND_SURFACE_MAX_TOKENS
 	.section code, kind=code
 	.pub
+; A0=validated immutable plan, D0=bytes, D1.w=mnemonic. D0/CCR=0 only when
+; no row can select this mnemonic. A possible match or uncertain bounds
+; require the full service. Clobbers D2-D3/A0. No operand grammar is applied.
+mayMatch	.block
+	cmpi.l #abi.PRVM_OPERAND_SURFACE_PLAN_BASE_SIZE, d0
+	blo.w possible
+	moveq #0, d2
+	move.w Plan.Count(a0), d2
+	cmpi.w #abi.PRVM_OPERAND_SURFACE_MAX_ROWS, d2
+	bhi.w possible
+	move.w d2, d3
+	mulu.w #abi.PRVM_OPERAND_SURFACE_ROW_SIZE, d3
+	addq.l #abi.PRVM_OPERAND_SURFACE_PLAN_BASE_SIZE, d3
+	cmp.l d0, d3
+	bne.w possible
+	adda.w #PLAN_HEADER_BYTES, a0
+	bra.w next
+row
+	cmp.w Row.Mnemonic(a0), d1
+	beq.w possible
+	adda.w #abi.PRVM_OPERAND_SURFACE_ROW_SIZE, a0
+next
+	dbra d2, row
+	moveq #0, d0
+	rts
+possible
+	moveq #1, d0
+	rts
+	.bend  ; mayMatch
+
 ; A0=bounded plan,D0=bytes. D0=status/CCR; all other registers preserved.
 ; Reuse the complete service validation with an empty facet domain; no result
 ; buffer is needed and package validation remains the owner of dictionary bounds.
@@ -122,14 +158,14 @@ reservedZero
 	move.l a5, d0
 	btst #0, d0
 	bne.w argument
-	cmpi.b #abi.PRVM_OP_OPERAND_SURFACE, (a5)
+	cmpi.b #abi.PRVM_OP_OPERAND_SURFACE, Plan.Opcode(a5)
 	bne.w program
 	moveq #1, d2
-	tst.b 1(a5)
+	tst.b Plan.Reserved(a5)
 	bne.w program
 	moveq #2, d2
 	moveq #0, d7
-	move.w 2(a5), d7
+	move.w Plan.Count(a5), d7
 	cmpi.l #abi.PRVM_OPERAND_SURFACE_MAX_ROWS, d7
 	bhi.w program
 	move.l d7, d0
@@ -145,7 +181,7 @@ reservedZero
 	tst.b (a0)
 	bne.w program
 	clr.l Work.Selected(a3)
-	lea 4(a5), a6
+	lea PLAN_HEADER_BYTES(a5), a6
 	moveq #0, d6
 row
 	cmp.l d7, d6
@@ -169,7 +205,7 @@ row
 overlapStart
 	move.l a6, d2
 	sub.l a5, d2
-	lea 4(a5), a0
+	lea PLAN_HEADER_BYTES(a5), a0
 	moveq #0, d5
 overlap
 	cmp.l d6, d5

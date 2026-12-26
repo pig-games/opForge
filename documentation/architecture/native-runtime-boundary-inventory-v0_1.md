@@ -689,11 +689,11 @@ Imports: `opforge.assembler.language.templates`, `opforge.assembler.modules.temp
 
 Source: `native/motorola68000/amigaos/vm/prvm/operand_surface.asm`
 
-Entry: `run`. Static routines: 4. Possible imports: 3. Section declarations: `code`.
+Entry: `run`. Static routines: 5. Possible imports: 3. Section declarations: `code`.
 
 Literal include closure (3 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/telemetry_macros_enabled.i`.
 
-Routines: `validateProgram`, `run`, `tick`, `extent`.
+Routines: `mayMatch`, `validateProgram`, `run`, `tick`, `extent`.
 
 Imports: `opforge.vm.prvm.abi`, `opforge.vm.prvm.request`, `opforge.debug.runtime_profile`.
 

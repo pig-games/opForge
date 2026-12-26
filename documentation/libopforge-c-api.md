@@ -43,6 +43,62 @@ panics and return failures. The general release profile can abort the process.
 Neither panic handling nor a size check can recover from invalid C pointers,
 a callback that unwinds, or allocation failure.
 
+## Single 68080 instructions
+
+Use `libopforge::asm::encode_68080_instruction` in Rust or the two C functions
+below when the host owns layout. A successful Rust result is a byte vector.
+The C report owns the same unpadded bytes until `opforge_asm_report_free`.
+No existing request structure changes. The default Desktop build includes
+the package needed for this operation. An unbundled build has no fallback.
+
+```c
+const char text[] = "add.l d1,d0";
+opforge_asm_report *r = opforge_asm_encode_68080_instruction(text, sizeof text - 1);
+opforge_fragment_view v = opforge_asm_report_fragment(r);
+int ok = opforge_asm_report_status(r) == OPFORGE_STATUS_OK
+      && v.state == OPFORGE_FRAGMENT_COMPLETE
+      && v.len == 2 && v.data[0] == 0xd0 && v.data[1] == 0x81;
+opforge_asm_report_free(r);
+return ok ? 0 : 1;
+```
+
+Supply one ASCII instruction of 1–256 bytes without a terminating NUL.
+Independent calls may run concurrently. No files are read or written.
+Input in column one is an instruction. Locations refer to line 1 of the
+supplied text, with one-based columns. The supported subset uses the
+built-in 68080 package and its normal operand checks.
+
+| Operation | Operand limits |
+|---|---|
+| `nop` | None |
+| `move`, `add`, `sub` | Two registers or register-indirect operands in legal combinations |
+| `moveq`, `addq`, `subq` | Literal immediate, optionally signed, and a legal destination |
+| `padd.b`, `padd.w` | Three ordinary data registers |
+
+Use D0–D7, A0–A7, SP and simple address indirection such as `(a0)`.
+Use explicit quick forms for constants. The API excludes generic immediate
+forms subject to assembler shortening, absolute addresses, PC-relative
+operands, expressions, labels, branches, directives, aliases, comments,
+macros and multiple instructions. The family checks the statement and
+operand shapes before the VM encodes it. Any output fixup or unrepresented
+relocation also vetoes emission. There is no origin parameter.
+
+On failure the view is empty. Inspect the report message and
+`opforge_diag_*` before freeing it. The view state distinguishes a detected
+unresolved symbol, a layout dependency and a required fixup. Invalid input
+or a form outside the subset can fail before reference analysis. No partial
+bytes are available. The [Rust tests](../crates/opforge-lib/tests/instruction_fragment.rs)
+and [C and C++ client](../crates/opforge-ffi/tests/desktop_client.c) exercise
+these contracts.
+
+The Apollo GAS integration uses a dedicated build of Willem’s binutils
+fork. Follow `gas/README.opforge` in the matching checkout. GAS owns the
+section, pending code labels, debug records, relaxation and Hunk output.
+Future symbol support needs typed fixup descriptions with field width,
+byte order, addend, symbol identity and PC bias, translated to GAS fixups
+and validated against the linker. Larger blocks also need a compiler
+length contract, clobber rules and relaxation tests before enabling them.
+
 ## Feature-parity checklist
 
 The baseline is the public [Rust facade](../crates/opforge-lib/src/lib.rs)
@@ -53,6 +109,7 @@ while Rust retains ownership of assembler semantics.
 
 | Host operation | Baseline C | Desktop C v1 |
 |---|---|---|
+| Single fixed 68080 instruction | Missing | Full for the bounded Rust fragment operation |
 | One-shot assembly, checks, reusable sessions | Full | Full, one grouped request |
 | CPU, package path, VM/Rust/lockstep, iteration and macro limits, debug and tabs | Full | Full |
 | Defines, include/module roots, output base | Full | Full |

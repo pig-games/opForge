@@ -78,6 +78,10 @@ If your tool also exposes line-level editing features, pair this with `libopforg
 
 ## 7. Embedding from C or C++
 
+For an assembler that owns layout, use the [single-instruction
+API](libopforge-c-api.md#single-68080-instructions) to obtain the exact
+bytes of a supported 68080 instruction and inspect relocation requirements.
+
 [Build and run the complete C example](libopforge-c-api.md#build-and-package)
 to create a Hunk object directly from Motorola source. It uses the same
 request as a filesystem build. Include [opforge.h](../crates/opforge-ffi/opforge.h)

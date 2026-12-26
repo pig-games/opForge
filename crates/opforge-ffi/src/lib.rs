@@ -6,11 +6,13 @@
 //! `libopforge`/`api` boundary used by Rust hosts.
 
 mod assembly;
+mod fragment;
 mod portable_adapter;
 mod results;
 mod services;
 
 pub use assembly::*;
+pub use fragment::*;
 use results::asm_report_from_workflow_result;
 pub use results::*;
 pub use services::*;
@@ -324,6 +326,7 @@ pub enum OpforgeLineAstKind {
 
 #[derive(Clone)]
 pub struct OpforgeAsmReport {
+    fragment: Option<Result<Vec<u8>, api::asm::FragmentRequirement>>,
     run: results::RunData,
     code: Option<CString>,
     outputs: Vec<(CString, Vec<u8>)>,
@@ -724,6 +727,7 @@ impl OpforgeAsmReport {
             diagnostic_messages,
             diagnostic_details,
             code: None,
+            fragment: None,
             outputs: Vec::new(),
             run: Default::default(),
         }
@@ -767,6 +771,7 @@ impl OpforgeAsmReport {
             } else {
                 "asm.workflow.io"
             })),
+            fragment: None,
             outputs: Vec::new(),
             run: Default::default(),
         }

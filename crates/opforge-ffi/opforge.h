@@ -312,6 +312,33 @@ opforge_asm_report *opforge_prepared_asm_session_check(
 );
 void opforge_asm_session_free(opforge_asm_session *session);
 void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
+/* One self-contained 68080 instruction in opForge syntax. source must
+ * point to len readable bytes for this call (1..256 ASCII bytes, no NUL,
+ * newline, labels, comments or directives). No terminator needed. No I/O.
+ * Independent calls may run concurrently. Inspect status and opforge_diag_*
+ * on the returned report, then release it with opforge_asm_report_free.
+ * See documentation/libopforge-c-api.md for the supported operand subset. */
+opforge_asm_report *opforge_asm_encode_68080_instruction(const char *source, size_t len);
+
+enum {
+    OPFORGE_FRAGMENT_INVALID = 0,
+    OPFORGE_FRAGMENT_COMPLETE = 1,
+    OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL = 2,
+    OPFORGE_FRAGMENT_NEEDS_LAYOUT = 3,
+    OPFORGE_FRAGMENT_NEEDS_FIXUP = 4
+};
+typedef struct opforge_fragment_view {
+    const uint8_t *data;
+    size_t len;
+    uint32_t state;
+} opforge_fragment_view;
+
+/* COMPLETE supplies exactly len instruction bytes, borrowed until report
+ * destruction, without padding, unresolved references or fixups. Other
+ * states return NULL and zero bytes. NULL and non-fragment reports yield
+ * INVALID. Do not free data or race access with destruction. */
+opforge_fragment_view opforge_asm_report_fragment(const opforge_asm_report *report);
+
 opforge_status opforge_asm_report_status(const opforge_asm_report *report);
 size_t opforge_asm_report_error_count(const opforge_asm_report *report);
 size_t opforge_asm_report_warning_count(const opforge_asm_report *report);

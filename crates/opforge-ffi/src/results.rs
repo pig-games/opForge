@@ -69,7 +69,7 @@ struct Symbol {
 
 #[derive(Default, Clone)]
 pub(super) struct RunData {
-    error_kind: Option<api::diagnostics::AsmErrorKind>,
+    pub(super) error_kind: Option<api::diagnostics::AsmErrorKind>,
     previews: Vec<(CString, CString, u32, bool)>,
     sources: Vec<CString>,
     dependencies: Vec<CString>,

@@ -2,6 +2,7 @@
 
 //! Motorola 68000 family implementation.
 
+pub mod fragment;
 pub mod module;
 pub mod mot;
 mod mot_helpers;

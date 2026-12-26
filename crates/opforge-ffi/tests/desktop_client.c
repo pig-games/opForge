@@ -3,6 +3,29 @@
 #include <stdio.h>
 #include <string.h>
 
+static int check_fragment(const char *text, size_t len, uint32_t state) {
+    opforge_asm_report *r = opforge_asm_encode_68080_instruction(text, len);
+    opforge_fragment_view view = opforge_asm_report_fragment(r);
+    int ok = r && view.state == state;
+    if (state == OPFORGE_FRAGMENT_COMPLETE) {
+        ok = ok && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
+            && view.len == 2 && view.data && !memcmp(view.data, "\xd0\x81", 2);
+    } else {
+        ok = ok && !view.data && !view.len && opforge_asm_report_message(r);
+        if (!text || !len || len > 256 || (unsigned char)text[0] == 0xff)
+            ok = ok && opforge_asm_report_status(r) == OPFORGE_STATUS_INVALID_REQUEST;
+        else
+            ok = ok && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
+                && opforge_asm_report_error_kind(r)
+                && opforge_diag_count_from_asm_report(r) == 1
+                && opforge_diag_code_from_asm_report(r, 0)
+                && opforge_diag_line_from_asm_report(r, 0) == 1
+                && opforge_diag_column_from_asm_report(r, 0) != 0;
+    }
+    opforge_asm_report_free(r);
+    return ok;
+}
+
 int main(int argc, char **argv) {
     opforge_asm_request req;
     opforge_asm_report *report;
@@ -10,6 +33,15 @@ int main(int argc, char **argv) {
     const char *bins[] = {"out.bin"};
     int ok;
     if (argc != 4) return 2;
+    if (opforge_asm_report_fragment(NULL).state != OPFORGE_FRAGMENT_INVALID
+        || !check_fragment(NULL, 1, OPFORGE_FRAGMENT_INVALID)
+        || !check_fragment("", 0, OPFORGE_FRAGMENT_INVALID)
+        || !check_fragment("\xff", 1, OPFORGE_FRAGMENT_INVALID)
+        || !check_fragment("nop\0nop", 7, OPFORGE_FRAGMENT_INVALID)
+        || !check_fragment("bra target", 10, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
+        || !check_fragment("bra 4", 5, OPFORGE_FRAGMENT_NEEDS_LAYOUT)
+        || !check_fragment("add.l d1,d0!", 11, OPFORGE_FRAGMENT_COMPLETE))
+        return 3;
     if (opforge_asm_request_init(&req, sizeof(req)) != OPFORGE_STATUS_OK) return 1;
     req.source.root_path = argv[1];
     req.output.out_dir = argv[2];

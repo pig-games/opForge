@@ -255,6 +255,8 @@ mod asmline_eval;
 mod asmline_guard_replay;
 #[path = "asmline_instruction.rs"]
 mod asmline_instruction;
+#[path = "fragment.rs"]
+pub mod fragment;
 #[path = "repetition.rs"]
 pub mod repetition;
 

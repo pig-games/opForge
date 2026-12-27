@@ -767,6 +767,7 @@ const PARAM_FIELD_9_PC_INDEXED: &str = "enc.template.field-9-pc-indexed";
 const PARAM_EXTENSION_WORD_9: &str = "enc.template.extension-word-9";
 const PARAM_EXTENSION_LONG_9: &str = "enc.template.extension-long-9";
 const PARAM_SCALAR_WORD: &str = "enc.template.scalar-word";
+const PARAM_CLASSIC_INTEGER_IEEE_SINGLE: &str = "enc.classic.integer-ieee-single";
 const PARAM_SCALAR_LONG: &str = "enc.template.scalar-long";
 const PARAM_SCALAR_BYTE: &str = "enc.template.scalar-byte";
 
@@ -5369,6 +5370,16 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                 endian: EncodingEndian::Big,
                 min: -128,
                 max: 255,
+            }])?,
+        },
+        SemanticProgramDescriptor {
+            owner: owner.clone(),
+            id: PARAM_CLASSIC_INTEGER_IEEE_SINGLE.to_string(),
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::IntegerToIeee754 {
+                input: 0,
+                width: 4,
+                endian: EncodingEndian::Big,
             }])?,
         },
         SemanticProgramDescriptor {

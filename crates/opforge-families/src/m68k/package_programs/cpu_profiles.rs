@@ -2207,6 +2207,41 @@ pub fn m68020_mode_selectors(cpu_id: &str, include_rtm: bool) -> Vec<ModeSelecto
             });
         }
     }
+    // Retain the classic Motorola immediate payloads on classic FPU
+    // profiles only. The current 68080 uses the FC-family selectors.
+    if cpu_id != "m68080" {
+        for (mnemonic, operation, format, member, payload, priority) in [
+            ("FMOVE.S", 0x00, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
+            ("FMOVE.S", 0x00, 1, None, PARAM_CLASSIC_INTEGER_IEEE_SINGLE, 2),
+            ("FMUL.S", 0x23, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
+            ("FMUL.S", 0x23, 1, None, PARAM_CLASSIC_INTEGER_IEEE_SINGLE, 2),
+            ("FSUB.S", 0x28, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
+            ("FSUB.S", 0x28, 1, None, PARAM_CLASSIC_INTEGER_IEEE_SINGLE, 2),
+            ("FMUL.W", 0x23, 4, None, PARAM_SCALAR_WORD, 2),
+        ] {
+            let (guard, source) = if let Some(field) = member {
+                let member = format!("0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field}");
+                (
+                    format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}{member},"),
+                    format!("{MODE_SELECTOR_PLAN_MEMBER_PREFIX}{member}"),
+                )
+            } else {
+                (String::new(), "expr0".to_string())
+            };
+            selectors.push(ModeSelectorDescriptor {
+                owner: owner.clone(),
+                mnemonic: mnemonic.into(),
+                shape_key: "immediate_register".into(),
+                mode_key: "semantic".into(),
+                operand_plan: format!(
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{guard}reg1.class2;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}62012;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}16384,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format},reg1.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{operation};encode:{payload}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{source}"
+                ),
+                priority,
+                unstable_widen: false,
+                width_rank: 0,
+            });
+        }
+    }
     let active_targets = match cpu_id {
         "m68020" | "m68030" => "1+2",
         "m68040" => "3",

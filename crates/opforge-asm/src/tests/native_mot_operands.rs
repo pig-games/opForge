@@ -177,13 +177,16 @@ fn apollo() -> Vec<Case> {
                   f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18",
             ),
         ),
-        classic(
+        case(
             "classic-fields",
+            "68080",
             " move.w $1234.w,a3
  move.l $123456.l,a1
  movea.l (a4,d3.l*8),a2
  move.l (a1,d7*2),a6
  divs.l #-7,d5
+ .cpu 68020
+ .fpu 68881
  fmove.w fp7,(a4)+
  fmul.w #2,fp1",
             Some(

@@ -40,12 +40,13 @@ use crate::families::m68k::package_programs::{
 
 use super::{
     DEVELOPMENT_MOVE16_FORMS, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES, INDIRECT_EA_MODE,
-    MOVE16_COUNT_SHIFT, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE,
+    MOVE16_COUNT_SHIFT, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT,
     TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_STORE_OPCODE,
 };
 
 mod branches;
 mod brief_index;
+mod current_integer;
 mod current_vector;
 mod current_vmove;
 mod direct_fpu;
@@ -431,6 +432,7 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::semantic_programs(&owner)?;
     programs.extend(current_vmove::semantic_programs(&owner)?);
+    programs.push(current_integer::program(&owner)?);
     programs.extend(current_vector::vector_word_programs(&owner)?);
     programs.push(branches::program(&owner)?);
     programs.extend(pc_relative::programs(&owner)?);
@@ -1087,6 +1089,7 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         "ADDIW.L",
         "CMPIW.L",
         "MOVIW.L",
+        "MOVEX.W",
         "MOVEX.L",
         "MOVEH",
         "MOVE2.B",
@@ -1096,6 +1099,8 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         "TOUCH",
         "MOV3Q",
         "MOVS.B",
+        "MOVS.W",
+        "MOVZ.B",
         "MOVZ.W",
         "CLR.Q",
         "EXTUB.L",
@@ -1808,6 +1813,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     }
 
     selectors.extend(current_vmove::selectors(&owner));
+    selectors.extend(current_integer::selectors(&owner));
     selectors.extend(branches::selectors(&owner));
     selectors.extend(immediate_alu::selectors(&owner));
     selectors.extend(pc_relative::selectors());
@@ -2260,56 +2266,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         });
     }
 
-    for (ea_prefix, opcode) in [
-        (MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX, 0x0e50),
-        (
-            MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX,
-            0x0e58,
-        ),
-        (
-            MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
-            0x0e60,
-        ),
-    ] {
-        for (ea_operand, register_operand, shape_key, direction) in [
-            (0, 1, "direct_register", 0),
-            (1, 0, "register_direct", 1 << 11),
-        ] {
-            let ea = format!("{ea_prefix}{ea_operand}.class1");
-            for class in [0_u16, 1] {
-                let register = format!("reg{register_operand}.class{class}");
-                let extension_base = (MOVEH_EXTENSION_OPCODE & !7) | direction | (class << 15);
-                let extension_low = MOVEH_EXTENSION_OPCODE & 7;
-                selectors.push(ModeSelectorDescriptor {
-                    owner: owner.clone(),
-                    mnemonic: "MOVEH".to_string(),
-                    shape_key: shape_key.to_string(),
-                    mode_key: "semantic".to_string(),
-                    operand_plan: format!(
-                        "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{ea},{register};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{opcode},{ea};encode:{PARAM_FIELDS_12_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{register},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_low}"
-                    ),
-                    priority: 0,
-                    unstable_widen: false,
-                    width_rank: 0,
-                });
-            }
-        }
-    }
-
     selectors.extend([
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVEX.L".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class0,reg1.class0;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class0;encode:{PARAM_FIELDS_12_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class0,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0",
-                0x0e80_u32, 0x0010_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
         ModeSelectorDescriptor {
             owner: owner.clone(),
             mnemonic: "TOUCH".to_string(),
@@ -2359,32 +2316,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                 0xa040_u32
             ),
             priority: 1,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVS.B".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.apollo_mode=1?{DIAG_MOVS_APOLLO_DISABLED};{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class0,reg1.class0",
-                0xa100_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVZ.W".to_string(),
-            shape_key: "direct_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.apollo_mode=1?{DIAG_MOVZ_APOLLO_DISABLED};{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1,reg1.class0",
-                0xa1d0_u32
-            ),
-            priority: 0,
             unstable_widen: false,
             width_rank: 0,
         },
@@ -2768,18 +2699,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         },
         ModeSelectorDescriptor {
             owner: owner.clone(),
-            mnemonic: "MOVEH.W".to_string(),
-            shape_key: "direct_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVEH_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1,reg1.class0"
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
             mnemonic: "MOVZ2.L".to_string(),
             shape_key: "direct_direct".to_string(),
             mode_key: "semantic".to_string(),
@@ -2977,7 +2896,7 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
         },
         DiagnosticDescriptor {
             code: DIAG_MOVEH_SIZE.to_string(),
-            message_template: "MOVEH does not accept a size suffix on m68080".to_string(),
+            message_template: "MOVEH requires .W size on m68080".to_string(),
         },
         DiagnosticDescriptor {
             code: DIAG_MOVZ2_LONG_SIZE.to_string(),

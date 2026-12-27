@@ -24,6 +24,14 @@ use super::{
     TEXTURE_STORE_OPCODE,
 };
 
+#[derive(Clone, Copy)]
+struct ScalarTransferForm {
+    mnemonic: &'static str,
+    size: crate::families::m68k::OperationSize,
+    selector: u16,
+    memory_only: bool,
+}
+
 struct EncodedAmmxVea {
     a_bit: u16,
     ea_bits: u16,
@@ -1307,66 +1315,25 @@ impl M68080CpuHandler {
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
         let mnemonic = if zero_extend { "MOVZ" } else { "MOVS" };
-        if let Err(err) = self.require_apollo(mnemonic, ctx) {
-            return err;
-        }
-
         let Some(size) = size else {
-            return EncodeResult::error(format!(
-                "{mnemonic} requires an explicit .B or .W size suffix"
-            ));
+            return EncodeResult::error(format!("{mnemonic} requires an explicit .B or .W size suffix"));
         };
-        let size_bit = match size {
-            crate::families::m68k::OperationSize::Byte => 0_u16,
-            crate::families::m68k::OperationSize::Word => 1_u16,
-            crate::families::m68k::OperationSize::Long => {
-                return EncodeResult::error(format!("{mnemonic} requires .B or .W size on m68080"));
-            }
-        };
-
-        let [src, dst] = operands else {
+        use crate::families::m68k::OperationSize;
+        if !matches!(size, OperationSize::Byte | OperationSize::Word) {
+            return EncodeResult::error(format!("{mnemonic} requires .B or .W size on m68080"));
+        }
+        let [source, destination] = operands else {
             return EncodeResult::error(format!("{mnemonic} expects two operands: <ea>,Dn"));
         };
-        let Operand::DataRegister { register, .. } = dst else {
-            return EncodeResult::error_with_span(
-                format!("{mnemonic} destination must be a data register"),
-                dst.span(),
-            );
+        let Some(fields) = Self::current_scalar_fields(destination) else {
+            return EncodeResult::error(format!("{mnemonic} destination must be D0-D31"));
         };
-        let Some(dst_bits) = M68KFamilyHandler::data_register_number(register) else {
-            return EncodeResult::error_with_span(
-                format!("{mnemonic} destination must be D0-D7"),
-                dst.span(),
-            );
-        };
+        self.encode_current_scalar_transfer(ScalarTransferForm { mnemonic, size, selector: if zero_extend { 0x16 } else { 0x14 }, memory_only: false }, source, fields, false, ctx)
+    }
 
-        let src_ea = match self
-            .base
-            .family()
-            .encode_effective_address(src, Some(size), ctx)
-        {
-            Ok(ea) => ea,
-            Err(err) => return err,
-        };
-        if !M68KFamilyHandler::move_allows_source(src_ea.kind, size) {
-            return EncodeResult::error_with_span(
-                format!(
-                    "invalid source effective address for {mnemonic}{}",
-                    size.suffix()
-                ),
-                src.span(),
-            );
-        }
-
-        let mut bytes = Vec::new();
-        let opcode = 0xA100
-            | ((dst_bits as u16) << 9)
-            | ((zero_extend as u16) << 7)
-            | (size_bit << 6)
-            | (src_ea.bits & 0x3F);
-        Self::emit_word(&mut bytes, opcode);
-        bytes.extend_from_slice(&src_ea.extension);
-        EncodeResult::ok(bytes)
+    fn current_scalar_fields(operand: &Operand) -> Option<(u16, u16)> {
+        let Operand::DataRegister { register, .. } = operand else { return None };
+        Self::banked_data_register_descriptor(register)
     }
 
     fn encode_movex(
@@ -1375,69 +1342,57 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
-        let (size, size_bits) = match Self::movex_size_bits(size) {
+        let (size, _) = match Self::movex_size_bits(size) {
             Ok(value) => value,
             Err(err) => return err,
         };
         let [left, right] = operands else {
             return EncodeResult::error("MOVEX expects two operands");
         };
-
-        if let Ok(dst_reg) = Self::integer_register_field(right) {
-            return self.encode_movex_direction(size, size_bits, left, dst_reg, false, ctx);
+        if let Some(fields) = Self::current_scalar_fields(right) {
+            return self.encode_current_scalar_transfer(ScalarTransferForm { mnemonic: "MOVEX", size, selector: 0x10, memory_only: false }, left, fields, false, ctx);
         }
-        if let Ok(src_reg) = Self::integer_register_field(left) {
-            return self.encode_movex_direction(size, size_bits, right, src_reg, true, ctx);
+        if let Some(fields) = Self::current_scalar_fields(left) {
+            return self.encode_current_scalar_transfer(ScalarTransferForm { mnemonic: "MOVEX", size, selector: 0x10, memory_only: false }, right, fields, true, ctx);
         }
-
-        EncodeResult::error("MOVEX expects one Dn/An register operand and one effective address")
+        EncodeResult::error("MOVEX expects one D0-D31 register operand and one effective address")
     }
 
-    fn encode_movex_direction(
+    fn encode_current_scalar_transfer(
         &self,
-        size: crate::families::m68k::OperationSize,
-        size_bits: u16,
+        form: ScalarTransferForm,
         ea_operand: &Operand,
-        register_bits: u16,
-        register_to_ea: bool,
+        (bank, low): (u16, u16),
+        store: bool,
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
-        let ea = match self
-            .base
-            .family()
-            .encode_effective_address(ea_operand, Some(size), ctx)
-        {
-            Ok(ea) => ea,
-            Err(err) => return err,
-        };
-
-        let valid = if register_to_ea {
-            M68KFamilyHandler::move_allows_destination(ea.kind)
+        let ScalarTransferForm { mnemonic, size, selector, memory_only } = form;
+        let (ea_bank, ea_bits, extension) = if let Some((bank, low)) = Self::current_scalar_fields(ea_operand) {
+            if memory_only {
+                return EncodeResult::error(format!("invalid {} effective address for {mnemonic}", if store { "destination" } else { "source" }));
+            }
+            (bank, low, Vec::new())
         } else {
-            M68KFamilyHandler::move_allows_source(ea.kind, size)
-        };
-        if !valid {
-            let role = if register_to_ea {
-                "destination"
-            } else {
-                "source"
+            let ea = match self.base.family().encode_effective_address(ea_operand, Some(size), ctx) {
+                Ok(ea) => ea,
+                Err(err) => return err,
             };
-            return EncodeResult::error_with_span(
-                format!(
-                    "invalid {role} effective address for MOVEX{}",
-                    size.suffix()
-                ),
-                ea_operand.span(),
-            );
-        }
-
+            let valid = if memory_only {
+                if store { Self::integer_memory_destination(ea.kind) } else { Self::integer_memory_source(ea.kind) }
+            } else if store {
+                M68KFamilyHandler::move_allows_destination(ea.kind) && ea.kind != EffectiveAddressKind::AddressRegister
+            } else {
+                M68KFamilyHandler::move_allows_source(ea.kind, size)
+            };
+            if !valid {
+                return EncodeResult::error(format!("invalid {} effective address for {mnemonic}", if store { "destination" } else { "source" }));
+            }
+            (0, ea.bits, ea.extension)
+        };
         let mut bytes = Vec::new();
-        Self::emit_word(&mut bytes, 0x0E00 | (size_bits << 6) | (ea.bits & 0x3F));
-        Self::emit_word(
-            &mut bytes,
-            (register_bits << 12) | ((register_to_ea as u16) << 11) | 0x0010,
-        );
-        bytes.extend_from_slice(&ea.extension);
+        Self::emit_word(&mut bytes, 0x0e00 | (M68KFamilyHandler::size_bits(size) << 6) | (ea_bits & 0x3f));
+        Self::emit_word(&mut bytes, (low << 12) | (u16::from(store) << 11) | (ea_bank << 8) | (bank << 6) | selector);
+        bytes.extend_from_slice(&extension);
         EncodeResult::ok(bytes)
     }
 
@@ -1562,63 +1517,20 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("MOVEH does not accept a size suffix on m68080");
+        use crate::families::m68k::OperationSize;
+        if size.is_some_and(|size| size != OperationSize::Word) {
+            return EncodeResult::error("MOVEH requires .W size on m68080");
         }
         let [left, right] = operands else {
             return EncodeResult::error("MOVEH expects two operands");
         };
-
-        if let Ok(dst_reg) = Self::integer_register_field(right) {
-            return self.encode_moveh_direction(left, dst_reg, false, ctx);
+        if let Some(fields) = Self::current_scalar_fields(right) {
+            return self.encode_current_scalar_transfer(ScalarTransferForm { mnemonic: "MOVEH", size: OperationSize::Word, selector: MOVEH_EXTENSION_OPCODE, memory_only: true }, left, fields, false, ctx);
         }
-        if let Ok(src_reg) = Self::integer_register_field(left) {
-            return self.encode_moveh_direction(right, src_reg, true, ctx);
+        if let Some(fields) = Self::current_scalar_fields(left) {
+            return self.encode_current_scalar_transfer(ScalarTransferForm { mnemonic: "MOVEH", size: OperationSize::Word, selector: MOVEH_EXTENSION_OPCODE, memory_only: true }, right, fields, true, ctx);
         }
-
-        EncodeResult::error(
-            "MOVEH expects one Dn/An register operand and one memory effective address",
-        )
-    }
-
-    fn encode_moveh_direction(
-        &self,
-        ea_operand: &Operand,
-        register_bits: u16,
-        register_to_ea: bool,
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        let ea = match self.base.family().encode_effective_address(
-            ea_operand,
-            Some(crate::families::m68k::OperationSize::Word),
-            ctx,
-        ) {
-            Ok(ea) => ea,
-            Err(err) => return err,
-        };
-
-        if register_to_ea {
-            if !Self::integer_memory_destination(ea.kind) {
-                return EncodeResult::error_with_span(
-                    "invalid destination effective address for MOVEH",
-                    ea_operand.span(),
-                );
-            }
-        } else if !Self::integer_memory_source(ea.kind) {
-            return EncodeResult::error_with_span(
-                "invalid source effective address for MOVEH",
-                ea_operand.span(),
-            );
-        }
-
-        let mut bytes = Vec::new();
-        Self::emit_word(&mut bytes, 0x0E40 | (ea.bits & 0x3F));
-        Self::emit_word(
-            &mut bytes,
-            (register_bits << 12) | ((register_to_ea as u16) << 11) | MOVEH_EXTENSION_OPCODE,
-        );
-        bytes.extend_from_slice(&ea.extension);
-        EncodeResult::ok(bytes)
+        EncodeResult::error("MOVEH expects one D0-D31 register operand and one memory effective address")
     }
 
     fn encode_move2(
@@ -2420,33 +2332,6 @@ impl M68080CpuHandler {
         Ok((size, bits))
     }
 
-    fn integer_register_field(operand: &Operand) -> Result<u16, EncodeResult<Vec<u8>>> {
-        match operand {
-            Operand::DataRegister { register, .. } => {
-                let Some(bits) = M68KFamilyHandler::data_register_number(register) else {
-                    return Err(EncodeResult::error_with_span(
-                        "68080 integer register must be D0-D7 or A0-A7/SP",
-                        operand.span(),
-                    ));
-                };
-                Ok(bits as u16)
-            }
-            Operand::AddressRegister { register, .. } => {
-                let Some(bits) = M68KFamilyHandler::address_register_number(register) else {
-                    return Err(EncodeResult::error_with_span(
-                        "68080 integer register must be D0-D7 or A0-A7/SP",
-                        operand.span(),
-                    ));
-                };
-                Ok(8 + bits as u16)
-            }
-            _ => Err(EncodeResult::error_with_span(
-                "68080 integer register must be D0-D7 or A0-A7/SP",
-                operand.span(),
-            )),
-        }
-    }
-
     fn integer_register_pair_fields(
         operand: &Operand,
         allow_banked: bool,
@@ -2974,7 +2859,6 @@ impl M68080CpuHandler {
             )),
         }
     }
-    #[allow(clippy::too_many_arguments)]
     fn emit_apollo_two_word_instruction(
         bytes: &mut Vec<u8>,
         selector: u16,

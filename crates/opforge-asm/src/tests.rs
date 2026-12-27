@@ -4017,7 +4017,7 @@ fn m68080_integer_slice() {
         vec![
             0x70, 0x01, 0x06, 0xC0, 0x12, 0x34, 0x4E, 0x01, 0x01, 0x02, 0x0E, 0x80, 0x10, 0x10,
             0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x24, 0x03, 0x0E, 0x50, 0x41, 0x52, 0xF6, 0x11,
-            0x34, 0x3D, 0x11, 0x22, 0xAE, 0x43, 0xA3, 0x00, 0xA5, 0xD0,
+            0x34, 0x3D, 0x11, 0x22, 0xAE, 0x43, 0x0E, 0x00, 0x10, 0x14, 0x0E, 0x50, 0x20, 0x16,
         ]
     );
 
@@ -4035,18 +4035,18 @@ fn m68080_integer_slice() {
         "unexpected default-off MOVIW diagnostics: {diagnostics:?}"
     );
 
-    let gated_line_a_source = [".cpu 68080", "    MOVS.B D0,D1"];
+    let gated_line_a_source = [".cpu 68080", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) =
         assemble_source_entries_with_runtime_mode(&gated_line_a_source, false)
             .expect("m68080 line-A slice should report deterministic Apollo gating diagnostics");
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.contains("MOVS is Apollo-gated on m68080; enable .apollo on")),
+            .any(|diag| diag.contains("MOV3Q is Apollo-gated on m68080; enable .apollo on")),
         "unexpected default-off line-A diagnostics: {diagnostics:?}"
     );
 
-    let enabled_source = [".cpu 68080", "    .apollo on", "    MOVS.B D0,D1"];
+    let enabled_source = [".cpu 68080", "    .apollo on", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
         .expect("Apollo-enabled m68080 integer forms should assemble");
     assert!(
@@ -4114,14 +4114,14 @@ fn m68080_moviw_default_encoding_is_not_apollo_gated() {
     let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
     assert_eq!(bytes, vec![0x34, 0x3D, 0x11, 0x22]);
 
-    let gated_line_a_source = [".cpu 68080", "    MOVS.B D0,D1"];
+    let gated_line_a_source = [".cpu 68080", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) =
         assemble_source_entries_with_runtime_mode(&gated_line_a_source, false)
             .expect("m68080 line-A slice should report deterministic Apollo gating diagnostics");
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.contains("MOVS is Apollo-gated on m68080; enable .apollo on")),
+            .any(|diag| diag.contains("MOV3Q is Apollo-gated on m68080; enable .apollo on")),
         "unexpected default-off line-A diagnostics: {diagnostics:?}"
     );
 }
@@ -4363,7 +4363,7 @@ fn m68080_prm_texture_transfers_and_moveh_store() {
         "    TEX (A7,A5,A6*D2),D1",
         "    REX D7,(A2,A0,A3*D6)",
         "    MOVEH D3,(A1)+",
-        "    MOVEH A3,-(A4)",
+        "    MOVEH.W D3,-(A4)",
     ];
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
         .expect("68080 PRM texture transfers and MOVEH stores should assemble");
@@ -4374,7 +4374,7 @@ fn m68080_prm_texture_transfers_and_moveh_store() {
         [
             0xFE, 0x28, 0x34, 0x3E, 0x10, 0x02, 0xFE, 0x28, 0x34, 0x3F, 0x10, 0x02, 0xFE, 0x2F,
             0x21, 0x3E, 0x60, 0x05, 0xFE, 0x2A, 0x67, 0x3F, 0x30, 0x00, 0x0E, 0x59, 0x38, 0x13,
-            0x0E, 0x64, 0xB8, 0x13,
+            0x0E, 0x64, 0x38, 0x13,
         ]
     );
 
@@ -4780,6 +4780,37 @@ fn m68080_branch_extension_slice() {
             message.contains("extended-short displacement out of range"),
             "{message}"
         );
+    }
+}
+
+#[test]
+fn m68080_current_scalar_transfer_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MOVEX.W D31,D17", &[0x0e, 0x47, 0x13, 0x90]),
+        ("    MOVEX.L D27,(A2)+", &[0x0e, 0x9a, 0x38, 0xd0]),
+        ("    MOVEH.W (A0),D31", &[0x0e, 0x50, 0x70, 0xd3]),
+        ("    MOVEH.W D17,(A2)+", &[0x0e, 0x5a, 0x18, 0x93]),
+        ("    MOVS.B D31,D8", &[0x0e, 0x07, 0x03, 0x54]),
+        ("    MOVZ.W 4(A2),D27", &[0x0e, 0x6a, 0x30, 0xd6, 0, 4]),
+        ("    MOVZ.B #$ff,D31", &[0x0e, 0x3c, 0x70, 0xd6, 0, 0xff]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(), *wanted, "{line}");
+        }
+        for line in [
+            "    MOVEX.L D1,A1",
+            "    MOVEH.W A3,-(A4)",
+            "    MOVZ.W (A0),A1",
+            "    MOVS.B V1,D2",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(entries.is_empty() && !diagnostics.is_empty(), "{line}: {diagnostics:?}");
+        }
     }
 }
 
@@ -5377,7 +5408,7 @@ fn m68080_integer_full_extension_matrix() {
     for (line, expected) in [
         ("    MOVE2 (A0),.pair(D1,D2)", "requires an explicit"),
         ("    MOVEX D0,D1", "requires an explicit .W or .L"),
-        ("    MOVEH.W (A0),D1", "does not accept a size suffix"),
+        ("    MOVEH.L (A0),D1", "requires .W size"),
         ("    MOVZ2.L (A0),.pair(D1,D2)", "requires .B or .W"),
         ("    TOUCH D0", "address-indirect or indexed"),
         (
@@ -5395,18 +5426,18 @@ fn m68080_integer_full_extension_matrix() {
         );
     }
 
-    let default_off_source = [".cpu 68080", "    MOVS.B D0,D1"];
+    let default_off_source = [".cpu 68080", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) =
         assemble_source_entries_with_runtime_mode(&default_off_source, false)
             .expect("m68080 integer form should report deterministic Apollo gating diagnostics");
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.contains("MOVS is Apollo-gated on m68080; enable .apollo on")),
+            .any(|diag| diag.contains("MOV3Q is Apollo-gated on m68080; enable .apollo on")),
         "unexpected default-off integer diagnostics: {diagnostics:?}"
     );
 
-    let enabled_source = [".cpu 68080", "    .apollo on", "    MOVS.B D0,D1"];
+    let enabled_source = [".cpu 68080", "    .apollo on", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
         .expect("Apollo-enabled m68080 integer forms should assemble");
     assert!(

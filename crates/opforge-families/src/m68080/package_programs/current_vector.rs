@@ -2,7 +2,7 @@
 //! Portable encoders for current 128-bit vector operations.
 use super::*;
 use crate::m68080::{CURRENT_VECTOR_CLASS, CURRENT_VECTOR_THREE_OPCODES};
-const SPLAT_BYTE_VALUE: &str = "value.m68080.splat-byte";
+pub(super) const SPLAT_BYTE_VALUE: &str = "value.m68080.splat-byte";
 pub(super) fn splat_byte_value(
     owner: &ScopedOwner,
 ) -> Result<ValueProgramDescriptor, OpcpuCodecError> {

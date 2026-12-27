@@ -702,6 +702,77 @@ impl M68080CpuHandler {
         Ok(vea)
     }
 
+    fn encode_current_fpu_multiple(
+        &self,
+        mnemonic: &str,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> Option<EncodeResult<Vec<u8>>> {
+        let upper = mnemonic.to_ascii_uppercase();
+        let (base, suffix) = upper.rsplit_once('.').unwrap_or((&upper, ""));
+        let store = match base {
+            "FLOADM" => false,
+            "FSTOREM" => true,
+            _ => return None,
+        };
+        if suffix != "D" {
+            return Some(EncodeResult::error("FLOADM/FSTOREM require .D"));
+        }
+        let [first, second, third] = operands else {
+            return Some(EncodeResult::error(
+                "FLOADM/FSTOREM require EA, FP start register and immediate repeat",
+            ));
+        };
+        let (ea, fp, repeat) = if store {
+            (third, first, second)
+        } else {
+            (first, second, third)
+        };
+        let Some(code) = Self::current_fpu_register_code(fp) else {
+            return Some(EncodeResult::error("FLOADM/FSTOREM require FP0-FP31"));
+        };
+        let Operand::Immediate { expr, .. } = repeat else {
+            return Some(EncodeResult::error(
+                "FLOADM/FSTOREM require an immediate repeat field 0-31",
+            ));
+        };
+        let count = match M68KFamilyHandler::eval_expr(expr, ctx) {
+            Ok(value) if (0..=31).contains(&value) => value as u16,
+            _ => {
+                return Some(EncodeResult::error(
+                    "FLOADM/FSTOREM repeat must be 0-31 (1-32 registers)",
+                ))
+            }
+        };
+        if !matches!(
+            ea,
+            Operand::AddressIndirect { .. }
+                | Operand::AddressPostincrement { .. }
+                | Operand::AddressPredecrement { .. }
+        ) {
+            return Some(EncodeResult::error(
+                "FLOADM/FSTOREM currently require an ordinary indirect memory operand",
+            ));
+        }
+        let vea = match self.encode_current_fpu_ea(ea, 2, store, ctx) {
+            Ok(vea) => vea,
+            Err(err) => return Some(err),
+        };
+        let mut bytes = Vec::new();
+        let word = ((code & 15) << 12) | ((count & 15) << 8) | if store { 0x46 } else { 0x45 };
+        Self::emit_apollo_two_word_instruction(
+            &mut bytes,
+            6,
+            0,
+            code >> 4,
+            count >> 4,
+            vea.ea_bits,
+            word,
+            &vea.extension,
+        );
+        Some(EncodeResult::ok(bytes))
+    }
+
     fn encode_current_fpu_transfer(
         &self,
         mnemonic: &str,
@@ -896,6 +967,9 @@ impl M68080CpuHandler {
     ) -> EncodeResult<Vec<u8>> {
         if display_name.eq_ignore_ascii_case("FSAVE") {
             return EncodeResult::error("FSAVE is not supported on the current m68080 target");
+        }
+        if let Some(result) = self.encode_current_fpu_multiple(mnemonic, operands, ctx) {
+            return result;
         }
         if let Some(result) = self.encode_current_fpu_transfer(mnemonic, operands, ctx) {
             return result;

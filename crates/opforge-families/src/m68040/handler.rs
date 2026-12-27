@@ -354,7 +354,9 @@ impl CpuHandler for M68040CpuHandler {
 
             if matches!(
                 parsed.kind,
-                FpuMnemonicKind::Fload
+                FpuMnemonicKind::Floadm
+                    | FpuMnemonicKind::Fstorem
+                    | FpuMnemonicKind::Fload
                     | FpuMnemonicKind::Fstore
                     | FpuMnemonicKind::Floadi
                     | FpuMnemonicKind::Fstorei

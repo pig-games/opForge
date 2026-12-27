@@ -237,6 +237,8 @@ pub enum M68080MnemonicKind {
 pub enum FpuMnemonicKind {
     Fnop,
     Fmove,
+    Floadm,
+    Fstorem,
     Fload,
     Fstore,
     Floadi,
@@ -925,6 +927,8 @@ fn fpu_base_kind(base: &str) -> Option<FpuMnemonicKind> {
     match base {
         "FNOP" => Some(FpuMnemonicKind::Fnop),
         "FMOVE" => Some(FpuMnemonicKind::Fmove),
+        "FLOADM" => Some(FpuMnemonicKind::Floadm),
+        "FSTOREM" => Some(FpuMnemonicKind::Fstorem),
         "FLOAD" => Some(FpuMnemonicKind::Fload),
         "FSTORE" => Some(FpuMnemonicKind::Fstore),
         "FLOADI" => Some(FpuMnemonicKind::Floadi),

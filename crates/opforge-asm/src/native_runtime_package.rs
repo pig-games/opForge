@@ -1691,6 +1691,7 @@ fn value_triple_immediate(shape: &str, recipe: &CandidateRecipe) -> Option<u8> {
     let operand = match shape {
         "immediate_register_register" => 0,
         "register_immediate_direct" => 1,
+        "direct_register_immediate" => 2,
         _ => return None,
     };
     let CandidateRecipe::SemanticSequence { stages } = recipe else {
@@ -1720,12 +1721,13 @@ fn value_triple_immediate(shape: &str, recipe: &CandidateRecipe) -> Option<u8> {
     let registers = if operand == 0 {
         has_register(1) && has_register(2)
     } else {
-        has_register(0)
+        let (reg, ea) = if operand == 1 { (0, 2) } else { (1, 0) };
+        has_register(reg)
             && inputs.iter().any(|input| {
                 matches!(
                     input,
-                    Projection::IndirectRegister { operand: 2, .. }
-                        | Projection::UpdatedIndirectRegister { operand: 2, .. }
+                    Projection::IndirectRegister { operand, .. }
+                        | Projection::UpdatedIndirectRegister { operand, .. } if *operand == ea
                 )
             })
     };

@@ -5125,6 +5125,43 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_fpu_multiple_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("FSTOREM.D FP18,#2,(A2)+", &[0xfc, 0x9a, 0x22, 0x46]),
+        ("FLOADM.D (A2)+,FP1,#2", &[0xfc, 0x1a, 0x12, 0x45]),
+        ("FSTOREM.D FP0,#31,(A2)+", &[0xfc, 0x5a, 0x0f, 0x46]),
+        ("FLOADM.D (A2)+,FP0,#31", &[0xfc, 0x5a, 0x0f, 0x45]),
+        ("FSTOREM.D FP31,#1,(A0)", &[0xfc, 0x90, 0xf1, 0x46]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "FLOADM.D (A0),FP1,#32",
+            "FSTOREM.D FP0,#-1,(A0)",
+            "FSTOREM.D FP0,D0,(A0)",
+            "FLOADM.S (A0),FP1,#1",
+            "FLOADM.D (A0),V1,#1",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn m68080_current_fload_fstore_words() {
     let cases: &[(&str, &[u8])] = &[
         ("FLOAD.S (A0)+,FP16", &[0xfc, 0x98, 0x00, 0x21]),

@@ -1156,6 +1156,7 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .iter()
             .flat_map(|mnemonic| [format!("{mnemonic}.B"), format!("{mnemonic}.W")]),
     );
+    mnemonics.extend(["FLOADM.D", "FSTOREM.D"].map(str::to_string));
     for base in ["FLOAD", "FSTORE"] {
         mnemonics.extend(
             DIRECT_FPU_SIZES
@@ -1291,6 +1292,7 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
         ]
         .map(str::to_string),
     );
+    forms.extend(["FLOADM.D", "FSTOREM.D"].map(str::to_string));
     for base in ["FLOAD", "FSTORE"] {
         forms.extend(
             DIRECT_FPU_SIZES
@@ -1633,7 +1635,8 @@ pub fn legacy_rejection_mode_selectors(cpu_id: &str) -> Vec<ModeSelectorDescript
 
 pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
-    Ok(vec![
+    let mut programs = direct_fpu::repeat_value_programs(&owner)?;
+    programs.extend([
         branches::alignment(&owner)?,
         ValueProgramDescriptor {
             owner: owner.clone(),
@@ -1671,7 +1674,8 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
                 &[ValueConstraint::InclusiveRange { min: 0, max: 4095 }],
             )?,
         },
-    ])
+    ]);
+    Ok(programs)
 }
 
 /// Select the first package-owned 68080 integer-extension slice.

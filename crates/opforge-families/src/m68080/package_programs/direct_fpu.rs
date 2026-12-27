@@ -4,10 +4,11 @@
 //! Portable encoders for the Apollo coprocessor-ID-6 FPU forms.
 
 use package::{
-    compile_encoding_program, compile_fixup_program, EncodingEndian, EncodingFieldSpec,
-    EncodingStep, FixupBase, FixupEncodingStep, FixupRange, ModeSelectorDescriptor,
-    OpcpuCodecError, PortableRelocationKind, SemanticProgramDescriptor, SemanticProgramKind,
-    UnresolvedValuePolicy, MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX,
+    compile_encoding_program, compile_fixup_program, compile_value_program, EncodingEndian,
+    EncodingFieldSpec, EncodingStep, FixupBase, FixupEncodingStep, FixupRange,
+    ModeSelectorDescriptor, OpcpuCodecError, PortableRelocationKind, SemanticProgramDescriptor,
+    SemanticProgramKind, UnresolvedValuePolicy, ValueConstraint, ValueProgramDescriptor,
+    ValueProgramSource, MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX,
     MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX,
     MODE_SELECTOR_PLAN_INDIRECT_TUPLE_QUALIFIED_REGISTER_PREFIX,
     MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX,
@@ -15,10 +16,11 @@ use package::{
     MODE_SELECTOR_PLAN_LITERAL_PREFIX, MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR,
     MODE_SELECTOR_PLAN_MEMBER_PREFIX, MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX,
     MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX, MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX,
-    MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR, MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX,
+    MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR,
+    MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX, MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX,
     MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX, MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR,
     MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
-    MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX,
+    MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX, VALUE_VM_OPCODE_VERSION_V1,
 };
 use types::hierarchy::ScopedOwner;
 
@@ -349,6 +351,7 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
         }
     }
     selectors.extend(transfer_selectors(owner));
+    selectors.extend(multiple_selectors(owner));
     selectors
 }
 
@@ -475,6 +478,66 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         add(direct, &matches, mode, &input, &extension);
                     }
                 }
+            }
+        }
+    }
+    selectors
+}
+
+const REPEAT_HIGH: &str = "value.m68080.fpu-repeat-high";
+const REPEAT_LOW: &str = "value.m68080.fpu-repeat-low";
+
+pub(super) fn repeat_value_programs(
+    owner: &ScopedOwner,
+) -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> {
+    [(REPEAT_HIGH, 4, 1), (REPEAT_LOW, 0, 4)]
+        .into_iter()
+        .map(|(id, lsb, bits)| {
+            Ok(ValueProgramDescriptor {
+                owner: owner.clone(),
+                id: id.to_string(),
+                opcode_version: VALUE_VM_OPCODE_VERSION_V1,
+                program: compile_value_program(
+                    ValueProgramSource::Input(0),
+                    &[
+                        ValueConstraint::InclusiveRange { min: 0, max: 31 },
+                        ValueConstraint::ExtractBits { lsb, bits },
+                    ],
+                )?,
+            })
+        })
+        .collect()
+}
+
+fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
+    let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
+    let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
+    let value = MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX;
+    let mut selectors = Vec::new();
+    for (mnemonic, opcode, shape, ea, fp, repeat) in [
+        ("FLOADM.D", 0x45, "direct_register_immediate", 0, 1, 2),
+        ("FSTOREM.D", 0x46, "register_immediate_direct", 2, 0, 1),
+    ] {
+        for class in [2, crate::m68080::CURRENT_FP_HIGH_CLASS] {
+            let register = format!("reg{fp}.class{class}");
+            let high = format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
+            let low = format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
+            let count_high = format!("{value}{REPEAT_HIGH}:expr{repeat}");
+            let count_low = format!("{value}{REPEAT_LOW}:expr{repeat}");
+            for (prefix, mode) in [
+                (MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX, 0x10),
+                (MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX, 0x18),
+                (
+                    MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
+                    0x20,
+                ),
+            ] {
+                let address = format!("{prefix}{ea}.class1");
+                selectors.push(ModeSelectorDescriptor {
+                    owner:owner.clone(), mnemonic: mnemonic.to_string(),shape_key:shape.to_string(),mode_key:"semantic".to_string(),
+                    operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{address},{register},{count_high};encode:{PARAM_DIRECT_FPU_FIRST}{sep}{literal}{},{high},{count_high},{address};encode:{PARAM_DIRECT_FPU_SECOND}{sep}{literal}{opcode},{low},{count_low}",DIRECT_FPU_FIRST_WORD|mode),
+                    priority:100+class,unstable_widen:false,width_rank:0,
+                });
             }
         }
     }

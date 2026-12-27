@@ -1,4 +1,4 @@
-opForge Assembler v1.0.0-beta.1 | full-runtime | bundled
+opForge Assembler v0.9.7
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
 ----                                1  ; Motorola 68080 full supported AMMX matrix for the current opForge slice
@@ -9,93 +9,67 @@ ADDR    BYTES                    LINE  SOURCE
 ----                                6          .apollo on
 ----                                7  
 ----                                8  start
-1000    FE 10 08 01                 9          LOAD (A0),E0
-1004    FE 17 0A 01                10          LOAD (A7),E2
-1008    FF 3C 01 01 12 34          11          LOAD.W #$1234,D1
-100E    FE 28 0B 01 00 06          12          LOAD 6(A0),E3
-1014    FF 29 0C 01 00 04          13          LOAD 4(B1),E4
-101A    FE 32 0D 01 30 00          14          LOAD 0(A2,D3.W),E5
-1020    FF 33 0E 01 40 06          15          LOAD 6(B3,D4.W),E6
-1026    FE 3A 0F 01 00 D0          16          LOAD ammxTarget(PC),E7
-102C    FE 7B 00 01 50 00          17          LOAD 0(PC,D5.W),E8
-1032    FE 78 01 01 12 34          18          LOAD $1234.W,E9
-1038    FE 79 02 01 00 12 34 56    19          LOAD $00123456.L,E10
-1040    FF AA 30 04 00 04          20          STORE E11,4(B2)
-1046    FE B0 40 04 10 00          21          STORE E12,0(A0,D1.W)
-104C    FE B8 50 04 43 21          22          STORE E13,$4321.W
-----                               23  
-1052    FE 08 9A 10                24          PADD.B E0,E1,E2
-1056    FE 0C DE 11                25          PADD.W E4,E5,E6
-105A    FF C0 12 12                26          PSUB.B E8,E9,E10
-105E    FF C4 56 13                27          PSUB.W E12,E13,E14
-1062    FE 00 12 30                28          PMINSB D0,D1,D2
-1066    FE 00 12 31                29          PMINSW D0,D1,D2
-106A    FE 00 12 32                30          PMINUB D0,D1,D2
-106E    FE 00 12 33                31          PMINUW D0,D1,D2
-1072    FE 00 12 34                32          PMAXSB D0,D1,D2
-1076    FE 00 12 35                33          PMAXSW D0,D1,D2
-107A    FE 00 12 36                34          PMAXUB D0,D1,D2
-107E    FE 00 12 37                35          PMAXUW D0,D1,D2
-1082    FE 00 12 38                36          LSLQ D0,D1,D2
-1086    FE 00 12 39                37          LSRQ D0,D1,D2
-108A    FE 10 01 05                38          STOREM D0,D1,(A0)
-108E    FE 10 01 25                39          STOREILM D0,D1,(A0)
-1092    FE 10 03 26                40          STOREM3 D0,#3,(A0)
-1096    FE 30 20 3E 98 60          41          TEX8.512 (A0,(A1,A2)),D0
-109C    FE 30 21 3E 9A 51          42          TEX16.256 (A0,(A1,A2)),D1
-10A2    FE 30 22 3E 9E 82          43          TEX24.64 (A0,(A1,A2))*D0,D2
-10A8    FE 30 24 3E 90 30          44          TEX.B (A0,A1*D3,A2),D4
-----                               45
-10AE    FE 0A 01 07                46          PACK3216 D0,D1,E2
-10B2    FF 02 23 07                47          PACK3216 D2,D3,E10
-----                               48
-10B6    FE 3F 9E 00 32 10 AB 78    49          VPERM #$3210AB78,D0,E1,E6
-10BE    FF FF 12 00 76 54 32 10    50          VPERM #$76543210,E8,E9,E10
-10C6    FE 28 34 3E 10 02          51          TEX (A0,A2,A1*D3),D4
-10CC    FE 28 34 3F 10 02          52          REX D4,(A0,A2,A1*D3)
-10D2    FE 2F 21 3E 60 05          53          TEX (A7,A5,A6*D2),D1
-10D8    FE 2A 67 3F 30 00          54          REX D7,(A2,A0,A3*D6)
-----                               55
-10DE    F6 19 00 00 20 00          56          MOVE16 ($2000).L,(A1)
-10E4    0E D0 54 11                57          MOVE16.AMMX (A0),(A1)
-10E8    0E D2 C4 13                58          MOVE16.BM (A2),(A3)
-10EC    0E D4 D4 15                59          MOVE16.WM (A4),(A5)
-10F0    04 D6 1C 17                60          MOV16COUNT (A6),(A7),D3
-10F4    0C D1 3C 10                61          MOV16COUNT.WM (A1),(A0),D7
-----                               62
-----                               63  ammxTarget
-10F8    00                         64          .byte 0
-----                               65
-----                               66          .end
+1000    FE 10 03 03                 9          VLOADM (A0),V0,#3
+1004    FE 9F 03 03                10          VLOADM (A7)+,V16,#3
+1008    FE 9A F1 02                11          DATALDM (A2)+,D31,#1
+100C    FE 9B F1 00                12          DATASTM D31,#1,(A3)+
+1010    FF 41 4F 01                13          SPLATB D17,V31
+1014    FE 50 C0 01                14          SPLATW (A0),V16
+1018    FE 08 81 01                15          SPLATL D8,V1
+101C    FE 00 12 08                16          VAND V0,V1,V2
+1020    FE 04 56 09                17          VOR V4,V5,V6
+1024    FE 00 12 10                18          VADD.B V0,V1,V2
+1028    FE 04 56 15                19          VADDUS.W V4,V5,V6
+102C    FE 08 9A 12                20          VSUB.B V8,V9,V10
+1030    FE 0C DE 17                21          VSUBUS.W V12,V13,V14
+1034    FF 8F 08 0D                22          BSEL V31,V16,V8
+1038    FE 00 12 0E                23          C2P V0,V1,V2
+103C    FF 8F 08 0F                24          P2C V31,V16,V8
+1040    FE D2 1E 22                25          MERGEB (A2),V17,V30
+1044    FF 0F 20 23                26          MERGEW V31,V2,V0
+1048    FE 00 24 24                27          MERGEL V0,V2,V4
+104C    FF 40 1E 20                28          UNPACKPIX V16,V1,V30
+1050    FE 00 12 21                29          UNPACKBUSW V0,V1,V2
+1054    FE DA 0F 06                30          PACKUSWB V16,V31,(A2)+
+1058    FE A0 F0 07                31          PACKPIX V31,V0,-(A0)
+105C    FF 0F 12 30                32          VLSR1 V31,V2
+1060    FE 52 10 31                33          VLSL1 (A2),V16
+1064    FE 52 31 04                34          STOREMASK V3,D17,(A2)
+1068    FE 9A F1 05                35          VSTOREM V31,#1,(A2)+
+106C    FE 28 34 3E 10 02          36          TEX (A0,A2,A1*D3),D4
+1072    FE 28 34 3F 10 02          37          REX D4,(A0,A2,A1*D3)
+1078    FE 2F 21 3E 60 05          38          TEX (A7,A5,A6*D2),D1
+107E    FE 2A 67 3F 30 00          39          REX D7,(A2,A0,A3*D6)
+1084    F6 19 00 00 20 00          40          MOVE16 ($2000).L,(A1)
+108A    0E D0 54 11                41          VMOVE16 (A0),(A1)
+108E    0E D2 C4 13                42          VMOVE16.BM (A2),(A3)
+1092    0E D4 D4 15                43          VMOVE16.WM (A4),(A5)
+1096    04 D6 1C 17                44          VMOVE16C (A6),(A7),D3
+109A    0C D1 3C 10                45          VMOVE16C.WM (A1),(A0),D7
+----                               46
+----                               47          .end
 
-Lines: 66  Errors: 0  Warnings: 0
+Lines: 47  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-_68080_ammx_addressing_matrix.ammxTarget  10F8      prv  lbl
 _68080_ammx_addressing_matrix.start  1000      prv  lbl 
 
-Total memory is 249 bytes
+Total memory is 158 bytes
 
 GENERATED OUTPUT
 
 ADDR    BYTES
 ------  -----------------------
-1000    FE 10 08 01 FE 17 0A 01 FF 3C 01 01 12 34 FE 28
-1010    0B 01 00 06 FF 29 0C 01 00 04 FE 32 0D 01 30 00
-1020    FF 33 0E 01 40 06 FE 3A 0F 01 00 D0 FE 7B 00 01
-1030    50 00 FE 78 01 01 12 34 FE 79 02 01 00 12 34 56
-1040    FF AA 30 04 00 04 FE B0 40 04 10 00 FE B8 50 04
-1050    43 21 FE 08 9A 10 FE 0C DE 11 FF C0 12 12 FF C4
-1060    56 13 FE 00 12 30 FE 00 12 31 FE 00 12 32 FE 00
-1070    12 33 FE 00 12 34 FE 00 12 35 FE 00 12 36 FE 00
-1080    12 37 FE 00 12 38 FE 00 12 39 FE 10 01 05 FE 10
-1090    01 25 FE 10 03 26 FE 30 20 3E 98 60 FE 30 21 3E
-10A0    9A 51 FE 30 22 3E 9E 82 FE 30 24 3E 90 30 FE 0A
-10B0    01 07 FF 02 23 07 FE 3F 9E 00 32 10 AB 78 FF FF
-10C0    12 00 76 54 32 10 FE 28 34 3E 10 02 FE 28 34 3F
-10D0    10 02 FE 2F 21 3E 60 05 FE 2A 67 3F 30 00 F6 19
-10E0    00 00 20 00 0E D0 54 11 0E D2 C4 13 0E D4 D4 15
-10F0    04 D6 1C 17 0C D1 3C 10 00
+1000    FE 10 03 03 FE 9F 03 03 FE 9A F1 02 FE 9B F1 00
+1010    FF 41 4F 01 FE 50 C0 01 FE 08 81 01 FE 00 12 08
+1020    FE 04 56 09 FE 00 12 10 FE 04 56 15 FE 08 9A 12
+1030    FE 0C DE 17 FF 8F 08 0D FE 00 12 0E FF 8F 08 0F
+1040    FE D2 1E 22 FF 0F 20 23 FE 00 24 24 FF 40 1E 20
+1050    FE 00 12 21 FE DA 0F 06 FE A0 F0 07 FF 0F 12 30
+1060    FE 52 10 31 FE 52 31 04 FE 9A F1 05 FE 28 34 3E
+1070    10 02 FE 28 34 3F 10 02 FE 2F 21 3E 60 05 FE 2A
+1080    67 3F 30 00 F6 19 00 00 20 00 0E D0 54 11 0E D2
+1090    C4 13 0E D4 D4 15 04 D6 1C 17 0C D1 3C 10

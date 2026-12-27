@@ -5125,13 +5125,35 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_behavioral_probes_build_hunk() {
+    for name in ["fp_transfer_roundtrip", "fp_mul_high", "fp_storem_wrap"] {
+        let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));
+        let content = fs::read_to_string(&source).expect("behavioral source");
+        let lines: Vec<_> = content.lines().collect();
+        let assembler = run_passes(&lines);
+        let output = assembler
+            .root_metadata
+            .linker_outputs
+            .first()
+            .expect("Hunk output");
+        let bytes = build_linker_output_payload(output, assembler.sections())
+            .expect("relocatable Hunk payload");
+        assert_eq!(&bytes[..4], &[0, 0, 3, 0xf3], "{name}");
+        assert!(
+            bytes.windows(4).any(|word| word == [0, 0, 3, 0xf2]),
+            "{name} missing HUNK_END"
+        );
+    }
+}
+
+#[test]
 fn m68080_current_fpu_multiple_words() {
     let cases: &[(&str, &[u8])] = &[
-        ("FSTOREM.D FP18,#2,(A2)+", &[0xfc, 0x9a, 0x22, 0x46]),
-        ("FLOADM.D (A2)+,FP1,#2", &[0xfc, 0x1a, 0x12, 0x45]),
-        ("FSTOREM.D FP0,#31,(A2)+", &[0xfc, 0x5a, 0x0f, 0x46]),
-        ("FLOADM.D (A2)+,FP0,#31", &[0xfc, 0x5a, 0x0f, 0x45]),
-        ("FSTOREM.D FP31,#1,(A0)", &[0xfc, 0x90, 0xf1, 0x46]),
+        ("    FSTOREM.D FP18,#2,(A2)+", &[0xfc, 0x9a, 0x22, 0x46]),
+        ("    FLOADM.D (A2)+,FP1,#2", &[0xfc, 0x1a, 0x12, 0x45]),
+        ("    FSTOREM.D FP0,#31,(A2)+", &[0xfc, 0x5a, 0x0f, 0x46]),
+        ("    FLOADM.D (A2)+,FP0,#31", &[0xfc, 0x5a, 0x0f, 0x45]),
+        ("    FSTOREM.D FP31,#1,(A0)", &[0xfc, 0x90, 0xf1, 0x46]),
     ];
     for lockstep in [false, true] {
         for (line, wanted) in cases {
@@ -5145,11 +5167,11 @@ fn m68080_current_fpu_multiple_words() {
             );
         }
         for line in [
-            "FLOADM.D (A0),FP1,#32",
-            "FSTOREM.D FP0,#-1,(A0)",
-            "FSTOREM.D FP0,D0,(A0)",
-            "FLOADM.S (A0),FP1,#1",
-            "FLOADM.D (A0),V1,#1",
+            "    FLOADM.D (A0),FP1,#32",
+            "    FSTOREM.D FP0,#-1,(A0)",
+            "    FSTOREM.D FP0,D0,(A0)",
+            "    FLOADM.S (A0),FP1,#1",
+            "    FLOADM.D (A0),V1,#1",
         ] {
             let (entries, diagnostics) =
                 assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
@@ -5164,16 +5186,19 @@ fn m68080_current_fpu_multiple_words() {
 #[test]
 fn m68080_current_fload_fstore_words() {
     let cases: &[(&str, &[u8])] = &[
-        ("FLOAD.S (A0)+,FP16", &[0xfc, 0x98, 0x00, 0x21]),
-        ("FSTORE.S FP24,(A1)+", &[0xfc, 0x99, 0x80, 0x22]),
-        ("FLOAD.D (A2)+,FP18", &[0xfc, 0x9a, 0x20, 0x41]),
-        ("FSTORE.D FP20,(A2)", &[0xfc, 0x92, 0x40, 0x42]),
-        ("FSTORE.L FP18,D1", &[0xfc, 0x81, 0x20, 0x02]),
-        ("FLOAD.L D3,FP7", &[0xfc, 0x03, 0x70, 0x01]),
-        ("FLOAD.L #42,FP0", &[0xfc, 0x3c, 0x00, 0x01, 0, 0, 0, 42]),
-        ("FLOAD.D 8(A2),FP31", &[0xfc, 0xaa, 0xf0, 0x41, 0, 8]),
+        ("    FLOAD.S (A0)+,FP16", &[0xfc, 0x98, 0x00, 0x21]),
+        ("    FSTORE.S FP24,(A1)+", &[0xfc, 0x99, 0x80, 0x22]),
+        ("    FLOAD.D (A2)+,FP18", &[0xfc, 0x9a, 0x20, 0x41]),
+        ("    FSTORE.D FP20,(A2)", &[0xfc, 0x92, 0x40, 0x42]),
+        ("    FSTORE.L FP18,D1", &[0xfc, 0x81, 0x20, 0x02]),
+        ("    FLOAD.L D3,FP7", &[0xfc, 0x03, 0x70, 0x01]),
         (
-            "FSTORE.S FP15,($1234).W",
+            "    FLOAD.L #42,FP0",
+            &[0xfc, 0x3c, 0x00, 0x01, 0, 0, 0, 42],
+        ),
+        ("    FLOAD.D 8(A2),FP31", &[0xfc, 0xaa, 0xf0, 0x41, 0, 8]),
+        (
+            "    FSTORE.S FP15,$1234.W",
             &[0xfc, 0x38, 0xf0, 0x22, 0x12, 0x34],
         ),
     ];
@@ -5189,13 +5214,13 @@ fn m68080_current_fload_fstore_words() {
             );
         }
         for line in [
-            "FLOAD.D D0,FP16",
-            "FSTORE.D FP1,D7",
-            "FLOAD.S (B0),FP1",
-            "FLOAD.S D8,FP1",
-            "FSTORE.L FP1,#3",
-            "FLOAD.L (A0),E0",
-            "FLOAD (A0),FP1",
+            "    FLOAD.D D0,FP16",
+            "    FSTORE.D FP1,D7",
+            "    FLOAD.S (B0),FP1",
+            "    FLOAD.S D8,FP1",
+            "    FSTORE.L FP1,#3",
+            "    FLOAD.L (A0),E0",
+            "    FLOAD (A0),FP1",
         ] {
             let (entries, diagnostics) =
                 assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
@@ -5205,7 +5230,7 @@ fn m68080_current_fload_fstore_words() {
             );
         }
         let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-            &[".cpu 68020", ".fpu 68881", "FLOAD.D (A0),FP0"],
+            &[".cpu 68020", ".fpu 68881", "    FLOAD.D (A0),FP0"],
             lockstep,
         )
         .unwrap();

@@ -1,0 +1,29 @@
+# Current 68080 hardware behavioral probes
+
+These are **execution tests**, not opcode or emulator qualification. The expected
+values are independently chosen IEEE-754 bit patterns, not results from an
+assembler, an emulator, or the new CPU instructions themselves.
+
+Target under qualification: the exact UniCorn revision 12991 image and matching
+ApolloOS configuration. Run only on a confirmed target, in an isolated CLI
+session, one executable at a time. Never interpret a completed upload, emulator
+result, launch, or timeout as a hardware pass.
+
+| Probe | Independent checks |
+| --- | --- |
+| `fp_transfer_roundtrip` | FP15/FP31 isolation; exact 64-bit bits; +8 postincrement; surrounding canaries |
+| `fp_mul_high` | FP8 × FP16 → FP24, 2 × 3 = 6; expected nonzero FPU flags; output and canaries |
+| `fp_storem_wrap` | Two 64-bit registers FP31 and FP0, in that order; pointer advance +16; surrounding canaries |
+
+Assemble each fixture with the exact candidate opForge, then transfer the resulting
+Hunk executable to a unique scratch directory. All fixtures declare their own
+Hunk output. Record the assembler revision, executable SHA-256, exact core and OS,
+and verify the transferred bytes before execution. Before running any instruction
+probe, verify the transport with an independent short command and a deterministic
+8 KiB put/get byte comparison. A success is the exact line `PASS <fixture-name>`
+and guest return code 0. `FAIL <fixture-name>`, a nonzero return code, a missing
+receipt, wrong core, or incomplete capture is not a pass. Stop on the first failure
+or incomplete result. Do not retry an uncertain execution blindly.
+
+No hardware execution or hardware validation is implied by a host assembly test.
+Do not execute the probes against an older core with different opcode definitions.

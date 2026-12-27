@@ -4142,10 +4142,8 @@ fn m68080_moviw_accepts_high_bit_word_patterns() {
 }
 
 #[test]
-fn m68080_ammx_full_extension_matrix() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+fn m68080_ammx_full_extension_matrix_legacy_forms_are_rejected() {
+    let instructions = [
         "    LOAD (A0),E0",
         "    LOADI (A0),D1",
         "    STORE D0,(A1)",
@@ -4175,198 +4173,16 @@ fn m68080_ammx_full_extension_matrix() {
         "    PACKUSWB D0,D1,(A2)",
         "    UNPACK1632 D0,.pair(D2,D3)",
         "    VPERM #$3210AB78,D0,E1,E6",
-    ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("full m68080 AMMX family matrix should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x10, 0x08, 0x01, 0xFE, 0x10, 0x11, 0x01, 0xFE, 0x11, 0x00, 0x04, 0xFF, 0x11,
-            0x01, 0x04, 0xFE, 0x12, 0x01, 0x24, 0xFF, 0xD2, 0x01, 0x25, 0xFE, 0x08, 0x9A, 0x10,
-            0xFF, 0xC0, 0x12, 0x13, 0xFE, 0x00, 0x12, 0x18, 0xFE, 0x00, 0x12, 0x1A, 0xFE, 0x00,
-            0x12, 0x1B, 0xFE, 0x00, 0x12, 0x19, 0xFE, 0x00, 0x12, 0x08, 0xFE, 0x00, 0x12, 0x09,
-            0xFE, 0x00, 0x12, 0x0A, 0xFE, 0x00, 0x12, 0x0B, 0xFE, 0x00, 0x12, 0x29, 0xFE, 0x00,
-            0x12, 0x20, 0xFE, 0x00, 0x12, 0x22, 0xFE, 0x00, 0x12, 0x2C, 0xFE, 0x00, 0x12, 0x2E,
-            0xFE, 0x00, 0x12, 0x21, 0xFE, 0x00, 0x12, 0x23, 0xFE, 0x00, 0x12, 0x2D, 0xFE, 0x00,
-            0x12, 0x2F, 0xFE, 0x0A, 0x01, 0x07, 0xFE, 0x12, 0x01, 0x06, 0xFE, 0x00, 0x02, 0x1E,
-            0xFE, 0x3F, 0x9E, 0x00, 0x32, 0x10, 0xAB, 0x78,
-        ]
-    );
-
-    for line in [
-        "    LOADI (A0),D1",
         "    STOREI D0,(A1)",
-        "    PAND D0,D1,D2",
-        "    UNPACK1632 D0,.pair(D2,D3)",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
-        );
-        let message = message.expect("expected unsupported-cpu diagnostic for AMMX line");
-        assert!(
-            message.contains("m68080"),
-            "expected m68080-specific diagnostic for `{line}`: {message}"
-        );
-    }
-
-    let default_off_source = [".cpu 68080", "    PAND D0,D1,D2"];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&default_off_source, false)
-            .expect("m68080 AMMX slice should assemble without Apollo mode");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected default-off AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let default_off_loadi_source = [".cpu 68080", "    LOADI (A0),D1"];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&default_off_loadi_source, false)
-            .expect("m68080 LOADI should assemble without Apollo mode");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected default-off LOADI diagnostics: {diagnostics:?}"
-    );
-
-    let default_off_line_a_source = [".cpu 68080", "    MOVS.B D0,D1"];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&default_off_line_a_source, false)
-            .expect("m68080 line-A gating regression should produce diagnostics");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diag.contains("MOVS is Apollo-gated on m68080; enable .apollo on")),
-        "unexpected default-off line-A diagnostics in WI-1 regression: {diagnostics:?}"
-    );
-
-    let enabled_source = [".cpu 68080", "    .apollo on", "    PAND D0,D1,D2"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
-        .expect("Apollo-enabled m68080 AMMX forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected Apollo-enabled AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let alias_source = [".cpu 68080", "    .apollo on", "    PACKUSBW D0,D1,(A2)"];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&alias_source, false)
-        .expect("PACKUSBW alias should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected alias diagnostics: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xFE, 0x12, 0x01, 0x06]);
-
-    let invalid_shape = [".cpu 68080", "    .apollo on", "    PACKUSWB D0,D1,A2"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&invalid_shape, false)
-        .expect("assembly should complete with AMMX operand-shape diagnostics");
-    let shape = diagnostics
-        .iter()
-        .find(|diag| diag.contains("vector effective address"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX shape diagnostic: {diagnostics:?}"));
-    assert!(shape.contains("PACKUSWB"));
-    assert_eq!(
-        diagnostics
-            .iter()
-            .filter(|diag| diag.contains("vector effective address"))
-            .count(),
-        1,
-        "expected AMMX shape diagnostic to be deduplicated: {diagnostics:?}"
-    );
-
-    let invalid_even_pair = [
-        ".cpu 68080",
-        "    .apollo on",
+        "    PACKUSBW D0,D1,(A2)",
+        "    PACKUSWB D0,D1,A2",
         "    UNPACK1632 D0,.pair(D1,D2)",
-    ];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&invalid_even_pair, false)
-            .expect("assembly should complete with AMMX pair diagnostics");
-    let even_pair = diagnostics
-        .iter()
-        .find(|diag| diag.contains("must start at an even register"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX even-pair diagnostic: {diagnostics:?}"));
-    assert!(even_pair.contains("UNPACK1632"));
-
-    let invalid_consecutive_pair = [
-        ".cpu 68080",
-        "    .apollo on",
         "    UNPACK1632 D0,.pair(D2,D4)",
-    ];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&invalid_consecutive_pair, false)
-            .expect("assembly should complete with AMMX pair diagnostics");
-    let consecutive = diagnostics
-        .iter()
-        .find(|diag| diag.contains("must be consecutive"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX consecutive-pair diagnostic: {diagnostics:?}"));
-    assert!(consecutive.contains("UNPACK1632"));
-
-    let invalid_size = [".cpu 68080", "    .apollo on", "    LOADI.W (A0),D1"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&invalid_size, false)
-        .expect("assembly should complete with AMMX size diagnostics");
-    let size = diagnostics
-        .iter()
-        .find(|diag| diag.contains("does not accept a size suffix"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX size diagnostic: {diagnostics:?}"));
-    assert!(size.contains("LOADI"));
-
-    let selector_bytes_source = [
-        ".cpu 68080",
-        "    .apollo on",
-        "    LOADI (A0),D1",
+        "    LOADI.W (A0),D1",
         "    LOADI (A0),E7",
-        "    STOREI D0,(A1)",
         "    STOREI E8,(B1)",
-    ];
-    let (entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&selector_bytes_source, false)
-            .expect("selector-carrier AMMX LOADI/STOREI forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected selector-carrier diagnostics: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x10, 0x11, 0x01, 0xFE, 0x10, 0x1F, 0x01, 0xFE, 0x11, 0x01, 0x04, 0xFF, 0x91,
-            0x01, 0x04,
-        ]
-    );
-
-    for line in ["    LOADI (A0),A1", "    STOREI B0,(A1)"] {
-        let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-            &[".cpu 68080", "    .apollo on", line],
-            false,
-        )
-        .expect("assembly should complete with selector-register diagnostics");
-        let selector = diagnostics
-            .iter()
-            .find(|diag| diag.contains("selector register must be D0-D7 or E0-E23"))
-            .cloned()
-            .unwrap_or_else(|| {
-                panic!("missing selector-register diagnostic for `{line}`: {diagnostics:?}")
-            });
-        assert!(selector.contains("modulo 64 to D/A/B/E banks"));
-    }
-
-    let expanded_vea_source = [
-        ".cpu 68080",
-        "    .apollo on",
+        "    LOADI (A0),A1",
+        "    STOREI B0,(A1)",
         "    LOAD 6(A0),E0",
         "    LOAD 4(B1),E1",
         "    LOAD 0(A2,D3.W),E2",
@@ -4378,29 +4194,26 @@ fn m68080_ammx_full_extension_matrix() {
         "    STORE E8,4(B2)",
         "    STORE E9,0(A0,D1.W)",
         "    STORE E10,$4321.W",
-        "target:",
+        "    VPERM D0,E1,E6",
     ];
-    let (entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&expanded_vea_source, false)
-            .expect("expanded AMMX vector effective-address forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected expanded AMMX VEA diagnostics: {diagnostics:?}"
-    );
-    assert!(
-        !entries.is_empty(),
-        "expected emitted bytes for expanded AMMX vector effective-address forms"
-    );
-
-    let invalid_vperm = [".cpu 68080", "    .apollo on", "    VPERM D0,E1,E6"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&invalid_vperm, false)
-        .expect("assembly should complete with AMMX operand-shape diagnostics");
-    let vperm = diagnostics
-        .iter()
-        .find(|diag| diag.contains("expects four operands"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX VPERM diagnostic: {diagnostics:?}"));
-    assert!(vperm.contains("VPERM"));
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
+        );
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -4421,36 +4234,26 @@ fn m68080_package_preserves_apollo_transition_ammx_vea_and_diagnostic_parity() {
     );
 
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-        &[".cpu 68080", "    .apollo on", "    PACK3216 D2,D3,E10"],
+        &[".cpu 68080", "    .apollo on", "    PACKPIX V2,V3,(A0)"],
         false,
     )
-    .expect("PACK3216 E-bank destination should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected PACK3216 diagnostics: {diagnostics:?}"
-    );
+    .unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
         entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
-        [0xFF, 0x02, 0x23, 0x07]
+        [0xfe, 0x10, 0x23, 0x07]
     );
-
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
         &[".cpu 68080", "    .apollo on", "    PADD.B A0,E1,E2"],
         false,
     )
-    .expect("invalid PADD first operand should finish with diagnostics");
-    assert!(
-        diagnostics.iter().any(|diagnostic| diagnostic
-            .contains("AMMX PADD first operand must be a vector effective address")),
-        "unexpected PADD diagnostics: {diagnostics:?}"
-    );
+    .unwrap();
+    assert!(entries.is_empty() && !diagnostics.is_empty());
 }
 
 #[test]
-fn m68080_ammx_alias_and_saturated_arithmetic_slice() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+fn m68080_ammx_alias_and_saturated_arithmetic_slice_legacy_forms_are_rejected() {
+    let instructions = [
         "    PADDB D0,D1,D2",
         "    PADDW D0,D1,D2",
         "    PADDUSB D0,D1,D2",
@@ -4460,64 +4263,32 @@ fn m68080_ammx_alias_and_saturated_arithmetic_slice() {
         "    PSUBUSB D0,D1,D2",
         "    PSUBUSW D0,D1,D2",
         "    PAVGB D0,D1,D2",
+        "    PADDB.B D0,D1,D2",
+        "    PAVGB.B D0,D1,D2",
     ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 AMMX alias and saturated arithmetic slice should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected AMMX alias diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x00, 0x12, 0x10, 0xFE, 0x00, 0x12, 0x11, 0xFE, 0x00, 0x12, 0x14, 0xFE, 0x00,
-            0x12, 0x15, 0xFE, 0x00, 0x12, 0x12, 0xFE, 0x00, 0x12, 0x13, 0xFE, 0x00, 0x12, 0x16,
-            0xFE, 0x00, 0x12, 0x17, 0xFE, 0x00, 0x12, 0x0C,
-        ]
-    );
-
-    for line in [
-        "    PADDB D0,D1,D2",
-        "    PADDUSB D0,D1,D2",
-        "    PSUBUSB D0,D1,D2",
-        "    PAVGB D0,D1,D2",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
-        );
-        let message = message.expect("expected unsupported-cpu diagnostic for AMMX alias line");
-        assert!(message.contains("m68080"), "{message}");
-    }
-
-    for line in ["    PADDB.B D0,D1,D2", "    PAVGB.B D0,D1,D2"] {
-        let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-            &[".cpu 68080", "    .apollo on", line],
-            false,
-        )
-        .expect("assembly should complete with AMMX alias size diagnostics");
-        let message = diagnostics
-            .iter()
-            .find(|diag| diag.contains("does not accept a size suffix"))
-            .cloned()
-            .unwrap_or_else(|| panic!("missing AMMX alias size diagnostic: {diagnostics:?}"));
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
         assert!(
-            message.contains("does not accept a size suffix"),
-            "{message}"
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
         );
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
     }
 }
 
 #[test]
-fn m68080_ammx_fixed_opcode_compare_and_shift_slice() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+fn m68080_ammx_fixed_opcode_compare_and_shift_slice_legacy_forms_are_rejected() {
+    let instructions = [
         "    PMINSB D0,D1,D2",
         "    PMINSW D0,D1,D2",
         "    PMINUB D0,D1,D2",
@@ -4529,115 +4300,57 @@ fn m68080_ammx_fixed_opcode_compare_and_shift_slice() {
         "    LSLQ D0,D1,D2",
         "    LSRQ D0,D1,D2",
     ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 fixed-opcode AMMX compare and shift slice should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected WI-3 AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x00, 0x12, 0x30, 0xFE, 0x00, 0x12, 0x31, 0xFE, 0x00, 0x12, 0x32, 0xFE, 0x00,
-            0x12, 0x33, 0xFE, 0x00, 0x12, 0x34, 0xFE, 0x00, 0x12, 0x35, 0xFE, 0x00, 0x12, 0x36,
-            0xFE, 0x00, 0x12, 0x37, 0xFE, 0x00, 0x12, 0x38, 0xFE, 0x00, 0x12, 0x39,
-        ]
-    );
-
-    for line in [
-        "    PMINSB D0,D1,D2",
-        "    PMAXUW D0,D1,D2",
-        "    LSLQ D0,D1,D2",
-        "    LSRQ D0,D1,D2",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
         );
-        let message = message.expect("expected unsupported-cpu diagnostic for WI-3 AMMX line");
-        assert!(message.contains("m68080"), "{message}");
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
     }
 }
 
 #[test]
-fn m68080_ammx_pair_and_group_slice() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+fn m68080_ammx_pair_and_group_slice_legacy_forms_are_rejected() {
+    let instructions = [
         "    BFLYB D0,D1,.pair(D2,D3)",
         "    BFLYW D0,D1,.pair(D2,D3)",
         "    C2P D0,D2",
         "    MINTERM D0-D3,D4",
         "    TRANSHI D0-D3,.pair(D4,D5)",
         "    TRANSLO D0-D3,.pair(D4,D5)",
+        "    BFLYB D0,D1,.pair(D1,D2)",
+        "    TRANSHI D0-D3,.pair(D4,D6)",
+        "    MINTERM D1-D4,D4",
+        "    TRANSLO D0-D2,.pair(D4,D5)",
     ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 AMMX pair/group slice should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected WI-4 AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x00, 0x12, 0x1C, 0xFE, 0x00, 0x12, 0x1D, 0xFE, 0x00, 0x08, 0xA8, 0xFE, 0x00,
-            0x10, 0xAA, 0xFE, 0x00, 0x10, 0x02, 0xFE, 0x00, 0x10, 0x03,
-        ]
-    );
-
-    for line in [
-        "    BFLYB D0,D1,.pair(D2,D3)",
-        "    C2P D0,D2",
-        "    MINTERM D0-D3,D4",
-        "    TRANSHI D0-D3,.pair(D4,D5)",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
         );
-        let message = message.expect("expected unsupported-cpu diagnostic for WI-4 AMMX line");
-        assert!(message.contains("m68080"), "{message}");
-    }
-
-    for (line, expected) in [
-        (
-            "    BFLYB D0,D1,.pair(D1,D2)",
-            "destination pair must start at an even register",
-        ),
-        (
-            "    TRANSHI D0-D3,.pair(D4,D6)",
-            "destination pair must be consecutive",
-        ),
-        (
-            "    MINTERM D1-D4,D4",
-            "source group must start at a multiple-of-four register",
-        ),
-        (
-            "    TRANSLO D0-D2,.pair(D4,D5)",
-            "source group must cover four consecutive registers",
-        ),
-    ] {
-        let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-            &[".cpu 68080", "    .apollo on", line],
-            false,
-        )
-        .expect("assembly should complete with WI-4 shape diagnostics");
-        let message = diagnostics
-            .iter()
-            .find(|diag| diag.contains(expected))
-            .cloned()
-            .unwrap_or_else(|| panic!("missing WI-4 shape diagnostic: {diagnostics:?}"));
-        assert!(message.contains(expected), "{message}");
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
     }
 }
 
@@ -4726,87 +4439,33 @@ fn m68080_development_move16_forms() {
 
 #[test]
 fn m68080_ammx_special_memory_slice() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+    let retired = [
         "    STOREM D0,D1,(A2)",
         "    STOREILM D0,D1,(A2)",
         "    STOREM3 D0,#1,(A2)",
         "    STOREM3 D0,D2,(A0)",
-        "    TEX8.512 (A0,(A1,A2)),D0",
-        "    TEX16.256 (A0,(A1,A2)),D1",
-        "    TEX24.64 (A0,(A1,A2))*D0,D2",
-        "    TEX.B (A0,A1*D3,A2),D4",
+        "    STOREM3 D0,#4,(A0)",
+        "    STOREM3 D0,D4,(A0)",
     ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 AMMX special memory slice should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected WI-5 AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            // The PRM assigns distinct opcodes even when the operand fields coincide.
-            0xFE, 0x12, 0x01, 0x05, 0xFE, 0x12, 0x01, 0x25, 0xFE, 0x12, 0x01, 0x26, 0xFE, 0x10,
-            0x02, 0x26, 0xFE, 0x30, 0x20, 0x3E, 0x98, 0x60, 0xFE, 0x30, 0x21, 0x3E, 0x9A, 0x51,
-            0xFE, 0x30, 0x22, 0x3E, 0x9E, 0x82, 0xFE, 0x30, 0x24, 0x3E, 0x90, 0x30,
-        ]
-    );
-
-    for line in [
-        "    STOREM D0,D1,(A0)",
-        "    STOREM3 D0,#3,(A0)",
-        "    TEX8.512 (A0,(A1,A2)),D0",
-        "    TEX.B (A0,A1*D3,A2),D4",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
+    for line in retired {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], false).unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
         );
-        let message = message.expect("expected unsupported-cpu diagnostic for WI-5 AMMX line");
-        assert!(message.contains("m68080"), "{message}");
     }
-
-    for (line, expected) in [
-        (
-            "    STOREM3 D0,#4,(A0)",
-            "STOREM3 mode must be in range 0-3",
-        ),
-        (
-            "    STOREM3 D0,D4,(A0)",
-            "STOREM3 mode must be in range 0-3",
-        ),
-        (
-            "    TEX8.512 (A0,A1,A2),D0",
-            "TEX8.512 source must use (An,(Av,Au)) syntax",
-        ),
-        (
-            "    TEX24.64 (A0,(A1,A2))*D1,D0",
-            "TEX24.64 source must use (An,(Av,Au))*D0 syntax",
-        ),
-        (
-            "    TEX.B (A0,(A1,A2)),D0",
-            "TEX.B source must use (An,Av*Dm,Au) syntax",
-        ),
-    ] {
-        let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-            &[".cpu 68080", "    .apollo on", line],
-            false,
-        )
-        .expect("assembly should complete with WI-5 shape diagnostics");
-        let message = diagnostics
-            .iter()
-            .find(|diag| diag.contains(expected))
-            .cloned()
-            .unwrap_or_else(|| panic!("missing WI-5 shape diagnostic: {diagnostics:?}"));
-        assert!(message.contains(expected), "{message}");
-    }
+    let source = [
+        ".cpu 68080",
+        "    STOREMASK V3,D17,(A2)",
+        "    VSTOREM V31,#1,(A2)+",
+    ];
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false).unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        [0xfe, 0x52, 0x31, 0x04, 0xfe, 0x9a, 0xf1, 0x05]
+    );
 }
 
 #[test]
@@ -5856,51 +5515,49 @@ fn m68080_fpu_superseded_literal_forms_are_rejected() {
 }
 
 #[test]
-fn m68080_ammx_load_word_immediate_encodes() {
-    let source = [".cpu 68080", "    .apollo on", "    LOAD.W #$1234,D1"];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("AMMX LOAD.W immediate should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for AMMX LOAD.W immediate: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xFF, 0x3C, 0x01, 0x01, 0x12, 0x34]);
-
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-        &[".cpu 68080", "    .apollo on", "    LOAD #$1234,D1"],
-        false,
-    )
-    .expect("assembly should finish with AMMX LOAD immediate diagnostics");
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diag| diag.contains("requires .W size"))
-        .unwrap_or_else(|| panic!("missing LOAD.W size diagnostic: {diagnostics:?}"));
-    assert!(
-        diagnostic.contains("LOAD immediate source requires .W size"),
-        "{diagnostic}"
-    );
+fn m68080_ammx_load_word_immediate_legacy_forms_are_rejected() {
+    let instructions = ["    LOAD.W #$1234,D1", "    LOAD #$1234,D1"];
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
+        );
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
 }
 
 #[test]
-fn m68080_ammx_generic_immediate_vea_encodes() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
-        "    PADD.B #$1234,D1,D2",
-        "    PADD.W #$1234,D1,D2",
-    ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("AMMX generic immediate VEA forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for AMMX generic immediate VEA forms: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![0xFE, 0x3C, 0x12, 0x10, 0x12, 0x34, 0xFF, 0x3C, 0x12, 0x11, 0x12, 0x34,]
-    );
+fn m68080_ammx_generic_immediate_vea_legacy_forms_are_rejected() {
+    let instructions = ["    PADD.B #$1234,D1,D2", "    PADD.W #$1234,D1,D2"];
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
+        );
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -8603,80 +8260,6 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x07]),
                 (280, "    BRA.S+ $+130", vec![0x60, 0x01]),
                 (281, "    BNE.S+ $+132", vec![0x66, 0x03]),
-                (286, "    PAND D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x08]),
-                (287, "    PMUL88 E8,E9,E10", vec![0xFF, 0xC0, 0x12, 0x18]),
-                (288, "    PCMPGTW E0,D1,E2", vec![0xFE, 0x08, 0x1A, 0x2F]),
-                (289, "    PADD.B E0,E1,E2", vec![0xFE, 0x08, 0x9A, 0x10]),
-                (290, "    PSUB.W E8,E9,E10", vec![0xFF, 0xC0, 0x12, 0x13]),
-                (309, "    PADDB D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x10]),
-                (310, "    PADDUSB D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x14]),
-                (311, "    PSUBUSW D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x17]),
-                (312, "    PAVGB D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x0C]),
-                (313, "    PMINSB D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x30]),
-                (314, "    PMAXUW D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x37]),
-                (315, "    LSLQ D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x38]),
-                (316, "    LSRQ D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x39]),
-                (
-                    362,
-                    "    PADD.B #$1234,D1,D2",
-                    vec![0xFE, 0x3C, 0x12, 0x10, 0x12, 0x34],
-                ),
-                (
-                    363,
-                    "    PADD.W #$1234,D1,D2",
-                    vec![0xFF, 0x3C, 0x12, 0x11, 0x12, 0x34],
-                ),
-                (
-                    364,
-                    "    LOAD.W #$1234,D1",
-                    vec![0xFF, 0x3C, 0x01, 0x01, 0x12, 0x34],
-                ),
-                (
-                    317,
-                    "    BFLYB D0,D1,.pair(D2,D3)",
-                    vec![0xFE, 0x00, 0x12, 0x1C],
-                ),
-                (
-                    318,
-                    "    BFLYW E8,E9,.pair(E10,E11)",
-                    vec![0xFF, 0xC0, 0x12, 0x1D],
-                ),
-                (319, "    C2P D0,D2", vec![0xFE, 0x00, 0x08, 0xA8]),
-                (320, "    C2P E8,E10", vec![0xFF, 0x40, 0x08, 0xA8]),
-                (323, "    MINTERM D0-D3,D4", vec![0xFE, 0x00, 0x10, 0xAA]),
-                (324, "    MINTERM E8-E11,E12", vec![0xFF, 0x40, 0x10, 0xAA]),
-                (
-                    325,
-                    "    TRANSHI D0-D3,.pair(D4,D5)",
-                    vec![0xFE, 0x00, 0x10, 0x02],
-                ),
-                (
-                    326,
-                    "    TRANSLO E8-E11,.pair(E12,E13)",
-                    vec![0xFF, 0x40, 0x10, 0x03],
-                ),
-                (330, "    STOREM D0,D1,(A0)", vec![0xFE, 0x10, 0x01, 0x05]),
-                (331, "    STOREM E8,E9,(B0)", vec![0xFF, 0xD0, 0x01, 0x05]),
-                (332, "    STOREM3 D0,#3,(A0)", vec![0xFE, 0x10, 0x03, 0x26]),
-                (333, "    STOREM3 D0,D2,(A0)", vec![0xFE, 0x10, 0x02, 0x26]),
-                (367, "    LOAD (A0),E0", vec![0xFE, 0x10, 0x08, 0x01]),
-                (368, "    LOADI (A0),D1", vec![0xFE, 0x10, 0x11, 0x01]),
-                (369, "    STORE D0,(A1)", vec![0xFE, 0x11, 0x00, 0x04]),
-                (370, "    STOREI D0,(B1)", vec![0xFF, 0x11, 0x01, 0x04]),
-                (371, "    STOREC D0,D1,(A2)", vec![0xFE, 0x12, 0x01, 0x24]),
-                (372, "    STOREILM E8,E9,(B2)", vec![0xFF, 0xD2, 0x01, 0x25]),
-                (373, "    PACK3216 D0,D1,E2", vec![0xFE, 0x0A, 0x01, 0x07]),
-                (374, "    PACKUSWB D0,D1,(A2)", vec![0xFE, 0x12, 0x01, 0x06]),
-                (
-                    375,
-                    "    UNPACK1632 D0,.pair(D2,D3)",
-                    vec![0xFE, 0x00, 0x02, 0x1E],
-                ),
-                (
-                    382,
-                    "    VPERM #$3210AB78,D0,E1,E6",
-                    vec![0xFE, 0x3F, 0x9E, 0x00, 0x32, 0x10, 0xAB, 0x78],
-                ),
                 (
                     384,
                     "    TEX8.512 (A0,(A1,A2)),D0",
@@ -8705,6 +8288,14 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (341, "    MOVEA.L D0,B5", vec![0x1A, 0x40]),
                 (342, "    LEA 1(A0),B1", vec![0x43, 0x68, 0x00, 0x01]),
                 (343, "    LEA (B2),A3", vec![0x47, 0xCA]),
+                (500, "    VAND V0,V1,V2", vec![0xfe, 0x00, 0x12, 0x08]),
+                (501, "    VLOADM (A0)+,V0,#31", vec![0xfe, 0x58, 0x0f, 0x03]),
+                (
+                    502,
+                    "    STOREMASK V3,D17,(A2)",
+                    vec![0xfe, 0x52, 0x31, 0x04],
+                ),
+                (503, "    MERGEW V31,V2,V0", vec![0xff, 0x0f, 0x20, 0x23]),
             ] {
                 assert_eq!(
                     asm.process(line, line_number, 0, 2),
@@ -8739,6 +8330,44 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (350, "    MOVEA.L B0,B1"),
                 (365, "    LOAD #$1234,D1"),
                 (366, "    PADDB.B D0,D1,D2"),
+                (286, "    PAND D0,D1,D2"),
+                (287, "    PMUL88 E8,E9,E10"),
+                (288, "    PCMPGTW E0,D1,E2"),
+                (289, "    PADD.B E0,E1,E2"),
+                (290, "    PSUB.W E8,E9,E10"),
+                (309, "    PADDB D0,D1,D2"),
+                (310, "    PADDUSB D0,D1,D2"),
+                (311, "    PSUBUSW D0,D1,D2"),
+                (312, "    PAVGB D0,D1,D2"),
+                (313, "    PMINSB D0,D1,D2"),
+                (314, "    PMAXUW D0,D1,D2"),
+                (315, "    LSLQ D0,D1,D2"),
+                (316, "    LSRQ D0,D1,D2"),
+                (362, "    PADD.B #$1234,D1,D2"),
+                (363, "    PADD.W #$1234,D1,D2"),
+                (364, "    LOAD.W #$1234,D1"),
+                (317, "    BFLYB D0,D1,.pair(D2,D3)"),
+                (318, "    BFLYW E8,E9,.pair(E10,E11)"),
+                (319, "    C2P D0,D2"),
+                (320, "    C2P E8,E10"),
+                (323, "    MINTERM D0-D3,D4"),
+                (324, "    MINTERM E8-E11,E12"),
+                (325, "    TRANSHI D0-D3,.pair(D4,D5)"),
+                (326, "    TRANSLO E8-E11,.pair(E12,E13)"),
+                (330, "    STOREM D0,D1,(A0)"),
+                (331, "    STOREM E8,E9,(B0)"),
+                (332, "    STOREM3 D0,#3,(A0)"),
+                (333, "    STOREM3 D0,D2,(A0)"),
+                (367, "    LOAD (A0),E0"),
+                (368, "    LOADI (A0),D1"),
+                (369, "    STORE D0,(A1)"),
+                (370, "    STOREI D0,(B1)"),
+                (371, "    STOREC D0,D1,(A2)"),
+                (372, "    STOREILM E8,E9,(B2)"),
+                (373, "    PACK3216 D0,D1,E2"),
+                (374, "    PACKUSWB D0,D1,(A2)"),
+                (375, "    UNPACK1632 D0,.pair(D2,D3)"),
+                (382, "    VPERM #$3210AB78,D0,E1,E6"),
             ] {
                 assert_eq!(
                     asm.process(line, line_number, 0, 2),

@@ -6,61 +6,42 @@
         .apollo on
 
 start:
-        LOAD (A0),E0
-        LOAD (A7),E2
-        LOAD.W #$1234,D1
-        LOAD 6(A0),E3
-        LOAD 4(B1),E4
-        LOAD 0(A2,D3.W),E5
-        LOAD 6(B3,D4.W),E6
-        LOAD ammxTarget(PC),E7
-        LOAD 0(PC,D5.W),E8
-        LOAD $1234.W,E9
-        LOAD $00123456.L,E10
-        STORE E11,4(B2)
-        STORE E12,0(A0,D1.W)
-        STORE E13,$4321.W
-
-        PADD.B E0,E1,E2
-        PADD.W E4,E5,E6
-        PSUB.B E8,E9,E10
-        PSUB.W E12,E13,E14
-        PMINSB D0,D1,D2
-        PMINSW D0,D1,D2
-        PMINUB D0,D1,D2
-        PMINUW D0,D1,D2
-        PMAXSB D0,D1,D2
-        PMAXSW D0,D1,D2
-        PMAXUB D0,D1,D2
-        PMAXUW D0,D1,D2
-        LSLQ D0,D1,D2
-        LSRQ D0,D1,D2
-        STOREM D0,D1,(A0)
-        STOREILM D0,D1,(A0)
-        STOREM3 D0,#3,(A0)
-        TEX8.512 (A0,(A1,A2)),D0
-        TEX16.256 (A0,(A1,A2)),D1
-        TEX24.64 (A0,(A1,A2))*D0,D2
-        TEX.B (A0,A1*D3,A2),D4
-
-        PACK3216 D0,D1,E2
-        PACK3216 D2,D3,E10
-
-        VPERM #$3210AB78,D0,E1,E6
-        VPERM #$76543210,E8,E9,E10
+        VLOADM (A0),V0,#3
+        VLOADM (A7)+,V16,#3
+        DATALDM (A2)+,D31,#1
+        DATASTM D31,#1,(A3)+
+        SPLATB D17,V31
+        SPLATW (A0),V16
+        SPLATL D8,V1
+        VAND V0,V1,V2
+        VOR V4,V5,V6
+        VADD.B V0,V1,V2
+        VADDUS.W V4,V5,V6
+        VSUB.B V8,V9,V10
+        VSUBUS.W V12,V13,V14
+        BSEL V31,V16,V8
+        C2P V0,V1,V2
+        P2C V31,V16,V8
+        MERGEB (A2),V17,V30
+        MERGEW V31,V2,V0
+        MERGEL V0,V2,V4
+        UNPACKPIX V16,V1,V30
+        UNPACKBUSW V0,V1,V2
+        PACKUSWB V16,V31,(A2)+
+        PACKPIX V31,V0,-(A0)
+        VLSR1 V31,V2
+        VLSL1 (A2),V16
+        STOREMASK V3,D17,(A2)
+        VSTOREM V31,#1,(A2)+
         TEX (A0,A2,A1*D3),D4
         REX D4,(A0,A2,A1*D3)
         TEX (A7,A5,A6*D2),D1
         REX D7,(A2,A0,A3*D6)
-
         MOVE16 ($2000).L,(A1)
-        MOVE16.AMMX (A0),(A1)
-        MOVE16.BM (A2),(A3)
-        MOVE16.WM (A4),(A5)
-        MOV16COUNT (A6),(A7),D3
-        MOV16COUNT.WM (A1),(A0),D7
-
-ammxTarget:
-        .byte 0
+        VMOVE16 (A0),(A1)
+        VMOVE16.BM (A2),(A3)
+        VMOVE16.WM (A4),(A5)
+        VMOVE16C (A6),(A7),D3
+        VMOVE16C.WM (A1),(A0),D7
 
         .end

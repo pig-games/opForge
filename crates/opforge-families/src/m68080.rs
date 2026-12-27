@@ -9,11 +9,6 @@ mod handler;
 
 pub use handler::M68080CpuHandler;
 
-// Second-word opcode fields from the Apollo 68080 PRM masked-store tables.
-const AMMX_STOREM_OPCODE: u16 = 0x05;
-const AMMX_STOREILM_OPCODE: u16 = 0x25;
-const AMMX_STOREM3_OPCODE: u16 = 0x26;
-
 // Current MOVE2 extension word: fixed selector bit 10.
 const MOVE2_EXTENSION_OPCODE: u16 = 0x0400;
 const MOVE2_STORE_BIT: u16 = 1 << 11;
@@ -108,6 +103,68 @@ const CURRENT_VECTOR_MEMORY_OPCODES: &[(&str, u16, bool)] = &[
     ("PACKUSWB", 6, false),
     ("PACKPIX", 7, false),
 ];
+const RETIRED_AMMX_NAMES: &[&str] = &[
+    "LOAD",
+    "LOADI",
+    "STORE",
+    "STOREI",
+    "STOREC",
+    "STOREILM",
+    "STOREM",
+    "STOREM3",
+    "PADD",
+    "PADDB",
+    "PADDW",
+    "PADDUSB",
+    "PADDUSW",
+    "PSUB",
+    "PSUBB",
+    "PSUBW",
+    "PSUBUSB",
+    "PSUBUSW",
+    "PAVGB",
+    "PMUL88",
+    "PMULH",
+    "PMULL",
+    "PMULA",
+    "PAND",
+    "POR",
+    "PEOR",
+    "PANDN",
+    "PCMPEQB",
+    "PCMPHIB",
+    "PCMPGEB",
+    "PCMPGTB",
+    "PCMPEQW",
+    "PCMPHIW",
+    "PCMPGEW",
+    "PCMPGTW",
+    "PMINSB",
+    "PMINSW",
+    "PMINUB",
+    "PMINUW",
+    "PMAXSB",
+    "PMAXSW",
+    "PMAXUB",
+    "PMAXUW",
+    "LSLQ",
+    "LSRQ",
+    "BFLYB",
+    "BFLYW",
+    "MINTERM",
+    "TRANSHI",
+    "TRANSLO",
+    "PACK3216",
+    "PACKUSBW",
+    "UNPACK1632",
+    "VPERM",
+];
+fn retired_ammx_name(mnemonic: &str) -> bool {
+    let base = mnemonic.split('.').next().unwrap_or(mnemonic);
+    RETIRED_AMMX_NAMES
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(base))
+}
 fn current_pair_opcode(opcode: u16) -> bool {
     (0x20..=0x24).contains(&opcode)
 }

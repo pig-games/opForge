@@ -18,10 +18,10 @@ use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 use crate::families::m68k::Operand;
 
 use super::{
-    development_move16_form, DevelopmentMove16, AMMX_STOREILM_OPCODE, AMMX_STOREM3_OPCODE,
-    AMMX_STOREM_OPCODE, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES, INDIRECT_EA_MODE, MOVE16_COUNT_SHIFT,
-    MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE, TEXTURE_COORDINATE_WORD,
-    TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
+    development_move16_form, DevelopmentMove16, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES,
+    INDIRECT_EA_MODE, MOVE16_COUNT_SHIFT, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT,
+    MOVEH_EXTENSION_OPCODE, TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD,
+    TEXTURE_STORE_OPCODE,
 };
 
 struct EncodedAmmxVea {
@@ -100,6 +100,11 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
+        if super::retired_ammx_name(mnemonic) {
+            return EncodeResult::error(
+                "legacy 64-bit AMMX form is not supported on the current m68080 target",
+            );
+        }
         if let Some(form) = development_move16_form(mnemonic) {
             return Self::encode_development_move16(form, operands);
         }
@@ -207,197 +212,53 @@ impl M68080CpuHandler {
                 M68080MnemonicKind::Perm => {
                     return self.encode_perm(parsed.size, operands, ctx);
                 }
-                M68080MnemonicKind::Load => {
-                    return self.encode_ammx_load(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Loadi => {
-                    return self.encode_ammx_loadi(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Store => {
-                    return self.encode_ammx_store(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Storei => {
-                    return self.encode_ammx_storei(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Storec => {
-                    return self.encode_ammx_storec(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Storeilm => {
-                    return self.encode_ammx_storeilm(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Padd => {
-                    return self.encode_ammx_padd(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Paddb => {
-                    return self.encode_ammx_fixed_size_alias(
-                        "PADDB",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        crate::families::m68k::OperationSize::Byte,
-                        0x10,
+                M68080MnemonicKind::Load
+                | M68080MnemonicKind::Loadi
+                | M68080MnemonicKind::Store
+                | M68080MnemonicKind::Storei
+                | M68080MnemonicKind::Storec
+                | M68080MnemonicKind::Storeilm
+                | M68080MnemonicKind::Padd
+                | M68080MnemonicKind::Paddb
+                | M68080MnemonicKind::Paddw
+                | M68080MnemonicKind::Paddusb
+                | M68080MnemonicKind::Paddusw
+                | M68080MnemonicKind::Psub
+                | M68080MnemonicKind::Psubb
+                | M68080MnemonicKind::Psubw
+                | M68080MnemonicKind::Psubusb
+                | M68080MnemonicKind::Psubusw
+                | M68080MnemonicKind::Pavgb
+                | M68080MnemonicKind::Pmaxsb
+                | M68080MnemonicKind::Pmaxub
+                | M68080MnemonicKind::Pmaxsw
+                | M68080MnemonicKind::Pmaxuw
+                | M68080MnemonicKind::Pminsb
+                | M68080MnemonicKind::Pminub
+                | M68080MnemonicKind::Pminsw
+                | M68080MnemonicKind::Pminuw
+                | M68080MnemonicKind::Lslq
+                | M68080MnemonicKind::Lsrq
+                | M68080MnemonicKind::Bflyb
+                | M68080MnemonicKind::Bflyw => {
+                    return EncodeResult::error(
+                        "legacy 64-bit AMMX form is not supported on the current m68080 target",
                     );
-                }
-                M68080MnemonicKind::Paddw => {
-                    return self.encode_ammx_fixed_size_alias(
-                        "PADDW",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        crate::families::m68k::OperationSize::Word,
-                        0x11,
-                    );
-                }
-                M68080MnemonicKind::Paddusb => {
-                    return self.encode_ammx_fixed_size_alias(
-                        "PADDUSB",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        crate::families::m68k::OperationSize::Byte,
-                        0x14,
-                    );
-                }
-                M68080MnemonicKind::Paddusw => {
-                    return self.encode_ammx_fixed_size_alias(
-                        "PADDUSW",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        crate::families::m68k::OperationSize::Word,
-                        0x15,
-                    );
-                }
-                M68080MnemonicKind::Psub => {
-                    return self.encode_ammx_psub(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Psubb => {
-                    return self.encode_ammx_fixed_size_alias(
-                        "PSUBB",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        crate::families::m68k::OperationSize::Byte,
-                        0x12,
-                    );
-                }
-                M68080MnemonicKind::Psubw => {
-                    return self.encode_ammx_fixed_size_alias(
-                        "PSUBW",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        crate::families::m68k::OperationSize::Word,
-                        0x13,
-                    );
-                }
-                M68080MnemonicKind::Psubusb => {
-                    return self.encode_ammx_fixed_size_alias(
-                        "PSUBUSB",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        crate::families::m68k::OperationSize::Byte,
-                        0x16,
-                    );
-                }
-                M68080MnemonicKind::Psubusw => {
-                    return self.encode_ammx_fixed_size_alias(
-                        "PSUBUSW",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        crate::families::m68k::OperationSize::Word,
-                        0x17,
-                    );
-                }
-                M68080MnemonicKind::Pavgb => {
-                    return self.encode_ammx_dotless_fixed(
-                        "PAVGB",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        0x0C,
-                    );
-                }
-                M68080MnemonicKind::Pmaxsb => {
-                    return self.encode_ammx_vea_b_d_fixed("PMAXSB", None, operands, ctx, 0x34);
-                }
-                M68080MnemonicKind::Pmaxub => {
-                    return self.encode_ammx_vea_b_d_fixed("PMAXUB", None, operands, ctx, 0x36);
-                }
-                M68080MnemonicKind::Pmaxsw => {
-                    return self.encode_ammx_vea_b_d_fixed("PMAXSW", None, operands, ctx, 0x35);
-                }
-                M68080MnemonicKind::Pmaxuw => {
-                    return self.encode_ammx_vea_b_d_fixed("PMAXUW", None, operands, ctx, 0x37);
-                }
-                M68080MnemonicKind::Pminsb => {
-                    return self.encode_ammx_vea_b_d_fixed("PMINSB", None, operands, ctx, 0x30);
-                }
-                M68080MnemonicKind::Pminub => {
-                    return self.encode_ammx_vea_b_d_fixed("PMINUB", None, operands, ctx, 0x32);
-                }
-                M68080MnemonicKind::Pminsw => {
-                    return self.encode_ammx_vea_b_d_fixed("PMINSW", None, operands, ctx, 0x31);
-                }
-                M68080MnemonicKind::Pminuw => {
-                    return self.encode_ammx_vea_b_d_fixed("PMINUW", None, operands, ctx, 0x33);
-                }
-                M68080MnemonicKind::Lslq => {
-                    return self.encode_ammx_vea_b_d_fixed("LSLQ", None, operands, ctx, 0x38);
-                }
-                M68080MnemonicKind::Lsrq => {
-                    return self.encode_ammx_vea_b_d_fixed("LSRQ", None, operands, ctx, 0x39);
-                }
-                M68080MnemonicKind::Bflyb => {
-                    return self.encode_ammx_vea_b_pair_fixed("BFLYB", None, operands, ctx, 0x1C);
-                }
-                M68080MnemonicKind::Bflyw => {
-                    return self.encode_ammx_vea_b_pair_fixed("BFLYW", None, operands, ctx, 0x1D);
                 }
                 M68080MnemonicKind::C2p => {
                     if operands.len() == 3 {
                         return self.encode_current_vector_three(mnemonic, operands, ctx);
                     }
-                    return self.encode_ammx_c2p(parsed.size, operands, ctx);
+                    return EncodeResult::error("current C2P requires three vector operands");
                 }
-                M68080MnemonicKind::Minterm => {
-                    return self.encode_ammx_minterm(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Transhi => {
-                    return self.encode_ammx_transpose(
-                        "TRANSHI",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        0x002,
-                    );
-                }
-                M68080MnemonicKind::Translo => {
-                    return self.encode_ammx_transpose(
-                        "TRANSLO",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        0x003,
-                    );
-                }
-                M68080MnemonicKind::Storem => {
-                    return self.encode_ammx_b_d_vea_fixed(
-                        "STOREM",
-                        parsed.size,
-                        operands,
-                        ctx,
-                        AMMX_STOREM_OPCODE,
-                    );
-                }
-                M68080MnemonicKind::Storem3 | M68080MnemonicKind::Storem3Raw => {
-                    return self.encode_ammx_storem3(
-                        parsed.size,
-                        operands,
-                        ctx,
-                        matches!(parsed.kind, M68080MnemonicKind::Storem3Raw),
+                M68080MnemonicKind::Minterm
+                | M68080MnemonicKind::Transhi
+                | M68080MnemonicKind::Translo
+                | M68080MnemonicKind::Storem
+                | M68080MnemonicKind::Storem3
+                | M68080MnemonicKind::Storem3Raw => {
+                    return EncodeResult::error(
+                        "legacy 64-bit AMMX form is not supported on the current m68080 target",
                     );
                 }
                 M68080MnemonicKind::Tex if mnemonic.eq_ignore_ascii_case("TEX") => {
@@ -412,29 +273,17 @@ impl M68080CpuHandler {
                     }
                     return Self::encode_variable_texture(operands, true);
                 }
-                M68080MnemonicKind::Pmul88 => {
-                    return self.encode_ammx_vea_b_d_fixed("PMUL88", None, operands, ctx, 0x18);
-                }
-                M68080MnemonicKind::Pmulh => {
-                    return self.encode_ammx_vea_b_d_fixed("PMULH", None, operands, ctx, 0x1A);
-                }
-                M68080MnemonicKind::Pmull => {
-                    return self.encode_ammx_vea_b_d_fixed("PMULL", None, operands, ctx, 0x1B);
-                }
-                M68080MnemonicKind::Pmula => {
-                    return self.encode_ammx_vea_b_d_fixed("PMULA", None, operands, ctx, 0x19);
-                }
-                M68080MnemonicKind::Pand => {
-                    return self.encode_ammx_vea_b_d_fixed("PAND", None, operands, ctx, 0x08);
-                }
-                M68080MnemonicKind::Pandn => {
-                    return self.encode_ammx_vea_b_d_fixed("PANDN", None, operands, ctx, 0x0B);
-                }
-                M68080MnemonicKind::Por => {
-                    return self.encode_ammx_vea_b_d_fixed("POR", None, operands, ctx, 0x09);
-                }
-                M68080MnemonicKind::Peor => {
-                    return self.encode_ammx_vea_b_d_fixed("PEOR", None, operands, ctx, 0x0A);
+                M68080MnemonicKind::Pmul88
+                | M68080MnemonicKind::Pmulh
+                | M68080MnemonicKind::Pmull
+                | M68080MnemonicKind::Pmula
+                | M68080MnemonicKind::Pand
+                | M68080MnemonicKind::Pandn
+                | M68080MnemonicKind::Por
+                | M68080MnemonicKind::Peor => {
+                    return EncodeResult::error(
+                        "legacy 64-bit AMMX form is not supported on the current m68080 target",
+                    );
                 }
                 M68080MnemonicKind::Bsel => {
                     if operands
@@ -443,34 +292,20 @@ impl M68080CpuHandler {
                     {
                         return self.encode_current_vector_three(mnemonic, operands, ctx);
                     }
-                    return self.encode_ammx_vea_b_d_fixed("BSEL", None, operands, ctx, 0x29);
+                    return EncodeResult::error("current BSEL requires vector operands");
                 }
-                M68080MnemonicKind::Pcmpeqb => {
-                    return self.encode_ammx_vea_b_d_fixed("PCMPEQB", None, operands, ctx, 0x20);
-                }
-                M68080MnemonicKind::Pcmphib => {
-                    return self.encode_ammx_vea_b_d_fixed("PCMPHIB", None, operands, ctx, 0x22);
-                }
-                M68080MnemonicKind::Pcmpgeb => {
-                    return self.encode_ammx_vea_b_d_fixed("PCMPGEB", None, operands, ctx, 0x2C);
-                }
-                M68080MnemonicKind::Pcmpgtb => {
-                    return self.encode_ammx_vea_b_d_fixed("PCMPGTB", None, operands, ctx, 0x2E);
-                }
-                M68080MnemonicKind::Pcmpeqw => {
-                    return self.encode_ammx_vea_b_d_fixed("PCMPEQW", None, operands, ctx, 0x21);
-                }
-                M68080MnemonicKind::Pcmphiw => {
-                    return self.encode_ammx_vea_b_d_fixed("PCMPHIW", None, operands, ctx, 0x23);
-                }
-                M68080MnemonicKind::Pcmpgew => {
-                    return self.encode_ammx_vea_b_d_fixed("PCMPGEW", None, operands, ctx, 0x2D);
-                }
-                M68080MnemonicKind::Pcmpgtw => {
-                    return self.encode_ammx_vea_b_d_fixed("PCMPGTW", None, operands, ctx, 0x2F);
-                }
-                M68080MnemonicKind::Pack3216 => {
-                    return self.encode_ammx_pack3216(parsed.size, operands, ctx);
+                M68080MnemonicKind::Pcmpeqb
+                | M68080MnemonicKind::Pcmphib
+                | M68080MnemonicKind::Pcmpgeb
+                | M68080MnemonicKind::Pcmpgtb
+                | M68080MnemonicKind::Pcmpeqw
+                | M68080MnemonicKind::Pcmphiw
+                | M68080MnemonicKind::Pcmpgew
+                | M68080MnemonicKind::Pcmpgtw
+                | M68080MnemonicKind::Pack3216 => {
+                    return EncodeResult::error(
+                        "legacy 64-bit AMMX form is not supported on the current m68080 target",
+                    );
                 }
                 M68080MnemonicKind::Packuswb => {
                     if operands
@@ -479,13 +314,14 @@ impl M68080CpuHandler {
                     {
                         return self.encode_current_vector_memory(mnemonic, operands, ctx);
                     }
-                    return self.encode_ammx_packuswb(parsed.size, operands, ctx);
+                    return EncodeResult::error(
+                        "current PACKUSWB requires vector registers and memory",
+                    );
                 }
-                M68080MnemonicKind::Unpack1632 => {
-                    return self.encode_ammx_unpack1632(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Vperm => {
-                    return self.encode_ammx_vperm(parsed.size, operands, ctx);
+                M68080MnemonicKind::Unpack1632 | M68080MnemonicKind::Vperm => {
+                    return EncodeResult::error(
+                        "legacy 64-bit AMMX form is not supported on the current m68080 target",
+                    );
                 }
             }
         }
@@ -1280,274 +1116,6 @@ impl M68080CpuHandler {
             .then_some((encoded as i8) as u8)
     }
 
-    fn encode_ammx_load(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        self.encode_ammx_load_family("LOAD", size, operands, ctx, 0x0)
-    }
-
-    fn encode_ammx_loadi(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("LOADI does not accept a size suffix on m68080");
-        }
-        let [src, selector] = operands else {
-            return EncodeResult::error(
-                "AMMX LOADI expects two operands: <vea>,Dn/En selector register",
-            );
-        };
-        let selector_code = match selector {
-            Operand::DataRegister { register, .. } => {
-                match Self::ammx_data_register_name_code(register) {
-                    Some(value) => value,
-                    None => {
-                        return EncodeResult::error_with_span(
-                        "AMMX LOADI selector register must be D0-D7 or E0-E23; selector values map modulo 64 to D/A/B/E banks",
-                        selector.span(),
-                    );
-                    }
-                }
-            }
-            _ => {
-                return EncodeResult::error_with_span(
-                    "AMMX LOADI selector register must be D0-D7 or E0-E23; selector values map modulo 64 to D/A/B/E banks",
-                    selector.span(),
-                );
-            }
-        };
-        let vea = match self.encode_ammx_load_source("LOADI", size, src, ctx) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (selector_high, selector_low) = Self::ammx_register_fields(selector_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            0,
-            selector_high,
-            vea.ea_bits,
-            (0x1 << 12) | (selector_low << 8) | 0x01,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_store(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        self.encode_ammx_store_family("STORE", size, operands, ctx, 0x0, 0x04)
-    }
-
-    fn encode_ammx_storei(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("STOREI does not accept a size suffix on m68080");
-        }
-        let [selector, vea_operand] = operands else {
-            return EncodeResult::error(
-                "AMMX STOREI expects two operands: Dn/En selector register,<vea>",
-            );
-        };
-        let selector_code = match selector {
-            Operand::DataRegister { register, .. } => {
-                match Self::ammx_data_register_name_code(register) {
-                    Some(value) => value,
-                    None => {
-                        return EncodeResult::error_with_span(
-                        "AMMX STOREI selector register must be D0-D7 or E0-E23; selector values map modulo 64 to D/A/B/E banks",
-                        selector.span(),
-                    );
-                    }
-                }
-            }
-            _ => {
-                return EncodeResult::error_with_span(
-                    "AMMX STOREI selector register must be D0-D7 or E0-E23; selector values map modulo 64 to D/A/B/E banks",
-                    selector.span(),
-                );
-            }
-        };
-        let vea = match self.encode_ammx_vea(vea_operand, "STOREI destination", ctx) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (selector_high, selector_low) = Self::ammx_register_fields(selector_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            selector_high,
-            0,
-            vea.ea_bits,
-            (selector_low << 12) | (0x1 << 8) | 0x04,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_storec(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        self.encode_ammx_b_d_vea_fixed("STOREC", size, operands, ctx, 0x24)
-    }
-
-    fn encode_ammx_storeilm(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        self.encode_ammx_b_d_vea_fixed("STOREILM", size, operands, ctx, AMMX_STOREILM_OPCODE)
-    }
-
-    fn encode_ammx_load_family(
-        &self,
-        mnemonic: &str,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        src_low_nibble: u16,
-    ) -> EncodeResult<Vec<u8>> {
-        let [src, dst] = operands else {
-            return EncodeResult::error(format!(
-                "AMMX {mnemonic} expects two operands: <vea>,Dn/En"
-            ));
-        };
-        let dst_code = match self.ammx_data_register_code(dst) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let vea = match self.encode_ammx_load_source(mnemonic, size, src, ctx) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            0,
-            dst_high,
-            vea.ea_bits,
-            (src_low_nibble << 12) | (dst_low << 8) | 0x01,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_load_source(
-        &self,
-        mnemonic: &str,
-        size: Option<crate::families::m68k::OperationSize>,
-        operand: &Operand,
-        ctx: &dyn AssemblerContext,
-    ) -> Result<EncodedAmmxVea, EncodeResult<Vec<u8>>> {
-        match operand {
-            Operand::Immediate { expr, .. } if mnemonic.eq_ignore_ascii_case("LOAD") => {
-                if size != Some(crate::families::m68k::OperationSize::Word) {
-                    return Err(EncodeResult::error(
-                        "AMMX LOAD immediate source requires .W size on m68080",
-                    ));
-                }
-                let value = ctx
-                    .eval_expr(expr)
-                    .map_err(|err| EncodeResult::error_with_span(err, operand.span()))?;
-                if !(-32768..=65535).contains(&value) {
-                    return Err(EncodeResult::error_with_span(
-                        "AMMX LOAD.W immediate source must fit in 16 bits",
-                        operand.span(),
-                    ));
-                }
-
-                Ok(EncodedAmmxVea {
-                    a_bit: 0,
-                    ea_bits: (0b111_u16 << 3) | 0b100,
-                    extension: (value as u16).to_be_bytes().to_vec(),
-                })
-            }
-            Operand::Immediate { .. } => Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} source must be a vector effective address"),
-                operand.span(),
-            )),
-            _ => {
-                if size.is_some() {
-                    return Err(EncodeResult::error(format!(
-                        "{mnemonic} does not accept a size suffix on m68080 unless the source is an immediate .W literal"
-                    )));
-                }
-                self.encode_ammx_vea(operand, &format!("{mnemonic} source"), ctx)
-            }
-        }
-    }
-
-    fn encode_ammx_store_family(
-        &self,
-        mnemonic: &str,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        dst_low_nibble: u16,
-        opcode: u16,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error(format!(
-                "{mnemonic} does not accept a size suffix on m68080"
-            ));
-        }
-        let [src, vea_operand] = operands else {
-            return EncodeResult::error(format!(
-                "AMMX {mnemonic} expects two operands: Dn/En,<vea>"
-            ));
-        };
-        let vea = match self.encode_ammx_vea(vea_operand, &format!("{mnemonic} destination"), ctx) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let src_code = match self.ammx_data_register_code(src) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (src_high, src_low) = Self::ammx_register_fields(src_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            src_high,
-            0,
-            vea.ea_bits,
-            (src_low << 12) | (dst_low_nibble << 8) | opcode,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
     fn encode_addiw(
         &self,
         operands: &[Operand],
@@ -2190,492 +1758,6 @@ impl M68080CpuHandler {
         EncodeResult::ok(bytes)
     }
 
-    fn encode_ammx_padd(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        let opcode = match size {
-            Some(crate::families::m68k::OperationSize::Byte) => 0x10,
-            Some(crate::families::m68k::OperationSize::Word) => 0x11,
-            Some(crate::families::m68k::OperationSize::Long) => {
-                return EncodeResult::error("PADD requires .B or .W size on m68080");
-            }
-            None => return EncodeResult::error("PADD requires .B or .W size on m68080"),
-        };
-        self.encode_ammx_vea_b_d("PADD", operands, ctx, opcode)
-    }
-
-    fn encode_ammx_fixed_size_alias(
-        &self,
-        mnemonic: &str,
-        parsed_size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        implied_size: crate::families::m68k::OperationSize,
-        opcode: u16,
-    ) -> EncodeResult<Vec<u8>> {
-        if parsed_size.is_some() {
-            return EncodeResult::error(format!(
-                "{mnemonic} does not accept a size suffix on m68080"
-            ));
-        }
-        debug_assert!(matches!(
-            implied_size,
-            crate::families::m68k::OperationSize::Byte | crate::families::m68k::OperationSize::Word
-        ));
-        self.encode_ammx_vea_b_d(mnemonic, operands, ctx, opcode)
-    }
-
-    fn encode_ammx_dotless_fixed(
-        &self,
-        mnemonic: &str,
-        parsed_size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        opcode: u16,
-    ) -> EncodeResult<Vec<u8>> {
-        if parsed_size.is_some() {
-            return EncodeResult::error(format!(
-                "{mnemonic} does not accept a size suffix on m68080"
-            ));
-        }
-        self.encode_ammx_vea_b_d(mnemonic, operands, ctx, opcode)
-    }
-
-    fn encode_ammx_psub(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        let opcode = match size {
-            Some(crate::families::m68k::OperationSize::Byte) => 0x12,
-            Some(crate::families::m68k::OperationSize::Word) => 0x13,
-            Some(crate::families::m68k::OperationSize::Long) => {
-                return EncodeResult::error("PSUB requires .B or .W size on m68080");
-            }
-            None => return EncodeResult::error("PSUB requires .B or .W size on m68080"),
-        };
-        self.encode_ammx_vea_b_d("PSUB", operands, ctx, opcode)
-    }
-
-    fn encode_ammx_packuswb(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        self.encode_ammx_b_d_vea_fixed("PACKUSWB", size, operands, ctx, 0x06)
-    }
-
-    fn encode_ammx_pack3216(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("PACK3216 does not accept a size suffix on m68080");
-        }
-        let [src, dst, vea] = operands else {
-            return EncodeResult::error("AMMX PACK3216 expects three operands: Dn/En,Dn/En,<vea>");
-        };
-
-        let src_code = match self.ammx_data_register_code(src) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let dst_code = match self.ammx_data_register_code(dst) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let vea = match self.encode_ammx_vea(vea, "PACK3216 destination", ctx) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (src_high, src_low) = Self::ammx_register_fields(src_code);
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            src_high,
-            dst_high,
-            vea.ea_bits,
-            (src_low << 12) | (dst_low << 8) | 0x07,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_unpack1632(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("UNPACK1632 does not accept a size suffix on m68080");
-        }
-        let [vea_operand, dst_pair] = operands else {
-            return EncodeResult::error(
-                "AMMX UNPACK1632 expects two operands: <vea>,.pair(Dn/En,Dn/En)",
-            );
-        };
-        let vea = match self.encode_ammx_vea(vea_operand, "UNPACK1632 source", ctx) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (dst_code, dst_pair_code) = match self.ammx_even_pair_code(dst_pair, "UNPACK1632") {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let _ = dst_pair_code;
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            0,
-            dst_high,
-            vea.ea_bits,
-            (dst_low << 8) | 0x1E,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_vperm(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("VPERM does not accept a size suffix on m68080");
-        }
-        let [immediate, src_a, src_b, dst] = operands else {
-            return EncodeResult::error("AMMX VPERM expects four operands: #imm,Dn/En,Dn/En,Dn/En");
-        };
-
-        let Operand::Immediate { expr, .. } = immediate else {
-            return EncodeResult::error_with_span(
-                "AMMX VPERM first operand must be an immediate selector",
-                immediate.span(),
-            );
-        };
-        let immediate_value = match ctx.eval_expr(expr) {
-            Ok(value) => value,
-            Err(err) => return EncodeResult::error_with_span(err, immediate.span()),
-        };
-        if !(0..=0xFFFF_FFFF).contains(&immediate_value) {
-            return EncodeResult::error_with_span(
-                "AMMX VPERM selector must be in 32-bit unsigned range",
-                immediate.span(),
-            );
-        }
-
-        let src_a_code = match self.ammx_data_register_code(src_a) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let src_b_code = match self.ammx_data_register_code(src_b) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let dst_code = match self.ammx_data_register_code(dst) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (src_a_high, src_a_low) = Self::ammx_register_fields(src_a_code);
-        let (src_b_high, src_b_low) = Self::ammx_register_fields(src_b_code);
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let mut bytes = Vec::new();
-        let mut selector = Vec::new();
-        Self::emit_long(&mut selector, immediate_value as u32);
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            src_a_high,
-            src_b_high,
-            dst_high,
-            0x3F,
-            (src_b_low << 12) | (dst_low << 8) | src_a_low,
-            &selector,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_vea_b_d(
-        &self,
-        mnemonic: &str,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        opcode: u16,
-    ) -> EncodeResult<Vec<u8>> {
-        let [vea_operand, src_operand, dst_operand] = operands else {
-            return EncodeResult::error(format!(
-                "AMMX {mnemonic} expects three operands: <vea>,Dn/En,Dn/En"
-            ));
-        };
-
-        let vea = match self.encode_ammx_vea(vea_operand, &format!("{mnemonic} first operand"), ctx)
-        {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let src_code = match self.ammx_data_register_code(src_operand) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let dst_code = match self.ammx_data_register_code(dst_operand) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (src_high, src_low) = Self::ammx_register_fields(src_code);
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            src_high,
-            dst_high,
-            vea.ea_bits,
-            (src_low << 12) | (dst_low << 8) | opcode,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_vea_b_d_fixed(
-        &self,
-        mnemonic: &str,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        opcode: u16,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error(format!(
-                "{mnemonic} does not accept a size suffix on m68080"
-            ));
-        }
-        self.encode_ammx_vea_b_d(mnemonic, operands, ctx, opcode)
-    }
-
-    fn encode_ammx_vea_b_pair_fixed(
-        &self,
-        mnemonic: &str,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        opcode: u16,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error(format!(
-                "{mnemonic} does not accept a size suffix on m68080"
-            ));
-        }
-        let [vea_operand, src_operand, dst_pair] = operands else {
-            return EncodeResult::error(format!(
-                "AMMX {mnemonic} expects three operands: <vea>,Dn/En,.pair(Dn/En,Dn/En)"
-            ));
-        };
-        let vea = match self.encode_ammx_vea(vea_operand, &format!("{mnemonic} first operand"), ctx)
-        {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let src_code = match self.ammx_data_register_code(src_operand) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (dst_code, _dst_pair_code) = match self.ammx_even_pair_code(dst_pair, mnemonic) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (src_high, src_low) = Self::ammx_register_fields(src_code);
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            src_high,
-            dst_high,
-            vea.ea_bits,
-            (src_low << 12) | (dst_low << 8) | opcode,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_c2p(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("C2P does not accept a size suffix on m68080");
-        }
-        let [vea_operand, dst_operand] = operands else {
-            return EncodeResult::error("AMMX C2P expects two operands: <vea>,Dn/En");
-        };
-        let vea = match self.encode_ammx_vea(vea_operand, "C2P source", ctx) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let dst_code = match self.ammx_data_register_code(dst_operand) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            0,
-            dst_high,
-            vea.ea_bits,
-            (dst_low << 10) | 0x0A8,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_minterm(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        _ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("MINTERM does not accept a size suffix on m68080");
-        }
-        let [src_group, dst_operand] = operands else {
-            return EncodeResult::error("AMMX MINTERM expects two operands: Dn-Dn,Dn/En");
-        };
-        let (group_a_bit, group_aa_bits) = match self.ammx_group_fields(src_group, "MINTERM") {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let dst_code = match self.ammx_data_register_code(dst_operand) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            group_a_bit,
-            0,
-            dst_high,
-            group_aa_bits << 2,
-            (dst_low << 10) | 0x0AA,
-            &[],
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_transpose(
-        &self,
-        mnemonic: &str,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        _ctx: &dyn AssemblerContext,
-        opcode: u16,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error(format!(
-                "{mnemonic} does not accept a size suffix on m68080"
-            ));
-        }
-        let [src_group, dst_pair] = operands else {
-            return EncodeResult::error(format!(
-                "AMMX {mnemonic} expects two operands: Dn-Dn,.pair(Dn/En,Dn/En)"
-            ));
-        };
-        let (group_a_bit, group_aa_bits) = match self.ammx_group_fields(src_group, mnemonic) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (dst_code, _dst_pair_code) = match self.ammx_even_pair_code(dst_pair, mnemonic) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            group_a_bit,
-            0,
-            dst_high,
-            group_aa_bits << 2,
-            (dst_low << 10) | opcode,
-            &[],
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_ammx_storem3(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        raw: bool,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("STOREM3 does not accept a size suffix on m68080");
-        }
-
-        let [src_operand, mode_operand, vea_operand] = operands else {
-            return EncodeResult::error("AMMX STOREM3 expects three operands: Dn/En,#mode,<vea>");
-        };
-        let src_code = match self.ammx_data_register_code(src_operand) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let mode_value = match Self::storem3_mode(mode_operand, ctx, raw) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let vea = match self.encode_ammx_vea(vea_operand, "STOREM3 destination", ctx) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (src_high, src_low) = Self::ammx_register_fields(src_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            src_high,
-            0,
-            vea.ea_bits,
-            (src_low << 12) | (u16::from(mode_value) << 8) | AMMX_STOREM3_OPCODE,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
     fn encode_variable_texture(operands: &[Operand], store: bool) -> EncodeResult<Vec<u8>> {
         let [left, right] = operands else {
             return EncodeResult::error(
@@ -2837,53 +1919,6 @@ impl M68080CpuHandler {
         EncodeResult::ok(bytes)
     }
 
-    fn encode_ammx_b_d_vea_fixed(
-        &self,
-        mnemonic: &str,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        opcode: u16,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error(format!(
-                "{mnemonic} does not accept a size suffix on m68080"
-            ));
-        }
-        let [src_operand, dst_operand, vea_operand] = operands else {
-            return EncodeResult::error(format!(
-                "AMMX {mnemonic} expects three operands: Dn/En,Dn/En,<vea>"
-            ));
-        };
-        let src_code = match self.ammx_data_register_code(src_operand) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let dst_code = match self.ammx_data_register_code(dst_operand) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let vea = match self.encode_ammx_vea(vea_operand, &format!("{mnemonic} destination"), ctx) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let (src_high, src_low) = Self::ammx_register_fields(src_code);
-        let (dst_high, dst_low) = Self::ammx_register_fields(dst_code);
-
-        let mut bytes = Vec::new();
-        Self::emit_apollo_two_word_instruction(
-            &mut bytes,
-            Self::APOLLO_AMMX_SELECTOR,
-            vea.a_bit,
-            src_high,
-            dst_high,
-            vea.ea_bits,
-            (src_low << 12) | (dst_low << 8) | opcode,
-            &vea.extension,
-        );
-        EncodeResult::ok(bytes)
-    }
-
     fn require_apollo(
         &self,
         mnemonic: &str,
@@ -2944,127 +1979,6 @@ impl M68080CpuHandler {
         }
 
         Some(8 + value)
-    }
-
-    fn ammx_even_pair_code(
-        &self,
-        operand: &Operand,
-        mnemonic: &str,
-    ) -> Result<(u8, u8), EncodeResult<Vec<u8>>> {
-        let Operand::RegisterPair { left, right, span } = operand else {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} expects .pair(Dn/En,Dn/En) destination syntax"),
-                operand.span(),
-            ));
-        };
-        let Some(left_code) = Self::ammx_data_register_name_code(left) else {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} destination pair must use D0-D7 or E0-E23 registers"),
-                *span,
-            ));
-        };
-        let Some(right_code) = Self::ammx_data_register_name_code(right) else {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} destination pair must use D0-D7 or E0-E23 registers"),
-                *span,
-            ));
-        };
-        if left_code & 1 != 0 {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} destination pair must start at an even register"),
-                *span,
-            ));
-        }
-        if right_code != left_code + 1 {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} destination pair must be consecutive"),
-                *span,
-            ));
-        }
-        Ok((left_code, right_code))
-    }
-
-    fn ammx_group_fields(
-        &self,
-        operand: &Operand,
-        mnemonic: &str,
-    ) -> Result<(u16, u16), EncodeResult<Vec<u8>>> {
-        let Operand::RegisterGroup { start, end, span } = operand else {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} expects Dn-Dn or En-En register-group syntax"),
-                operand.span(),
-            ));
-        };
-        let Some(start_code) = Self::ammx_data_register_name_code(start) else {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} source group must use D0-D7 or E0-E23 registers"),
-                *span,
-            ));
-        };
-        let Some(end_code) = Self::ammx_data_register_name_code(end) else {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} source group must use D0-D7 or E0-E23 registers"),
-                *span,
-            ));
-        };
-        if start_code & 0x3 != 0 {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} source group must start at a multiple-of-four register"),
-                *span,
-            ));
-        }
-        if end_code != start_code + 3 {
-            return Err(EncodeResult::error_with_span(
-                format!("AMMX {mnemonic} source group must cover four consecutive registers"),
-                *span,
-            ));
-        }
-        Ok((
-            u16::from((start_code >> 4) & 0x1),
-            u16::from((start_code >> 2) & 0x3),
-        ))
-    }
-
-    fn storem3_mode(
-        operand: &Operand,
-        ctx: &dyn AssemblerContext,
-        raw: bool,
-    ) -> Result<u8, EncodeResult<Vec<u8>>> {
-        match operand {
-            Operand::Immediate { expr, .. } if !raw => {
-                let value = match M68KFamilyHandler::eval_expr(expr, ctx) {
-                    Ok(value) => value,
-                    Err(err) => return Err(EncodeResult::error_with_span(err, operand.span())),
-                };
-                if !(0..=3).contains(&value) {
-                    return Err(EncodeResult::error_with_span(
-                        "STOREM3 mode must be in range 0-3",
-                        operand.span(),
-                    ));
-                }
-                Ok(value as u8)
-            }
-            Operand::DataRegister { register, .. } => {
-                let upper = register.to_ascii_uppercase();
-                let Some(value) = M68KFamilyHandler::data_register_number(&upper) else {
-                    return Err(EncodeResult::error_with_span(
-                        "STOREM3 mode must be an immediate 0-3 or D0-D3",
-                        operand.span(),
-                    ));
-                };
-                if !raw && value > 3 {
-                    return Err(EncodeResult::error_with_span(
-                        "STOREM3 mode must be in range 0-3",
-                        operand.span(),
-                    ));
-                }
-                Ok(value)
-            }
-            _ => Err(EncodeResult::error_with_span(
-                "STOREM3 mode must be an immediate 0-3 or D0-D3",
-                operand.span(),
-            )),
-        }
     }
 
     fn parse_tex_variant(
@@ -4045,10 +2959,6 @@ impl M68080CpuHandler {
     }
 
     fn emit_word(bytes: &mut Vec<u8>, value: u16) {
-        bytes.extend_from_slice(&value.to_be_bytes());
-    }
-
-    fn emit_long(bytes: &mut Vec<u8>, value: u32) {
         bytes.extend_from_slice(&value.to_be_bytes());
     }
 

@@ -109,6 +109,47 @@ fn grammar_oracle() -> Vec<u8> {
     use package::{packed_text_program, PARSER_VM_OPCODE_VERSION_V1, PARSER_VM_PACKED_TEXT_ENTRY};
     use vm::packed_source_layout as layout;
     let program = packed_text_program([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // Two distinct IDs may share low bits. The full ID must still be unique.
+    for (last, accepted) in [(0x8021, true), (1, false)] {
+        let candidate = packed_text_program([1, 2, 3, 4, 5, 6, 7, 8, 9, last]);
+        let result = vm::packed_text_vm::name_role(&candidate, &[]);
+        if accepted {
+            assert_eq!(result.unwrap(), 0);
+        } else {
+            assert_eq!(result.unwrap_err().status, 6);
+        }
+    }
+    // A label and one staged operand precede the unclosed delimiter.
+    let unclosed = [
+        17,
+        0,
+        0,
+        1,
+        layout::TOKEN_IDENTIFIER,
+        0,
+        40,
+        0,
+        layout::TOKEN_COLON,
+        layout::TOKEN_DOT,
+        layout::TOKEN_IDENTIFIER,
+        0,
+        7,
+        0,
+        layout::TOKEN_STRING,
+        0,
+        layout::TOKEN_COMMA,
+        layout::TOKEN_OPEN_PAREN,
+    ];
+    let error = vm::packed_text_vm::execute(
+        PARSER_VM_PACKED_TEXT_ENTRY,
+        PARSER_VM_OPCODE_VERSION_V1,
+        &program,
+        &unclosed,
+        128,
+        12,
+    )
+    .unwrap_err();
+    assert_eq!((error.status, error.offset), (5, unclosed.len() as u32));
     // Same immutable .edef record as the native request-frame component:
     // delimiter-looking pattern bytes, empty replacement, scalar replacement.
     let mut record = vec![

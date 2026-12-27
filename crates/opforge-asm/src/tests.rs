@@ -5125,6 +5125,46 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_vmove_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    VMOVE16 (A0)+,(A1)+", &[0x0e, 0xd8, 0x54, 0x19]),
+        ("    VMOVE8 V31,V16", &[0x0e, 0xc7, 0x47, 0x80]),
+        ("    VMOVE16.BM V8,(A2)", &[0x0e, 0xc0, 0xc5, 0x12]),
+        ("    VMOVE16.WM -(A3),V31", &[0x0e, 0xe3, 0xd4, 0xc7]),
+        ("    VMOVE16C (A6),(A7),D3", &[0x04, 0xd6, 0x1c, 0x17]),
+        ("    VMOVE16C.BM V16,V31,D31", &[0x0a, 0xc0, 0xfe, 0xc7]),
+        ("    VMOVE16C.WM (A0)+,V8,D8", &[0x0c, 0xd8, 0x44, 0x40]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    VMOVE32 V0,V1",
+            "    VMOVE8.BM V0,V1",
+            "    VMOVE16 #1,V0",
+            "    VMOVE16 V1,D2",
+            "    VMOVE16 V1,4(A0)",
+            "    VMOVE16C V1,V2,A0",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn m68080_current_vector_and_data_multiple_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    VLOADM (A0)+,V0,#31", &[0xfe, 0x58, 0x0f, 0x03]),

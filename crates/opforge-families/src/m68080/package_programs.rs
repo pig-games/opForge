@@ -51,6 +51,7 @@ mod ammx_memory;
 mod branches;
 mod brief_index;
 mod current_vector;
+mod current_vmove;
 mod direct_fpu;
 mod immediate_alu;
 mod pc_relative;
@@ -431,6 +432,7 @@ pub fn operand_record_programs() -> Result<Vec<OperandRecordProgramDescriptor>, 
 pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::semantic_programs(&owner)?;
+    programs.extend(current_vmove::semantic_programs(&owner)?);
     programs.push(branches::program(&owner)?);
     programs.extend(pc_relative::programs(&owner)?);
     for bits in [0, 0x800, 0x8000, 0x8800] {
@@ -1123,6 +1125,11 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .flat_map(|mnemonic| [format!("{mnemonic}.B"), format!("{mnemonic}.W")]),
     );
     mnemonics.extend(
+        super::CURRENT_VMOVE_FORMS
+            .iter()
+            .map(|form| form.mnemonic.to_string()),
+    );
+    mnemonics.extend(
         super::CURRENT_MULTIPLE_OPCODES
             .iter()
             .map(|(name, _, _, _)| name.to_string()),
@@ -1254,6 +1261,11 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
             "TEX.B",
         ]
         .map(str::to_string),
+    );
+    forms.extend(
+        super::CURRENT_VMOVE_FORMS
+            .iter()
+            .map(|form| form.mnemonic.to_string()),
     );
     forms.extend(
         super::CURRENT_MULTIPLE_OPCODES
@@ -1652,6 +1664,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     let mut selectors = brief_index::selectors(&owner);
     selectors.extend(current_vector::selectors(&owner));
     selectors.extend(current_vector::multiple_selectors(&owner));
+    selectors.extend(current_vmove::selectors(&owner));
     selectors.extend(branches::selectors(&owner));
     selectors.extend(immediate_alu::selectors(&owner));
     selectors.extend(pc_relative::selectors());

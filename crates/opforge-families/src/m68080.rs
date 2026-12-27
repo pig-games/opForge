@@ -133,6 +133,55 @@ struct DevelopmentMove16 {
     counted: bool,
 }
 
+const CURRENT_VMOVE_FORMS: &[DevelopmentMove16] = &[
+    DevelopmentMove16 {
+        mnemonic: "VMOVE8",
+        first_word: 0x0ec0,
+        second_word: 0x4400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "VMOVE16",
+        first_word: 0x0ec0,
+        second_word: 0x5400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "VMOVE16.BM",
+        first_word: 0x0ec0,
+        second_word: 0xc400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "VMOVE16.WM",
+        first_word: 0x0ec0,
+        second_word: 0xd400,
+        counted: false,
+    },
+    DevelopmentMove16 {
+        mnemonic: "VMOVE16C",
+        first_word: 0x04c0,
+        second_word: 0x0400,
+        counted: true,
+    },
+    DevelopmentMove16 {
+        mnemonic: "VMOVE16C.BM",
+        first_word: 0x0ac0,
+        second_word: 0x0400,
+        counted: true,
+    },
+    DevelopmentMove16 {
+        mnemonic: "VMOVE16C.WM",
+        first_word: 0x0cc0,
+        second_word: 0x0400,
+        counted: true,
+    },
+];
+fn current_vmove_form(mnemonic: &str) -> Option<&'static DevelopmentMove16> {
+    CURRENT_VMOVE_FORMS
+        .iter()
+        .find(|f| f.mnemonic.eq_ignore_ascii_case(mnemonic))
+}
 const DEVELOPMENT_MOVE16_FORMS: &[DevelopmentMove16] = &[
     DevelopmentMove16 {
         mnemonic: "MOVE16.AMMX",

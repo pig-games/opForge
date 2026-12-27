@@ -855,7 +855,11 @@ impl FamilyHandler for M68KFamilyHandler {
     ) -> Result<Vec<Self::FamilyOperand>, FamilyParseError> {
         if matches!(
             parse_m68080_mnemonic(mnemonic).map(|p| p.kind),
-            Some(M68080MnemonicKind::CurrentVectorThree | M68080MnemonicKind::CurrentMultiple)
+            Some(
+                M68080MnemonicKind::CurrentVectorThree
+                    | M68080MnemonicKind::CurrentMultiple
+                    | M68080MnemonicKind::CurrentVmove
+            )
         ) {
             return exprs
                 .iter()

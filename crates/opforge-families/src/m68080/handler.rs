@@ -128,6 +128,14 @@ impl M68080CpuHandler {
 
         if let Some(parsed) = parse_m68080_mnemonic(mnemonic) {
             match parsed.kind {
+                M68080MnemonicKind::CurrentVmove => {
+                    let Some(form) = super::current_vmove_form(mnemonic) else {
+                        return EncodeResult::error(
+                            "VMOVE form is not supported on the current m68080 target",
+                        );
+                    };
+                    return self.encode_current_vmove(form, operands, ctx);
+                }
                 M68080MnemonicKind::CurrentMultiple => {
                     return self.encode_current_multiple(mnemonic, operands, ctx);
                 }
@@ -1839,6 +1847,71 @@ impl M68080CpuHandler {
             (register_bits << 12) | ((register_to_ea as u16) << 11) | 0x0010,
         );
         bytes.extend_from_slice(&ea.extension);
+        EncodeResult::ok(bytes)
+    }
+
+    fn encode_current_vmove(
+        &self,
+        form: &DevelopmentMove16,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> EncodeResult<Vec<u8>> {
+        let (source, destination, count) = match (form.counted, operands) {
+            (false, [source, destination]) => (source, destination, 0),
+            (true, [source, destination, Operand::DataRegister { register, .. }]) => {
+                let Some(count) = Self::ammx_data_register_name_code(register) else {
+                    return EncodeResult::error("VMOVE16C count requires D0-D31");
+                };
+                (source, destination, u16::from(count))
+            }
+            _ => {
+                return EncodeResult::error(
+                    "VMOVE requires source,destination and, for counted forms, a data register",
+                )
+            }
+        };
+        let ea = |operand: &Operand,
+                  destination: bool|
+         -> Result<EncodedAmmxVea, EncodeResult<Vec<u8>>> {
+            if let Operand::VectorRegister { register, .. } = operand {
+                let Some(code) = register
+                    .strip_prefix('V')
+                    .and_then(|n| n.parse::<u16>().ok())
+                    .filter(|n| *n < 32)
+                else {
+                    return Err(EncodeResult::error("VMOVE requires V0-V31"));
+                };
+                return Ok(EncodedAmmxVea {
+                    a_bit: code >> 3,
+                    ea_bits: code & 7,
+                    extension: Vec::new(),
+                });
+            }
+            if !matches!(operand,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if M68KFamilyHandler::address_register_number(register).is_some())
+            {
+                return Err(EncodeResult::error(if destination {
+                    "VMOVE destination currently requires Vn or ordinary indirect memory"
+                } else {
+                    "VMOVE source currently requires Vn or ordinary indirect memory"
+                }));
+            }
+            self.encode_ammx_vea(operand, "VMOVE EA", ctx)
+        };
+        let src = match ea(source, false) {
+            Ok(x) => x,
+            Err(e) => return e,
+        };
+        let dst = match ea(destination, true) {
+            Ok(x) => x,
+            Err(e) => return e,
+        };
+        let mut bytes = Vec::new();
+        Self::emit_word(&mut bytes, form.first_word | src.ea_bits);
+        Self::emit_word(
+            &mut bytes,
+            form.second_word | (count << 11) | (src.a_bit << 8) | (dst.a_bit << 6) | dst.ea_bits,
+        );
+        bytes.extend(src.extension);
         EncodeResult::ok(bytes)
     }
 

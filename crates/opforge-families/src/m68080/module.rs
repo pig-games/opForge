@@ -577,6 +577,58 @@ impl CpuModule for M68080CpuModule {
             false
         });
         selectors.extend(super::package_programs::mode_selectors());
+        // The structural diagnostic lane runs only after a normal encoding
+        // has failed. Thus valid FC forms retain their encoding, while old
+        // F2 shapes fail without invoking a family/CPU fallback callback.
+        let mut retired = std::collections::BTreeSet::new();
+        for mnemonic in self.form_mnemonics() {
+            if super::superseded_fpu_form(&mnemonic) {
+                retired.insert(mnemonic);
+            }
+        }
+        for base in [
+            "FMOVE", "FMOVEM", "FLOADI", "FSTOREI", "FMOVERZ", "FMOVEURZ", "FADD", "FSUB", "FMUL",
+            "FDIV", "FSQRT", "FNEG", "FABS", "FCMP", "FTST", "FINT", "FINTRZ",
+        ] {
+            for suffix in ["B", "W", "L", "S", "D", "X", "P"] {
+                retired.insert(format!("{base}.{suffix}"));
+            }
+        }
+        for mnemonic in retired {
+            selectors.push(package::ModeSelectorDescriptor {
+                owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into()),
+                mnemonic,
+                shape_key: package::MODE_SELECTOR_DIAGNOSTIC_SHAPE.into(),
+                mode_key: "semantic".into(),
+                operand_plan: format!(
+                    "{}{}{}operands_not0",
+                    package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX,
+                    super::package_programs::DIAG_RETIRED_FPU,
+                    package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR
+                ),
+                priority: 0,
+                unstable_widen: false,
+                width_rank: 0,
+            });
+        }
+        for mnemonic in ["FSCALE", "FREM"] {
+            selectors.push(package::ModeSelectorDescriptor {
+                owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into()),
+                mnemonic: mnemonic.into(),
+                shape_key: package::MODE_SELECTOR_DIAGNOSTIC_SHAPE.into(),
+                mode_key: "semantic".into(),
+                operand_plan: format!(
+                    "{}{}{}operands3",
+                    package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX,
+                    super::package_programs::DIAG_RETIRED_FPU,
+                    package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR
+                ),
+                priority: 0,
+                unstable_widen: false,
+                width_rank: 0,
+            });
+        }
+
         Ok(selectors)
     }
 

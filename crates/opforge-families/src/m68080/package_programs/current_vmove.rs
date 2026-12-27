@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Current two-EA VMOVE encoders; fixed and counted upper fields are disjoint.
+use super::*;
+use crate::m68080::{CURRENT_VECTOR_CLASS, CURRENT_VMOVE_FORMS};
+
+const FIXED: &str = "enc.m68080.current-vmove-second";
+const COUNTED: &str = "enc.m68080.current-vmove-counted-second";
+
+pub(super) fn semantic_programs(
+    owner: &ScopedOwner,
+) -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
+    let field = |input, shift, bits| EncodingFieldSpec {
+        input,
+        shift,
+        bits,
+        min: 0,
+        max: (1 << bits) - 1,
+    };
+    [false, true]
+        .into_iter()
+        .map(|counted| {
+            let mut fields = vec![field(1, 8, 2), field(2, 6, 2), field(3, 0, 3)];
+            if counted {
+                fields.push(field(4, 11, 5));
+            }
+            Ok(SemanticProgramDescriptor {
+                owner: owner.clone(),
+                id: if counted { COUNTED } else { FIXED }.into(),
+                kind: SemanticProgramKind::Encoding,
+                program: compile_encoding_program(&[EncodingStep::InputFields {
+                    base_input: 0,
+                    width: 2,
+                    endian: EncodingEndian::Big,
+                    fields,
+                }])?,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
+    let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
+    let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
+    let seq = MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX;
+    let shift = MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX;
+    let mask = MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX;
+    let mut selectors = Vec::new();
+    let modes = [
+        ("register", 0, ""),
+        ("direct", 0x10, MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX),
+        (
+            "direct",
+            0x18,
+            MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX,
+        ),
+        (
+            "direct",
+            0x20,
+            MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
+        ),
+    ];
+    let operand = |slot, kind, mode, prefix| {
+        if kind == "register" {
+            let r = format!("reg{slot}.class{CURRENT_VECTOR_CLASS}");
+            (
+                r.clone(),
+                format!("{r}{shift}3"),
+                format!("{r}{mask}7"),
+                mode,
+            )
+        } else {
+            let r = format!("{prefix}{slot}.class1");
+            (r.clone(), format!("{literal}0"), r, mode)
+        }
+    };
+    for form in CURRENT_VMOVE_FORMS {
+        for (src_shape, src_mode, src_prefix) in modes {
+            let (src, src_bank, src_low, src_mode) = operand(0, src_shape, src_mode, src_prefix);
+            for (dst_shape, dst_mode, dst_prefix) in modes {
+                let (dst, dst_bank, dst_low, dst_mode) =
+                    operand(1, dst_shape, dst_mode, dst_prefix);
+                let classes: &[u16] = if form.counted { &[0, 4] } else { &[0] };
+                for class in classes {
+                    let count = if form.counted {
+                        format!(",reg2.class{class}")
+                    } else {
+                        String::new()
+                    };
+                    let shape = format!(
+                        "{src_shape}_{dst_shape}{}",
+                        if form.counted { "_register" } else { "" }
+                    );
+                    let second = if form.counted { COUNTED } else { FIXED };
+                    selectors.push(ModeSelectorDescriptor{
+                        owner:owner.clone(),mnemonic:form.mnemonic.to_string(),shape_key:shape,mode_key:"semantic".into(),
+                        operand_plan:format!("{seq}match:_{sep}{src},{dst}{count};encode:{PARAM_FIELD_0}{sep}{literal}{},{src_low};encode:{second}{sep}{literal}{},{src_bank},{dst_bank},{dst_low}{count}",form.first_word|src_mode,form.second_word|dst_mode),
+                        priority:0,unstable_widen:false,width_rank:0,
+                    });
+                }
+            }
+        }
+    }
+    selectors
+}

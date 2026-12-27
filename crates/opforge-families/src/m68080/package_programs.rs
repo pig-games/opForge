@@ -280,6 +280,8 @@ const FPU_CONDITIONS: &[(&str, u32)] = &[
 ];
 
 pub const M68080_REGISTER_IDS: &[&str] = &[
+    "FP8", "FP9", "FP10", "FP11", "FP12", "FP13", "FP14", "FP15", "FP16", "FP17", "FP18", "FP19",
+    "FP20", "FP21", "FP22", "FP23", "FP24", "FP25", "FP26", "FP27", "FP28", "FP29", "FP30", "FP31",
     "V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V13", "V14",
     "V15", "V16", "V17", "V18", "V19", "V20", "V21", "V22", "V23", "V24", "V25", "V26", "V27",
     "V28", "V29", "V30", "V31", "E0", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10",
@@ -291,6 +293,9 @@ pub const M68080_REGISTER_IDS: &[&str] = &[
 
 /// Convert CPU-owned AMMX register spelling to an opaque class/index pair.
 pub fn compile_register_input(register: &str) -> Option<(u16, u16)> {
+    if let Some(index) = super::extended_fp_index(register) {
+        return Some((super::CURRENT_FP_HIGH_CLASS, u16::from(index)));
+    }
     if register.eq_ignore_ascii_case("SP") {
         return Some((1, 7));
     }
@@ -322,6 +327,12 @@ pub fn register_encodings() -> Vec<RegisterEncodingDescriptor> {
             index,
         }))
         .collect::<Vec<_>>();
+    encodings.extend((8_u16..32).map(|index| RegisterEncodingDescriptor {
+        owner: owner.clone(),
+        id: format!("FP{index}"),
+        class: super::CURRENT_FP_HIGH_CLASS,
+        index,
+    }));
     encodings.extend((0_u16..32).map(|index| RegisterEncodingDescriptor {
         owner: owner.clone(),
         id: format!("V{index}"),

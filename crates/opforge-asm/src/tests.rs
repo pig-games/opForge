@@ -5125,6 +5125,46 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_fp_register_file_and_arithmetic_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    FMUL FP8,FP16,FP24", &[0xfc, 0xc8, 0x08, 0xeb]),
+        ("    FADD FP31,FP0,FP16", &[0xfd, 0x4f, 0x00, 0xe8]),
+        ("    FSUB FP0,FP31,FP8", &[0xfc, 0x80, 0xf8, 0xe9]),
+        ("    FDIV FP16,FP0,FP7", &[0xfd, 0x00, 0x07, 0xec]),
+        ("    FADD.L D3,FP16,FP31", &[0xfc, 0xc3, 0x0f, 0x08]),
+        ("    FMUL.D (A2)+,FP8,FP24", &[0xfc, 0x5a, 0x88, 0x4b]),
+    ];
+    let mut lines = vec![".cpu 68080"];
+    lines.extend(cases.iter().map(|(line, _)| *line));
+    let expected = cases
+        .iter()
+        .flat_map(|(_, words)| words.iter().copied())
+        .collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&lines, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    for line in [
+        "    FADD FP32,FP0,FP1",
+        "    FADD V0,FP1,FP16",
+        "    FADD.D D1,FP16,FP31",
+        "    FADD.L (B1),FP16,FP31",
+    ] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], false).unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn m68080_current_vector_register_file_and_three_operand_words() {
     // Independently derived fixed selector words: W2 bit 6 remains zero.
     let opcodes = [

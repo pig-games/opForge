@@ -27,6 +27,15 @@ const TEXTURE_COORDINATE_WORD: u16 = 0;
 
 // Current 128-bit vector register file (separate from scalar and FPU registers).
 pub(crate) const CURRENT_VECTOR_CLASS: u16 = 9;
+pub(crate) const CURRENT_FP_HIGH_CLASS: u16 = 10;
+pub(crate) fn extended_fp_index(name: &str) -> Option<u8> {
+    let index = name
+        .to_ascii_uppercase()
+        .strip_prefix("FP")?
+        .parse::<u8>()
+        .ok()?;
+    (8..32).contains(&index).then_some(index)
+}
 pub(crate) const CURRENT_VECTOR_THREE_OPCODES: &[(&str, u16)] = &[
     ("VAND", 0x08),
     ("VOR", 0x09),

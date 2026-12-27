@@ -498,6 +498,9 @@ impl M68080CpuHandler {
     }
 
     fn banked_fpu_register_descriptor(name: &str) -> Option<(u16, u16)> {
+        if let Some(reg) = super::extended_fp_index(name) {
+            return Some((u16::from(reg / 8), u16::from(reg % 8)));
+        }
         if let Some(reg) = M68KFamilyHandler::fpu_data_register_number(name) {
             return Some((0, u16::from(reg)));
         }
@@ -673,12 +676,14 @@ impl M68080CpuHandler {
         };
         // Preserve the BANK-prefixed spelling where it already uses E registers.
         // FSQRT and B-based sources have no competing BANK form.
-        if base != "FSQRT"
-            && !banked_address
-            && (middle_code >= 8
-                || destination_code >= 8
-                || fp_code(source).is_some_and(|code| code >= 8))
-        {
+        let legacy_e = operands.iter().any(|operand| matches!(operand, Operand::FpuDataRegister { register, .. } if register.starts_with('E')));
+        let canonical_high = operands.iter().any(|operand| matches!(operand, Operand::FpuDataRegister { register, .. } if super::extended_fp_index(register).is_some()));
+        if canonical_high && (legacy_e || banked_address) {
+            return Some(EncodeResult::error(
+                "high FP registers require the direct unbanked FPU format",
+            ));
+        }
+        if base != "FSQRT" && !banked_address && legacy_e {
             return None;
         }
 
@@ -687,13 +692,26 @@ impl M68080CpuHandler {
                 1,
                 3,
                 EncodedAmmxVea {
-                    a_bit: 0,
-                    ea_bits: fp_code(source)?,
+                    a_bit: if canonical_high {
+                        fp_code(source)? >> 4
+                    } else {
+                        0
+                    },
+                    ea_bits: if canonical_high {
+                        fp_code(source)? & 15
+                    } else {
+                        fp_code(source)?
+                    },
                     extension: Vec::new(),
                 },
             )
         } else {
             let &(_, size) = DIRECT_FPU_SIZES.iter().find(|&&(name, _)| name == suffix)?;
+            if canonical_high && size == 2 && matches!(source, Operand::DataRegister { .. }) {
+                return Some(EncodeResult::error(
+                    "double FPU operands require a memory or immediate source",
+                ));
+            }
             let vea = match source {
                 Operand::Immediate { expr, .. } => {
                     let value = match M68KFamilyHandler::eval_expr(expr, ctx) {
@@ -722,7 +740,9 @@ impl M68080CpuHandler {
                         extension,
                     }
                 }
-                Operand::FpuDataRegister { register, span } if fp_code(source)? >= 8 => {
+                Operand::FpuDataRegister { register, span }
+                    if legacy_e && fp_code(source)? >= 8 =>
+                {
                     let data = Operand::DataRegister {
                         register: register.clone(),
                         span: *span,

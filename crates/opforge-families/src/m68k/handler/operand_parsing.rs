@@ -121,6 +121,11 @@ impl M68KFamilyHandler {
     pub(super) fn parse_fpu_data_register(
         expr: &Expr,
     ) -> Option<(String, opcore::tokenizer::Span)> {
+        if let Expr::Register(name, span) = expr {
+            if crate::m68080::extended_fp_index(name).is_some() {
+                return Some((name.to_ascii_uppercase(), *span));
+            }
+        }
         let (name, span) = match expr {
             Expr::Register(name, span) | Expr::Identifier(name, span) => {
                 (name.to_ascii_uppercase(), *span)

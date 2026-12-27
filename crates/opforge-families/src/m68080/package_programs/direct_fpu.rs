@@ -118,8 +118,13 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
 
     for &(base, opcode) in DIRECT_FPU_OPCODES {
         let sqrt = base == "FSQRT";
-        for middle_class in [2, 4] {
-            for destination_class in [2, 4] {
+        for middle_class in [2, 4, crate::m68080::CURRENT_FP_HIGH_CLASS] {
+            for destination_class in [2, 4, crate::m68080::CURRENT_FP_HIGH_CLASS] {
+                let canonical_high = middle_class == crate::m68080::CURRENT_FP_HIGH_CLASS
+                    || destination_class == crate::m68080::CURRENT_FP_HIGH_CLASS;
+                if canonical_high && (middle_class == 4 || destination_class == 4) {
+                    continue;
+                }
                 let middle = format!("reg1.class{middle_class}");
                 let dest = format!("reg2.class{destination_class}");
                 let high =
@@ -134,7 +139,7 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                 let dest_high = high(&dest);
                 let dest_low = low(&dest);
                 let classic_registers = middle_class == 2 && destination_class == 2;
-                let allow_unbanked_ea = sqrt || classic_registers;
+                let allow_unbanked_ea = sqrt || classic_registers || canonical_high;
 
                 let mut add_form = |mnemonic: &str,
                                     form,
@@ -162,15 +167,26 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                     });
                 };
 
-                for source_class in [2, 4] {
-                    if sqrt || (classic_registers && source_class == 2) {
+                for source_class in [2, 4, crate::m68080::CURRENT_FP_HIGH_CLASS] {
+                    let high_source = source_class == crate::m68080::CURRENT_FP_HIGH_CLASS;
+                    if (canonical_high && source_class == 4)
+                        || (high_source && (middle_class == 4 || destination_class == 4))
+                    {
+                        continue;
+                    }
+                    if sqrt || canonical_high || (classic_registers && source_class != 4) {
                         let source = format!("reg0.class{source_class}");
+                        let fields = if high_source {
+                            format!("{},{}", low(&source), high(&source))
+                        } else {
+                            format!("{source},{literal}0")
+                        };
                         add_form(
                             base,
                             register_form.to_string(),
                             &source,
                             DIRECT_FPU_FIRST_WORD,
-                            &format!("{source},{literal}0"),
+                            &fields,
                             DIRECT_FPU_REGISTER_FORMAT | opcode,
                             "",
                         );
@@ -184,15 +200,17 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                     let direct = || "direct_register_register".to_string();
 
                     if allow_unbanked_ea {
-                        add_form(
-                            &mnemonic,
-                            register_form.to_string(),
-                            "reg0.class0",
-                            first,
-                            &format!("reg0.class0,{literal}0"),
-                            second,
-                            "",
-                        );
+                        if suffix != "D" || !canonical_high {
+                            add_form(
+                                &mnemonic,
+                                register_form.to_string(),
+                                "reg0.class0",
+                                first,
+                                &format!("reg0.class0,{literal}0"),
+                                second,
+                                "",
+                            );
+                        }
 
                         let immediate_program = match suffix {
                             "L" => PARAM_SCALAR_LONG,
@@ -230,7 +248,7 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
 
                     // For a sized FSQRT, the scalar E-register index carries
                     // A in bit 4 and its VEA mode/register code in bits 3-0.
-                    if sqrt {
+                    if sqrt && !canonical_high {
                         let source = "reg0.class4";
                         let vea = format!(
                             "{source}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15,{source}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4"
@@ -247,6 +265,9 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                     }
 
                     for address_class in [1, 5, 8] {
+                        if canonical_high && address_class == 5 {
+                            continue;
+                        }
                         if address_class != 5 && !allow_unbanked_ea {
                             continue;
                         }

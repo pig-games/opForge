@@ -433,6 +433,7 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::semantic_programs(&owner)?;
     programs.extend(current_vmove::semantic_programs(&owner)?);
+    programs.push(current_vector::pair_second_program(&owner)?);
     programs.push(branches::program(&owner)?);
     programs.extend(pc_relative::programs(&owner)?);
     for bits in [0, 0x800, 0x8000, 0x8800] {
@@ -1130,6 +1131,16 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .map(|form| form.mnemonic.to_string()),
     );
     mnemonics.extend(
+        super::CURRENT_VECTOR_UNARY_OPCODES
+            .iter()
+            .map(|(name, _, _, _)| name.to_string()),
+    );
+    mnemonics.extend(
+        super::CURRENT_VECTOR_MEMORY_OPCODES
+            .iter()
+            .map(|(name, _, _)| name.to_string()),
+    );
+    mnemonics.extend(
         super::CURRENT_MULTIPLE_OPCODES
             .iter()
             .map(|(name, _, _, _)| name.to_string()),
@@ -1184,6 +1195,8 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             mnemonics.push(row.mnemonic);
         }
     }
+    let mut seen = std::collections::BTreeSet::new();
+    mnemonics.retain(|name| seen.insert(name.clone()));
     mnemonics
 }
 
@@ -1266,6 +1279,21 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
         super::CURRENT_VMOVE_FORMS
             .iter()
             .map(|form| form.mnemonic.to_string()),
+    );
+    forms.extend(
+        super::CURRENT_VECTOR_UNARY_OPCODES
+            .iter()
+            .map(|(name, _, _, _)| name.to_string()),
+    );
+    forms.extend(
+        super::CURRENT_VECTOR_MEMORY_OPCODES
+            .iter()
+            .map(|(name, _, _)| name.to_string()),
+    );
+    forms.extend(
+        super::CURRENT_VECTOR_THREE_OPCODES
+            .iter()
+            .map(|(name, _)| name.to_string()),
     );
     forms.extend(
         super::CURRENT_MULTIPLE_OPCODES
@@ -1664,6 +1692,8 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     let mut selectors = brief_index::selectors(&owner);
     selectors.extend(current_vector::selectors(&owner));
     selectors.extend(current_vector::multiple_selectors(&owner));
+    selectors.extend(current_vector::unary_selectors(&owner));
+    selectors.extend(current_vector::memory_selectors(&owner));
     selectors.extend(current_vmove::selectors(&owner));
     selectors.extend(branches::selectors(&owner));
     selectors.extend(immediate_alu::selectors(&owner));

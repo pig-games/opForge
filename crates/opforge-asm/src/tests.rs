@@ -5125,6 +5125,56 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_vector_pair_mask_splat_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    BSEL V31,V16,V8", &[0xff, 0x8f, 0x08, 0x0d]),
+        ("    C2P V0,V1,V2", &[0xfe, 0x00, 0x12, 0x0e]),
+        ("    P2C V31,V16,V8", &[0xff, 0x8f, 0x08, 0x0f]),
+        ("    UNPACKPIX V16,V1,V30", &[0xff, 0x40, 0x1e, 0x20]),
+        ("    UNPACKBUSW V0,V1,V2", &[0xfe, 0x00, 0x12, 0x21]),
+        ("    MERGEB (A2),V17,V30", &[0xfe, 0xd2, 0x1e, 0x22]),
+        ("    MERGEW V31,V2,V0", &[0xff, 0x0f, 0x20, 0x23]),
+        ("    MERGEL V0,V2,V4", &[0xfe, 0x00, 0x24, 0x24]),
+        ("    STOREMASK V3,D17,(A2)", &[0xfe, 0x52, 0x31, 0x04]),
+        ("    PACKUSWB V16,V31,(A2)+", &[0xfe, 0xda, 0x0f, 0x06]),
+        ("    PACKPIX V31,V0,-(A0)", &[0xfe, 0xa0, 0xf0, 0x07]),
+        ("    SPLATB D17,V31", &[0xff, 0x41, 0x4f, 0x01]),
+        ("    SPLATW (A0),V16", &[0xfe, 0x50, 0xc0, 0x01]),
+        ("    SPLATL D8,V1", &[0xfe, 0x08, 0x81, 0x01]),
+        ("    VLSR1 V31,V2", &[0xff, 0x0f, 0x12, 0x30]),
+        ("    VLSL1 (A2),V16", &[0xfe, 0x52, 0x10, 0x31]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MERGEB V0,V1,V3",
+            "    UNPACKPIX (A0),V0,V31",
+            "    STOREMASK V1,V2,(A0)",
+            "    PACKPIX V1,D2,(A0)",
+            "    SPLATB V0,V1",
+            "    VLSR1 D0,V1",
+            "    MERGEW V0,D1,V2",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn m68080_current_vmove_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    VMOVE16 (A0)+,(A1)+", &[0x0e, 0xd8, 0x54, 0x19]),

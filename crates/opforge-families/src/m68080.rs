@@ -85,9 +85,32 @@ pub(crate) const CURRENT_VECTOR_THREE_OPCODES: &[(&str, u16)] = &[
     ("VMULA", 0x19),
     ("VMULHW", 0x1a),
     ("VMULLW", 0x1b),
+    ("BSEL", 0x0d),
+    ("C2P", 0x0e),
+    ("P2C", 0x0f),
+    ("UNPACKPIX", 0x20),
+    ("UNPACKBUSW", 0x21),
+    ("MERGEB", 0x22),
+    ("MERGEW", 0x23),
+    ("MERGEL", 0x24),
     ("VAVG.B", 0x28),
 ];
 
+const CURRENT_VECTOR_UNARY_OPCODES: &[(&str, u16, u16, bool)] = &[
+    ("SPLATB", 1, 4, true),
+    ("SPLATW", 1, 12, true),
+    ("SPLATL", 1, 8, true),
+    ("VLSR1", 0x30, 1, false),
+    ("VLSL1", 0x31, 1, false),
+];
+const CURRENT_VECTOR_MEMORY_OPCODES: &[(&str, u16, bool)] = &[
+    ("STOREMASK", 4, true),
+    ("PACKUSWB", 6, false),
+    ("PACKPIX", 7, false),
+];
+fn current_pair_opcode(opcode: u16) -> bool {
+    (0x20..=0x24).contains(&opcode)
+}
 // November 2026 PRM coprocessor ID 6 floating-point operations.
 const DIRECT_FPU_OPCODES: &[(&str, u16)] = &[
     ("FADD", 0x08),

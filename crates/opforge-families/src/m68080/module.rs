@@ -594,41 +594,72 @@ impl CpuModule for M68080CpuModule {
                 retired.insert(format!("{base}.{suffix}"));
             }
         }
-        for mnemonic in retired {
-            selectors.push(package::ModeSelectorDescriptor {
+        let reject =
+            |mnemonic: String, shape: &str, inputs: &str| package::ModeSelectorDescriptor {
                 owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into()),
                 mnemonic,
-                shape_key: package::MODE_SELECTOR_DIAGNOSTIC_SHAPE.into(),
+                shape_key: shape.into(),
                 mode_key: "semantic".into(),
                 operand_plan: format!(
-                    "{}{}{}operands_not0",
+                    "{}{}{}{}",
                     package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX,
                     super::package_programs::DIAG_RETIRED_FPU,
-                    package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR
+                    package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR,
+                    inputs
                 ),
                 priority: 0,
                 unstable_widen: false,
                 width_rank: 0,
-            });
+            };
+        // Canonical package-only callers do not enter the source diagnostic
+        // fallback. For wholly retired forms, reject their old operand shapes
+        // directly, without interpreting a memory expression as a scalar.
+        let two =
+            "register_register|register_direct|direct_register|direct_direct|immediate_register";
+        let three = "register_register_register|direct_register_register|immediate_register_register|direct_direct_direct";
+        for mnemonic in retired {
+            let (base, suffix) = mnemonic.split_once('.').unwrap_or((&mnemonic, ""));
+            let arithmetic = super::DIRECT_FPU_OPCODES
+                .iter()
+                .any(|&(name, _)| name == base);
+            let unary = super::CURRENT_FPU_UNARY_SUBOPS
+                .iter()
+                .any(|&(name, _)| name == base);
+            let current_suffix = suffix.is_empty() || matches!(suffix, "L" | "S" | "D");
+            let shape = if (arithmetic || unary) && current_suffix {
+                if arithmetic {
+                    Some(two.to_string())
+                } else if base != "FTST" {
+                    Some(format!("register|{three}"))
+                } else {
+                    None
+                }
+            } else if matches!(base, "FMOVE" | "FMOVEM") {
+                Some(two.to_string())
+            } else if matches!(base, "FLOADI" | "FSTOREI" | "FMOVERZ" | "FMOVEURZ") {
+                Some("register_register|register_direct".to_string())
+            } else if (arithmetic || unary) && suffix == "W" {
+                Some(format!("{two}|{three}"))
+            } else {
+                None
+            };
+            if let Some(shape) = shape {
+                selectors.push(reject(mnemonic.clone(), &shape, "literal:0"));
+            }
+            selectors.push(reject(
+                mnemonic,
+                package::MODE_SELECTOR_DIAGNOSTIC_SHAPE,
+                "operands_not0",
+            ));
         }
         for mnemonic in ["FSCALE", "FREM"] {
-            selectors.push(package::ModeSelectorDescriptor {
-                owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into()),
-                mnemonic: mnemonic.into(),
-                shape_key: package::MODE_SELECTOR_DIAGNOSTIC_SHAPE.into(),
-                mode_key: "semantic".into(),
-                operand_plan: format!(
-                    "{}{}{}operands3",
-                    package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX,
-                    super::package_programs::DIAG_RETIRED_FPU,
-                    package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR
-                ),
-                priority: 0,
-                unstable_widen: false,
-                width_rank: 0,
-            });
+            selectors.push(reject(mnemonic.into(), three, "literal:0"));
+            selectors.push(reject(
+                mnemonic.into(),
+                package::MODE_SELECTOR_DIAGNOSTIC_SHAPE,
+                "operands3",
+            ));
         }
-
         Ok(selectors)
     }
 

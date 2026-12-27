@@ -159,6 +159,8 @@ pub enum M68080MnemonicKind {
     CurrentVectorThree,
     CurrentMultiple,
     CurrentVmove,
+    CurrentVectorUnary,
+    CurrentVectorMemory,
     Addiw,
     Cmpiw,
     Clrq,
@@ -729,6 +731,13 @@ fn m68080_base_kind(base: &str) -> Option<M68080MnemonicKind> {
         }
         "VMOVE8" | "VMOVE16" | "VMOVE16C" | "VMOVE32" => Some(M68080MnemonicKind::CurrentVmove),
         "VLOADM" | "VSTOREM" | "DATASTM" | "DATALDM" => Some(M68080MnemonicKind::CurrentMultiple),
+        "P2C" | "UNPACKPIX" | "UNPACKBUSW" | "MERGEB" | "MERGEW" | "MERGEL" => {
+            Some(M68080MnemonicKind::CurrentVectorThree)
+        }
+        "SPLATB" | "SPLATW" | "SPLATL" | "VLSR1" | "VLSL1" => {
+            Some(M68080MnemonicKind::CurrentVectorUnary)
+        }
+        "STOREMASK" | "PACKPIX" => Some(M68080MnemonicKind::CurrentVectorMemory),
         "ADDIW" => Some(M68080MnemonicKind::Addiw),
         "CMPIW" => Some(M68080MnemonicKind::Cmpiw),
         "EXTUB" => Some(M68080MnemonicKind::Extub),

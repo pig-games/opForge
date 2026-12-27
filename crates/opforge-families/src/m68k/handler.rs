@@ -859,8 +859,11 @@ impl FamilyHandler for M68KFamilyHandler {
                 M68080MnemonicKind::CurrentVectorThree
                     | M68080MnemonicKind::CurrentMultiple
                     | M68080MnemonicKind::CurrentVmove
+                    | M68080MnemonicKind::CurrentVectorUnary
+                    | M68080MnemonicKind::CurrentVectorMemory
             )
-        ) {
+        ) || (matches!(mnemonic.to_ascii_uppercase().as_str(),"C2P"|"PACKUSWB"|"BSEL") &&
+            exprs.iter().any(|expr| matches!(expr,Expr::Register(name,_) | Expr::Identifier(name,_) if name.to_ascii_uppercase().starts_with('V')))) {
             return exprs
                 .iter()
                 .map(|expr| {

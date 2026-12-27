@@ -77,6 +77,13 @@ the search. CPU, state, operand and source-name selection stay with the
 respective callers. The index borrows the admitted package only during
 preparation and never enters a packed record.
 
+The physical reader lends the source adapter a package and an instruction
+query for one line. The query consults the active frontend dictionary in
+package order. It skips entries with roles and requires an instruction row
+for the matching name. A shared directive spelling alone cannot establish
+a mnemonic. The reader keeps ownership of the scratch space and refreshes
+the view on each line. The source adapter keeps no index pointer.
+
 ## Source records and captured templates
 
 The frontend checks for an active captured body once for the two local
@@ -92,6 +99,12 @@ The scope classifier identifies splices. The frontend passes the original
 dot token in A3 to `templates.spliceBody`, which checks the position,
 argument and current body owner. This borrow ends before replay resumes.
 
+Source-profile calls can use the template index before a name is bound.
+Bound identifiers and unbound spellings share the folded hash of their final
+component. The index supplies candidates in definition order. The frontend
+still checks the template kind and the exact leaf spelling, including case,
+before turning operands into a call. No lookup interns a rejected spelling.
+
 ## Tokenizer byte classification
 
 `vm.tkvm.char_predicates` owns the native single-line byte flags used by
@@ -101,9 +114,33 @@ unknown IDs never match. A number body can include letters and underscores
 before normalization. That flag is private to scanning. Case policy and
 handling of prefixes and a trailing prime remain in the scanner.
 
+The tokenizer charges each attempted step before checking the bytecode
+cursor. A3 holds the program end through opcode dispatch and scanner calls.
+Number normalization and composed names receive that same end in A1. Taken
+branches use the saved program base, length and validated target offset.
+Identifier and number scanners classify and copy the same source byte.
+Until a token commits, its scratch offset stays local to the scan. Overflow
+reports the token start and preserves the previously committed extent.
+
 Every jump checks for a complete operand before evaluating its predicate.
 Only a taken jump reads and validates the target. A target equal to the end
 of the program still reaches the next VM step and its budget check.
+
+## Packed control and text records
+
+During layout the [branch owner](../../native/motorola68000/amigaos/assembler/language/branches.asm)
+asks PRVM to classify the current record. When a control has a label in an
+active parent, the owner returns its extent without changing branch state.
+Layout publishes the label at the current position and resumes the control
+with the same record. That guard can read the label even if the guard selects
+a different arm. All other records need one classification for this step.
+
+Each [packed text request](../../native/motorola68000/amigaos/vm/prvm/packed_text.asm)
+validates its complete directive program. Within that check, a register tracks
+the low five bits of each ID. If a bit is already set, the VM compares
+the complete ID with all earlier rows. Only the prefix length, nesting depth
+and operand count start at zero. The VM writes each delimiter and operand
+span before making it available and clears the published result separately.
 
 ## Assembly execution controller
 
@@ -128,6 +165,16 @@ or a reentrancy change. The no-growth baseline records this reviewed partition
 without labeling semantic routines as facades. It does not authorize new
 responsibilities in the controller.
 
+The optional [sizing table](../../native/motorola68000/amigaos/assembler/layout/sizing_widths.i)
+belongs to a frozen stream and one immutable package. It keys the complete
+operand view by stream offset and length. Every attempted row must pass the
+independence checks, including rows that lose. Tuple shape, literal leaves,
+plain register names and register masks can qualify. A product that might
+evaluate a scale or an identity still rules out reuse. Symbol reads, position
+dependence, unresolved values, fixups and mutable state also require live work.
+Each hit supplies only an extent. Section checks and position updates still run.
+The table is released before final emission or a package change.
+
 ## Section traversal
 
 `assembler.layout.sections` owns one indexed geometry for concrete and logical
@@ -146,6 +193,30 @@ transport. Mapped/BSS/object layouts and actual Hunk output retain section
 provenance. Geometry does not select Hunk serialization: the output request owns
 relocation policy. The assembly session retains suspension, source positions,
 diagnostics and cleanup.
+
+## Instruction candidate selection
+
+The [candidate index](../../native/motorola68000/amigaos/packages/candidate_ranges.asm)
+belongs to one immutable package lease. Each of its 128 slots records the
+starting owner, numeric mnemonic, qualifier and operand shape. A hit returns
+the first possible row, the remaining span and the next owner. Shapes can be
+interleaved. The search stops skipping rows as soon as it sees the requested
+shape or a diagnostic row. The encoder still checks every applicable row in
+order, including its live predicates, priority and width.
+
+A separate 256-byte table uses the low byte of a register name ID to rule out
+absent names or locate one possible row. The caller checks the full name and
+class. A shared bucket or a table with more than 254 rows uses ordered search.
+Binding a package clears the previous lease even if the package address is
+unchanged. Unordered instruction tables retain the full scan.
+
+The [tuple reader](../../native/motorola68000/amigaos/assembler/prepare/tuples.asm)
+selects an item only after validating the complete numeric operand.
+A leading scalar counts as the first item. Parentheses around a single
+scalar expose the inner capsule. Name and product spans keep their original
+bounds. A failed selection restores the input bounds and clears the arity.
+The reader checks framing only. Register meaning and expression evaluation
+stay with the package and expression owners.
 
 ## Selected instruction result
 
@@ -407,6 +478,19 @@ source/asset stamps to the cache session and owns current origin paths.
 `amigaos.dos.Fib` remains the shared public OS directory-entry layout used
 by source enumeration and file stamp checks.
 
+## Capacity of native memory blocks
+
+A caller can ask [the block allocator](../../native/motorola68000/amigaos/platform/memory.asm)
+for ordinary, bounded or exact growth. An ordinary request can reuse a
+block that previously grew past the default limit. A bounded request tests
+its own limit first. An exact request enforces the default limit first.
+The latter two can therefore reject a request even when the bytes fit.
+
+The common successful return changes only D0 and the condition codes.
+On a miss, ordinary growth uses the bounded policy with the default limit.
+Exact growth still rounds to eight bytes. Growth preserves the old block
+until allocation succeeds and copies only the used prefix.
+
 ## Shared byte paging
 
 `platform.paged_store` owns dense byte offsets, stable numeric leases, optional
@@ -441,6 +525,13 @@ directory metadata. Simultaneous scopes share the process budget.
 `scope_layout.INDEX` owns its numeric block index independently. RAM-only
 compiler and library owners retain their existing route, and the final ordered
 execution stream remains contiguous.
+
+Import resolution can reuse a checked canonical path and the entry's own
+length. Each lexical session has 64 eight-byte slots indexed by entry ordinal.
+Reads check the full index and confirm that names remain live. A write evicts
+its slot before requesting a mutable view, even when that request fails.
+Aliases follow the stored spelling ID. These slots contain no page addresses,
+binding results or declaration flags.
 
 ## ASCII spelling comparison
 

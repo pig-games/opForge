@@ -151,3 +151,43 @@ done
 	tst.l d0
 	rts
 	.bend  ; lookupDictionary
+
+	.pub
+; A0/D0=bounded spelling, A1=configured scratch for the active package.
+; D0/CCR=1 on any plain entry with instruction rows, zero if absent.
+; Preserve all other registers. Equal entries can have different roles.
+hasInstruction	.block
+	movem.l d1-d3/d6-d7/a0-a4/a6, -(sp)
+	move.l d0, d6
+	beq.w absent
+	movea.l a1, a6
+	movea.l a0, a2
+	bsr.w dictionaryBucket
+entry
+	bsr.w nextDictionaryMatch
+	bne.w absent
+	tst.b package.DictionaryEntry.Roles(a3)
+	bne.w entry
+	move.w package.DictionaryEntry.Name(a3), d3
+	; Shared directive spellings may also be in the dictionary.
+	movea.l PACKAGE_BASE(a6), a4
+	move.l package.Header.RowCount(a4), d2
+	adda.l package.Header.Rows(a4), a4
+instruction
+	tst.l d2
+	beq.w entry
+	cmp.w package.Row.Name(a4), d3
+	beq.w found
+	adda.w #package.ROW_BYTES, a4
+	subq.l #1, d2
+	bra.w instruction
+found
+	moveq #1, d0
+	bra.w done
+absent
+	moveq #0, d0
+done
+	movem.l (sp)+, d1-d3/d6-d7/a0-a4/a6
+	rts
+	.bend  ; hasInstruction
+	.priv

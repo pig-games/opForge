@@ -1,4 +1,4 @@
-; Candidate range component lookup and immutable row ordering.
+; Candidate plans for ordered owners with non-contiguous operand shapes.
 ; @opforge-owner: opforge.tests.assembler.candidate_ranges
 .module opforge.tests.assembler.candidate_ranges
 .cpu 68020
@@ -120,6 +120,51 @@ cases	.block
 	jsr ranges.next
 	tst.l d3
 	bne.w bad
+	; Only the second row in owner 1 matches shape 4. Owner 7 has none.
+	move.b #4, Table+2*pkg.ROW_BYTES+pkg.Row.Shape
+	lea Package, a0
+	jsr ranges.prepare
+	move.l #$000a0004, d5
+	bsr.w query
+	lea Table+2*pkg.ROW_BYTES, a2
+	cmpa.l a2, a5
+	bne.w bad
+	cmpi.l #1, d3
+	bne.w bad
+	jsr ranges.next
+	tst.l d3
+	bne.w bad
+	; A cached start cannot hide the earlier row for a different shape.
+	bsr.w first
+	lea Table+pkg.ROW_BYTES, a2
+	cmpa.l a2, a5
+	bne.w bad
+	cmpi.l #2, d3
+	bne.w bad
+	; Skip all of owner 1. Its absence cannot hide a later diagnostic
+	; whose own shape differs from the requested one.
+	move.b #pkg.RECIPE_DIAGNOSTIC, Table+5*pkg.ROW_BYTES+pkg.Row.Recipe
+	lea Package, a0
+	jsr ranges.prepare
+	move.l #$000a0009, d5
+	bsr.w query
+	lea Table+5*pkg.ROW_BYTES, a2
+	cmpa.l a2, a5
+	bne.w bad
+	cmpi.l #1, d3
+	bne.w bad
+	bsr.w query
+	cmpa.l a2, a5
+	bne.w bad
+	cmpi.l #1, d3
+	bne.w bad
+	jsr ranges.next
+	tst.l d3
+	bne.w bad
+	clr.b Table+5*pkg.ROW_BYTES+pkg.Row.Recipe
+	clr.b Table+2*pkg.ROW_BYTES+pkg.Row.Shape
+	lea Package, a0
+	jsr ranges.prepare
 	; Missing qualifier and a gap between numeric name IDs.
 	moveq #1, d7
 	bsr.w first
@@ -212,20 +257,65 @@ cases	.block
 	bsr.w first
 	cmpi.l #2, d3
 	bne.w bad
+	; One unique register, a low-byte collision and a duplicate full name.
+	move.l #pkg.HEADER_BYTES+ROWS*pkg.ROW_BYTES, pkg.Header.RegisterRows(a0)
+	move.l #pkg.HEADER_BYTES+ROWS*pkg.ROW_BYTES+4*pkg.REGISTER_BYTES, pkg.Header.Bytes(a0)
+	move.l #4, pkg.Header.RegisterCount(a0)
+	move.w #$abff, Registers
+	move.w #$0001, Registers+pkg.REGISTER_BYTES
+	move.w #$12ff, Registers+2*pkg.REGISTER_BYTES
+	move.w #$abff, Registers+3*pkg.REGISTER_BYTES
+	jsr ranges.prepare
+	move.w #$0001, d1
+	movea.l a0, a6
+	jsr ranges.registerSpan
+	cmpi.l #1, d0
+	bne.w bad
+	lea Registers+pkg.REGISTER_BYTES, a2
+	cmpa.l a2, a6
+	bne.w bad
+	move.w #$0002, d1
+	movea.l a0, a6
+	jsr ranges.registerSpan
+	tst.l d0
+	bne.w bad
+	move.w #$abff, d1
+	movea.l a0, a6
+	jsr ranges.registerSpan
+	cmpi.l #4, d0
+	bne.w bad
+	lea Registers, a2
+	cmpa.l a2, a6
+	bne.w bad
+	; The same address with a shorter register table must forget old slots.
+	move.l #1, pkg.Header.RegisterCount(a0)
+	jsr ranges.prepare
+	move.w #$0001, d1
+	movea.l a0, a6
+	jsr ranges.registerSpan
+	tst.l d0
+	bne.w bad
 	moveq #0, d0
 	rts
 bad
 	moveq #1, d0
 	rts
 .bend  ; cases
-; Supply the full validated table as the caller does before first.
+; Default shape zero. Use the same packed key as encoding.encode.
 first	.block
+	move.w d6, d5
+	swap d5
+	move.w d7, d5
+	lsl.w #8, d5
+	bra.w query
+.bend  ; first
+query	.block
 	lea Package, a0
 	lea Table, a5
 	moveq #ROWS, d3
 	jsr ranges.first
 	rts
-.bend  ; first
+.bend  ; query
 ; Linear fallback returns the entire original table once, then exhausts.
 linear	.block
 	lea Table, a2
@@ -252,6 +342,7 @@ Result	.byte $5a
 .align 4
 Package	.res byte, pkg.HEADER_BYTES
 Table	.res byte, ROWS*pkg.ROW_BYTES
+Registers	.res byte, 4*pkg.REGISTER_BYTES
 Empty	.res byte, pkg.HEADER_BYTES
 DosBase	.res long, 1
 OutputHandle	.res long, 1

@@ -1,4 +1,4 @@
-//! Actual-native branch decoding proof, using the live generic Rust interpreter.
+//! Native branch and rule checks against Rust, plus scratch-capacity contracts.
 use super::*;
 use vm::portable_contract::{PortableOperatorKind, PortableTokenKind};
 use vm::runtime_portable_types::{PortableTokenizeRequest, PortableTokenizerByteStream};
@@ -96,13 +96,87 @@ fn cases() -> Vec<Case> {
 }
 
 fn batch() -> (Vec<u8>, Vec<u8>) {
+    encode(cases())
+}
+
+fn boundary_batch() -> (Vec<u8>, Vec<u8>) {
+    // Program and source are adjacent in the guest. The missing numeric flag
+    // and missing name suffix would both be valid if taken from the source.
+    // With one step, a mistaken read gives budget exhaustion at the next PC.
+    let mut cases = Vec::new();
+    for (name, source, program, budget, expected) in [
+        ("missing-flag", "", vec![19, 0, 1, 0, 0, 10], 1, 6),
+        ("missing-suffix", "a", vec![20, b'@', 1, 9, 1], 1, 6),
+        ("numeric", "", vec![19, 0, 1, 0, 0, 10, 0, 0], 2, 0),
+        ("composed", "", vec![20, b'@', 1, 9, 1, b'a', 0], 2, 0),
+        ("end-budget", "", vec![7, 5, 0, 0, 0], 1, 7),
+        ("end-fetch", "", vec![7, 5, 0, 0, 0], 2, 6),
+        ("truncated-loop", "", vec![7, 0, 0, 0], 1, 6),
+        ("back-edge", "", vec![7, 0, 0, 0, 0], 257, 7),
+    ] {
+        cases.push(Case {
+            name: name.into(),
+            source,
+            program,
+            budget,
+            expected,
+        });
+    }
+    encode(cases)
+}
+
+// The capacity mode gives the VM 14 scratch bytes, independent of the
+// portable interpreter's storage. Capture the cursor, committed extent,
+// token count and kinds even on failure. No normalization opcodes run.
+fn word_scan_batch() -> (Vec<u8>, Vec<u8>) {
+    const SCAN_IDENTIFIER: u8 = 15;
+    const SCAN_NUMBER: u8 = 16;
+    const ADVANCE: u8 = 2;
+    const END: u8 = 0;
+    const OVERFLOW: u32 = 3;
+    const NEWLINE: u32 = 1;
+    const ID: u32 = 0;
+    const NUMBER: u32 = 2;
+    const CAPACITY_AND_KINDS: u16 = 0x5000;
+
+    let id_number = [SCAN_IDENTIFIER, ADVANCE, SCAN_NUMBER, END];
+    let number_id = [SCAN_NUMBER, ADVANCE, SCAN_IDENTIFIER, END];
+    let cases: [(_, _, _, _, _, &[u32]); 8] = [
+        (id_number, "Ab' $123456789A", 0, 15, 14, &[ID, NUMBER]),
+        (id_number, "Ab' $123456789AB", OVERFLOW, 4, 3, &[ID]),
+        (number_id, "0123456789 AaB'", 0, 15, 14, &[NUMBER, ID]),
+        (number_id, "0123456789 AaBC'", OVERFLOW, 11, 10, &[NUMBER]),
+        (id_number, "ABCDEF01234567' 1", OVERFLOW, 0, 0, &[]),
+        (number_id, "123456789012345 A", OVERFLOW, 0, 0, &[]),
+        (number_id, "12 A\r", NEWLINE, 4, 0, &[]),
+        (id_number, "\n 1", NEWLINE, 0, 0, &[]),
+    ];
+    let mut input = (cases.len() as u32).to_be_bytes().to_vec();
+    let mut oracle = Vec::new();
+    for (program, source, status, cursor, used, kinds) in cases {
+        input.extend(4u32.to_be_bytes());
+        input.extend((program.len() as u16).to_be_bytes());
+        input.extend((CAPACITY_AND_KINDS | source.len() as u16).to_be_bytes());
+        input.extend(program);
+        input.extend(source.as_bytes());
+        if source.len() % 2 == 1 {
+            input.push(0);
+        }
+        let mut record = [u32::MAX; 16];
+        record[..8].copy_from_slice(&[status, cursor, used, 0, 0, 0, 0, kinds.len() as u32]);
+        record[8..8 + kinds.len()].copy_from_slice(kinds);
+        oracle.extend(record.into_iter().flat_map(u32::to_be_bytes));
+    }
+    (input, oracle)
+}
+
+fn encode(cases: Vec<Case>) -> (Vec<u8>, Vec<u8>) {
     let model = load_opasm_model_from_package_bytes(&tkpkg_smoke_package_bytes());
     let template = model
         .resolve_tokenizer_vm_program("m68020", None)
         .unwrap()
         .unwrap();
     let policy = model.resolve_token_policy("m68020", None).unwrap();
-    let cases = cases();
     let mut input = (cases.len() as u32).to_be_bytes().to_vec();
     let mut oracle = Vec::new();
     for case in cases {
@@ -128,6 +202,9 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
                 let message = error.to_string();
                 if message.contains("step budget exceeded") {
                     7
+                } else if message.contains("invalid tokenizer VM composed-name policy") {
+                    assert_eq!(case.program.first(), Some(&20), "{}", case.name);
+                    6
                 } else {
                     assert!(
                         message.contains("truncated") || message.contains("exceeds program length"),
@@ -154,12 +231,34 @@ fn tokenizer_branch_live_oracle_covers_boundaries() {
     let (input, oracle) = batch();
     assert!(input.len() < 8192);
     assert_eq!(oracle.len(), 64 * 4);
+    let (input, oracle) = boundary_batch();
+    assert!(input.len() < 8192);
+    assert_eq!(oracle.len(), 8 * 4);
+    let (input, oracle) = word_scan_batch();
+    assert!(input.len() < 8192);
+    assert_eq!(oracle.len(), 8 * 64);
 }
 
 #[test]
 #[ignore = "requires configured FS-UAE; one bounded fresh native batch"]
 fn tokenizer_branch_fs_uae() {
-    let (input, oracle) = batch();
+    verify_batch(batch());
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; bounded tokenizer operand and step checks"]
+fn tokenizer_boundaries_fs_uae() {
+    verify_batch(boundary_batch());
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; exact-fit and partial scanner records"]
+fn tokenizer_word_scan_fs_uae() {
+    verify_batch(word_scan_batch());
+}
+
+fn verify_batch((input, oracle): (Vec<u8>, Vec<u8>)) {
+    let count = u32::from_be_bytes(input[..4].try_into().unwrap());
     match crate::fs_uae_smoke::run_tkvm_branch_harness_from_env(&workspace_root(), &input, &oracle)
         .expect("native tokenizer branch proof")
     {
@@ -168,8 +267,13 @@ fn tokenizer_branch_fs_uae() {
         }
         crate::fs_uae_smoke::FsUaeSmokeOutcome::Completed { runs } => {
             assert_eq!(runs.len(), 1);
-            assert!(runs[0].success, "{}\n{}", runs[0].stdout, runs[0].stderr);
-            println!("64 tokenizer branch cases matched the live generic Rust interpreter");
+            assert!(
+                runs[0].success && runs[0].protocol_completed && runs[0].exit_code == Some(0),
+                "{}\n{}",
+                runs[0].stdout,
+                runs[0].stderr
+            );
+            println!("{count} tokenizer cases matched their expected status and records");
         }
     }
 }

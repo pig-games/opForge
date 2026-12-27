@@ -230,10 +230,7 @@ first
 	bne.w bad
 	bra.w rhs
 keyword
-	move.l d4, -(sp)
-	jsr profileImport.find
-	move.l (sp)+, d4
-	cmpi.l #profileImport.EQU_OP, d0
+	jsr profileImport.isEquate
 	bne.w bad
 rhs
 	bsr.w nextWord

@@ -846,6 +846,55 @@ fn invaders_cases() -> Vec<(Case, &'static [&'static str])> {
     repeated.expected = Some(bytes);
     list.push((repeated, PRESET));
 
+    // A forward branch forces sizing retries. Fixed register tuples and
+    // masks can share their extents while the indexed displacement changes.
+    let indexed = "move.l counter+1(a0,d0.l*2),d1";
+    let product = "move.l (a0,d0.w*counter),d1";
+    for (name, values, operations, expected) in [
+        (
+            "sizing-tuple-mask",
+            "1,5",
+            "move.l (a0,d0.w),d1\n movem.l d0-d2/a1,-(sp)\n move.l counter-1(a0,d0.w),d1",
+            Some("67 18 22 30 00 00 48 e7 e0 40 22 30 00 00 22 30 00 00 48 e7 e0 40 22 30 00 04 4e 75"),
+        ),
+        (
+            "sizing-index-edge",
+            "125,126",
+            indexed,
+            Some("67 08 22 30 0a 7e 22 30 0a 7f 4e 75"),
+        ),
+        ("sizing-index-limit", "126,127", indexed, None),
+        // Literal displacements may qualify for width reuse. Check each
+        // endpoint and the first out-of-range value on both sides.
+        (
+            "sizing-literal-low",
+            "0,4",
+            "move.l -128(a0,d0.w),d1",
+            Some("67 08 22 30 00 80 22 30 00 80 4e 75"),
+        ),
+        ("sizing-literal-under", "0,4", "move.l -129(a0,d0.w),d1", None),
+        (
+            "sizing-literal-top",
+            "0,4",
+            "move.l 127(a0,d0.l*2),d1",
+            Some("67 08 22 30 0a 7f 22 30 0a 7f 4e 75"),
+        ),
+        ("sizing-literal-over", "0,4", "move.l 128(a0,d0.l*2),d1", None),
+        // Re-evaluate the product when its identity factor can change.
+        (
+            "sizing-identity-ok",
+            "1,1",
+            product,
+            Some("67 08 22 30 00 00 22 30 00 00 4e 75"),
+        ),
+        ("sizing-identity-changed", "1,2", product, None),
+    ] {
+        let body = format!(
+            " beq.auto done\n .for counter in {{{values}}}\n {operations}\n .endfor\ndone: rts"
+        );
+        list.push((case(name, "68080", &body, expected), PRESET));
+    }
+
     // A forward branch forces another sizing pass over this loop.
     // Reusing an extent must never reuse the previous iteration's immediate.
     list.push((

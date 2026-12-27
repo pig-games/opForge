@@ -1029,15 +1029,14 @@ done
 ; 1 for an unknown name. The package is admitted; clobbers D4/A6.
 findRegisterClass	.block
 	movea.l package.Context.Package(a2), a6
-	move.l package.Header.RegisterRows(a6), d0
-	move.l package.Header.RegisterCount(a6), d4
-	adda.l d0, a6
+	jsr candidateRanges.registerSpan
+	move.l d0, d4
 loop
 	tst.l d4
 	beq.w no
 	cmp.w (a6), d1
 	beq.w yes
-	addq.l #6, a6
+	addq.l #package.REGISTER_BYTES, a6
 	subq.l #1, d4
 	bra.w loop
 yes
@@ -3159,8 +3158,10 @@ bad
 
 ; Tuple fields retain exact arity and item index from the package selector.
 ; Shared bounds expose scalar/name leaves; classes and qualifiers remain package data.
+; Tuple structure and plain register names are fixed in the prepared view.
+; Scalar leaves use evaluateScalar's normal proof. Products may evaluate
+; another expression before exposing a register, even on a failed candidate.
 projectionTupleItem	.block
-	sf SizingIndependent
 	cmpi.b #14, package.Projection.Kind(a4)
 	beq.w arity
 	bsr.w tupleProjectionSpan
@@ -3191,6 +3192,7 @@ projectionTupleItem	.block
 	move.b 2(a0), d1
 	bra.w lookupRegister
 identity
+	sf SizingIndependent
 	bsr.w observeOperandGeometry
 	movem.l d4-d5, -(sp)
 	moveq #1, d4
@@ -3231,6 +3233,7 @@ bad
 tupleRegisterLeaf	.block
 	cmpi.b #products.BINARY_TAG, (a0)
 	bne.w plain
+	sf SizingIndependent
 	bsr.w observeOperandGeometry
 	movem.l d4-d5, -(sp)
 	moveq #0, d4
@@ -3370,7 +3373,6 @@ done
 ; Project a package-mapped register mask through the reusable bounded list
 ; parser. The map and reversal reside in this row's projection metadata.
 projectionRegisterMask	.block
-	sf SizingIndependent
 	bsr.w operandSpan
 	tst.l d0
 	bne.w return
@@ -3491,9 +3493,8 @@ lookup
 
 lookupRegister	.block
 	movea.l package.Context.Package(a2), a6
-	move.l package.Header.RegisterRows(a6), d0
-	move.l package.Header.RegisterCount(a6), d2
-	adda.l d0, a6
+	jsr candidateRanges.registerSpan
+	move.l d0, d2
 loop
 	tst.l d2
 	beq.w bad
@@ -3507,7 +3508,7 @@ loop
 	moveq #0, d0
 	rts
 next
-	addq.l #6, a6
+	addq.l #package.REGISTER_BYTES, a6
 	subq.l #1, d2
 	bra.w loop
 bad

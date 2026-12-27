@@ -13,25 +13,12 @@ helperAlias	.block
 	moveq #0, d0
 	rts
 dictionary
-	move.l a3, -(sp)
-	movea.l a4, a3
-	move.l d7, d0
-	moveq #1, d1
-	bsr.w dictionaryMatch
-	movea.l (sp)+, a3
-	rts
-	.bend  ; helperAlias
-
-	.pub
-; A0/D0=bounded spelling,A3=package. D1=0 any dictionary entry, 1 plain
-; entry, 2 instruction. D0/CCR=1 on match, zero absent, others preserved.
-dictionaryMatch	.block
-	movem.l d1-d7/a0-a4, -(sp)
-	move.l d0, d7
+	; Standalone import validation only needs a plain dictionary entry.
+	movem.l d1-d2/d6/a0-a3, -(sp)
+	tst.l d7
 	beq.w absent
-	move.l d1, d5
-	movea.l a0, a4
-	movea.l a3, a0
+	movea.l a0, a3
+	movea.l a4, a0
 	jsr names.begin
 	move.l package.Header.DictionaryCount(a0), d6
 entry
@@ -41,16 +28,12 @@ entry
 	jsr names.next
 	cmp.w package.DictionaryEntry.Length(a2), d7
 	bne.w entry
-	tst.l d5
-	beq.w check
 	tst.b package.DictionaryEntry.Roles(a2)
 	bne.w entry
-check
-	move.w package.DictionaryEntry.Name(a2), d3
 	adda.w #package.DICTIONARY_ENTRY_BYTES, a2
 	moveq #0, d0
 letter
-	move.b 0(a4, d0.l), d1
+	move.b 0(a3, d0.l), d1
 	move.b (a2)+, d2
 	cmp.b d1, d2
 	beq.w equal
@@ -66,31 +49,14 @@ equal
 	addq.l #1, d0
 	cmp.l d7, d0
 	blo.w letter
-	cmpi.l #2, d5
-	bne.w found
-	; A package also records shared directives such as .emit. Only a
-	; mnemonic has instruction rows, independent of the width qualifier.
-	movea.l a0, a3
-	adda.l package.Header.Rows(a0), a3
-	move.l package.Header.RowCount(a0), d2
-instruction
-	tst.l d2
-	beq.w entry
-	cmp.w package.Row.Name(a3), d3
-	beq.w found
-	adda.w #package.ROW_BYTES, a3
-	subq.l #1, d2
-	bra.w instruction
-found
 	moveq #1, d0
 	bra.w done
 absent
 	moveq #0, d0
 done
-	movem.l (sp)+, d1-d7/a0-a4
+	movem.l (sp)+, d1-d2/d6/a0-a3
 	rts
-	.bend  ; dictionaryMatch
-	.priv
+	.bend  ; helperAlias
 InstructionAliases
 	.byte SHORT_EQ, 3, "beq"
 	.byte SHORT_CS, 3, "bcs"

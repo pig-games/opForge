@@ -94,6 +94,38 @@ fn case_spellings() -> Vec<Case> {
         probe("case-three", "AREA EQU 1\nArea EQU AREA+1\narea EQU Area+1\n DC.B area,Area,AREA", "", Some(&[3,2,1])),
         probe("case-include", " INCLUDE \"child.i\"\nField EQU field\n DC.W Field,field", ".syntax mot\nfield EQU 42\n", Some(&[0,42,0,42])),
         probe("case-field", "UWORD MACRO\n\\1 EQU SOFFSET\nSOFFSET SET SOFFSET+2\n ENDM\nDRI_VERSION EQU 2\nSOFFSET SET 4\n UWORD dri_Version\n DC.W DRI_VERSION,dri_Version", "", Some(&[0,2,0,4])),
+        // Column-one owners and mixed-case equates survive instruction classification.
+        probe(
+            "case-insn-equ",
+            "Value eQu 4\nVALUE EqU 2\n moveq #VALUE,d0\n bne.s ok\n nop\nok: addq.w #1,d0\n dc.b Value,VALUE",
+            "",
+            Some(&[0x70, 0x02, 0x66, 0x02, 0x4e, 0x71, 0x52, 0x40, 0x04, 0x02]),
+        ),
+        probe(
+            "classic-local",
+            "Init: moveq #1,d0\n.step addq.w #1,d0\n bne.s .step\n rts",
+            "",
+            Some(&[0x70, 0x01, 0x52, 0x40, 0x66, 0xfc, 0x4e, 0x75]),
+        ),
+        probe(
+            "branch-label",
+            "Start bra.s Done\n nop\nDone moveq #2,d0\n rts",
+            "",
+            Some(&[0x60, 0x02, 0x4e, 0x71, 0x70, 0x02, 0x4e, 0x75]),
+        ),
+        // The two qualified macro leaves share a bucket. Check the exact name and case.
+        probe(
+            "macro-collision",
+            "EmitAI MACRO\n dc.b 1,\\1\n ENDM\nEmitIA MACRO\n dc.b 2,\\1\n ENDM\n EmitIA 3\n nop\n EmitAI 4\n EmitIA 5",
+            "",
+            Some(&[0x02, 0x03, 0x4e, 0x71, 0x01, 0x04, 0x02, 0x05]),
+        ),
+        probe(
+            "macro-folded",
+            "EmitAI MACRO\n dc.b 1\n ENDM\nEmitIA MACRO\n dc.b 2\n ENDM\n emitia",
+            "",
+            None,
+        ),
         probe("case-insn", "Flag EQU 1\nFLAG EQU 2\n moveq #FLAG,d0\n moveq #Flag,d1", "", Some(&[0x70,2,0x72,1])),
         probe("case-wrong", "ALPHA EQU 2\nAlpha EQU 7\n DC.B alpha", "", None),
         probe("case-late", "ALPHA EQU 2\n DC.B alpha\nAlpha EQU 7", "", None),

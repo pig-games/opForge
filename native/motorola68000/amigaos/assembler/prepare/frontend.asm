@@ -35,6 +35,7 @@
 	.use opforge.assembler.language.conditionals as conditionals
 	.use opforge.assembler.source.defines as defines
 	.use opforge.assembler.language.templates as templates
+	.use opforge.assembler.language.template_index as templateIndex
 	.use opforge.assembler.source.capture as capture
 	.use opforge.assembler.source.paths as paths
 	.use opforge.assembler.language.macro_plans as macro_plans

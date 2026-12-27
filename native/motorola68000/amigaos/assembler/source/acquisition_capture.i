@@ -131,8 +131,13 @@ ready
 	moveq #0, d2
 	move.w State.Settings+Request.Aliases(a6), d2
 	lea State.Current+Reader.Profile(a6), a2
-	movea.l frontend.Frame.Package(a4), a3
+	suba.w #translation.DICTIONARY_BYTES, sp
+	move.l frontend.Frame.Package(a4), translation.Dictionary.Package(sp)
+	move.l frontend.Frame.Scratch(a4), translation.Dictionary.Context(sp)
+	move.l #frontend.hasInstruction, translation.Dictionary.Instruction(sp)
+	movea.l sp, a3
 	jsr translation.translate
+	adda.w #translation.DICTIONARY_BYTES, sp
 	bne.w done
 	movea.l a4, a0
 	move.l d1, frontend.Frame.SourceBytes(a0)

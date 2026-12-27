@@ -44,7 +44,7 @@ branchExtBcc:
         VPERM #$3210AB78,D0,E1,E6
 
         .fpu 68080
-        FMOVE FP0,FP1
+        FLOAD.L D0,FP1
         FMOVECR #11,FP0
         FSIN FP0,FP1
         FETOX FP0,FP1

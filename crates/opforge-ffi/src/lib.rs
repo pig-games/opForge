@@ -326,7 +326,7 @@ pub enum OpforgeLineAstKind {
 
 #[derive(Clone)]
 pub struct OpforgeAsmReport {
-    fragment: Option<Result<Vec<u8>, api::asm::FragmentRequirement>>,
+    fragment: Option<Result<fragment::CachedFragment, api::asm::FragmentRequirement>>,
     run: results::RunData,
     code: Option<CString>,
     outputs: Vec<(CString, Vec<u8>)>,

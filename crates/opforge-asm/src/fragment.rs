@@ -2,7 +2,7 @@
 //! Origin-free encoding of one instruction. No module, directives, I/O or layout.
 
 use super::*;
-use families::m68k::fragment::{validate, Rejection};
+use families::m68k::fragment::{external_immediate, validate, Rejection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FragmentRequirement {
@@ -21,6 +21,33 @@ pub struct FragmentError {
 /// Encode a fixed, self-contained 68080 instruction. Success is the complete
 /// unpadded byte sequence and guarantees no unresolved references or fixups.
 pub fn encode_68080_instruction(source: &str) -> Result<Vec<u8>, FragmentError> {
+    encode_fragment(source, false).map(|fragment| fragment.bytes)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstructionFragment {
+    pub bytes: Vec<u8>,
+    pub fixup: Option<FragmentFixup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FragmentFixup {
+    /// Replace the four big-endian bytes at this instruction-relative byte
+    /// offset with the absolute symbol address plus the addend. No PC bias.
+    Absolute32Be {
+        offset: u32,
+        symbol: String,
+        addend: u32,
+    },
+}
+
+/// Like encode_68080_instruction, but allow one symbolic MOVE.L immediate.
+/// A host must apply or record the returned fixup before using the bytes.
+pub fn encode_68080_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
+    encode_fragment(source, true)
+}
+
+fn encode_fragment(source: &str, allow_fixup: bool) -> Result<InstructionFragment, FragmentError> {
     use FragmentRequirement as Need;
     if source.len() > MAX_INSTRUCTION_BYTES {
         return Err(fragment_error(
@@ -64,7 +91,7 @@ pub fn encode_68080_instruction(source: &str) -> Result<Vec<u8>, FragmentError> 
     );
     line.require_defined_symbols = true;
     line.collect_runtime_traces = false;
-    let result = encode(&line, source);
+    let result = encode(&mut line, source, allow_fixup);
     PACKAGE.set(line.opthread_execution_model.take());
     result
 }
@@ -101,7 +128,11 @@ fn fragment_error(
     }
 }
 
-fn encode(line: &AsmLine<'_>, source: &str) -> Result<Vec<u8>, FragmentError> {
+fn encode(
+    line: &mut AsmLine<'_>,
+    source: &str,
+    allow_fixup: bool,
+) -> Result<InstructionFragment, FragmentError> {
     use FragmentRequirement as Need;
     let error =
         |requirement, message: &str, span| fragment_error(source, requirement, message, span);
@@ -117,19 +148,35 @@ fn encode(line: &AsmLine<'_>, source: &str) -> Result<Vec<u8>, FragmentError> {
         .as_deref()
         .filter(|_| stmt.label.is_none())
         .ok_or_else(|| error(Need::None, "expected an instruction without a label", None))?;
-    validate(mnemonic, &stmt.operands).map_err(|(reason, span)| match reason {
-        Rejection::Symbol => error(
-            Need::UnresolvedSymbol,
-            "unresolved symbol in instruction fragment",
-            span,
-        ),
-        Rejection::Layout => error(Need::Layout, "instruction requires section layout", span),
-        Rejection::Unsupported => error(
-            Need::None,
-            "unsupported fixed instruction or operand form",
-            span,
-        ),
-    })?;
+    let external = allow_fixup
+        .then(|| external_immediate(mnemonic, &stmt.operands))
+        .flatten();
+    if let Some((name, span)) = external {
+        // Use the same external binding as XREF, so the package and VM
+        // supply the bytes, field location and symbol provenance together.
+        line.bind_external_symbol(name.to_owned(), name, span)
+            .map_err(|_| {
+                error(
+                    Need::UnresolvedSymbol,
+                    "cannot bind external symbol",
+                    Some(span),
+                )
+            })?;
+    } else {
+        validate(mnemonic, &stmt.operands).map_err(|(reason, span)| match reason {
+            Rejection::Symbol => error(
+                Need::UnresolvedSymbol,
+                "unresolved symbol in instruction fragment",
+                span,
+            ),
+            Rejection::Layout => error(Need::Layout, "instruction requires section layout", span),
+            Rejection::Unsupported => error(
+                Need::None,
+                "unsupported fixed instruction or operand form",
+                span,
+            ),
+        })?;
+    }
     let model = line
         .current_runtime_model()
         .ok_or_else(|| error(Need::None, "instruction package unavailable", None))?;
@@ -148,13 +195,37 @@ fn encode(line: &AsmLine<'_>, source: &str) -> Result<Vec<u8>, FragmentError> {
             _ => error(Need::None, &err.to_string(), None),
         })?
         .ok_or_else(|| error(Need::None, "invalid instruction operands", None))?;
-    // The positive proof is the closed operand/operation set above.
-    // relocation_free alone is not authoritative for register-only selectors.
-    if effects.unrepresented_relocation || !effects.output_fixups.is_empty() {
-        return Err(error(Need::Fixup, "instruction needs a relocation", None));
-    }
     if bytes.is_empty() {
         return Err(error(Need::None, "empty instruction", None));
     }
-    Ok(bytes)
+    // Never return a symbolic placeholder without its matching VM fixup.
+    let unsupported = || {
+        error(
+            Need::Fixup,
+            "missing or unsupported instruction fixup",
+            None,
+        )
+    };
+    if effects.unrepresented_relocation {
+        return Err(unsupported());
+    }
+    let fixup = match (external, effects.output_fixups.as_slice()) {
+        (None, []) => None,
+        (Some((symbol, _)), [field])
+            if field.kind == vm::fixup_vm::PortableOutputFixupKind::Absolute
+                && field.width == 4
+                && field.endian == EncodingEndian::Big
+                && field.encoded_addend == 0
+                && vm::output_model::external_relocation_symbol(&field.target) == Some(symbol)
+                && bytes.get(field.offset as usize..) == Some(&[0; 4]) =>
+        {
+            Some(FragmentFixup::Absolute32Be {
+                offset: field.offset,
+                symbol: symbol.to_owned(),
+                addend: field.encoded_addend,
+            })
+        }
+        _ => return Err(unsupported()),
+    };
+    Ok(InstructionFragment { bytes, fixup })
 }

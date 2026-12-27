@@ -91,13 +91,47 @@ bytes are available. The [Rust tests](../crates/opforge-lib/tests/instruction_fr
 and [C and C++ client](../crates/opforge-ffi/tests/desktop_client.c) exercise
 these contracts.
 
-The Apollo GAS integration uses a dedicated build of Willem’s binutils
-fork. Follow `gas/README.opforge` in the matching checkout. GAS owns the
-section, pending code labels, debug records, relaxation and Hunk output.
-Future symbol support needs typed fixup descriptions with field width,
-byte order, addend, symbol identity and PC bias, translated to GAS fixups
-and validated against the linker. Larger blocks also need a compiler
-length contract, clobber rules and relaxation tests before enabling them.
+### Symbolic long immediate
+
+Use `libopforge::asm::encode_68080_fragment` or
+`opforge_asm_encode_68080_fragment` when the host can record a fixup.
+These accept the self-contained forms above plus `move.l #name,Dn` for
+D0–D7. Use a single case-sensitive ASCII symbol matching
+`[A-Za-z_][A-Za-z0-9_]*` and avoid register names. Explicit addends, symbol
+differences, PC-relative operands and branches remain unsupported.
+The original `encode_68080_instruction` functions still reject symbols.
+
+The Rust result is an `InstructionFragment` with unpadded `bytes` and an
+optional `FragmentFixup::Absolute32Be`. In C, check status first. On
+`OPFORGE_FRAGMENT_COMPLETE`, copy the final bytes as before. On
+`OPFORGE_FRAGMENT_RELOCATABLE`, read the required fixup before releasing
+the report. The host must keep both the bytes and the symbol if it defers
+relocation. The following check illustrates the field for one instruction.
+
+```c
+const char text[] = "move.l #_External,d0";
+opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, sizeof text - 1);
+opforge_fragment_view v = opforge_asm_report_fragment(r);
+opforge_fragment_fixup_view f = opforge_asm_report_fragment_fixup(r);
+int ok = opforge_asm_report_status(r) == OPFORGE_STATUS_OK
+      && v.state == OPFORGE_FRAGMENT_RELOCATABLE && v.len == 6
+      && f.kind == OPFORGE_FIXUP_ABS32_BE && f.offset == 2 && f.addend == 0
+      && f.symbol && strcmp(f.symbol, "_External") == 0;
+opforge_asm_report_free(r);
+return ok ? 0 : 1;
+```
+
+The example encodes as `20 3c 00 00 00 00`. The last four bytes hold a
+placeholder for the absolute address in big-endian order. The offset is
+in bytes from the instruction start. There is no PC adjustment. The VM
+must supply exactly one matching field or the call fails without bytes.
+
+Apollo GAS interns the symbol and records a normal fixup relative to its
+current fragment. GAS owns the section, pending code labels, debug records,
+relaxation and Hunk output. See `gas/README.opforge` in the companion
+binutils checkout for the C and assembly probes. Other field kinds require
+their own validation. Larger blocks also need a compiler length contract,
+clobber rules and relaxation tests.
 
 ### Apollo A6000 hardware check
 
@@ -123,7 +157,7 @@ while Rust retains ownership of assembler semantics.
 
 | Host operation | Baseline C | Desktop C v1 |
 |---|---|---|
-| Single fixed 68080 instruction | Missing | Full for the bounded Rust fragment operation |
+| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including one symbolic long immediate |
 | One-shot assembly, checks, reusable sessions | Full | Full, one grouped request |
 | CPU, package path, VM/Rust/lockstep, iteration and macro limits, debug and tabs | Full | Full |
 | Defines, include/module roots, output base | Full | Full |

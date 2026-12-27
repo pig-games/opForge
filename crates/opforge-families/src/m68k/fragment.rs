@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Closed, position-independent subset for single-instruction embedding.
+//! Closed, fixed-size subset for single-instruction embedding.
 //! The package still decides operand legality, sizes and encoding.
 
 use super::{parse_mnemonic, MnemonicKind as Kind};
@@ -42,6 +42,26 @@ fn immediate(expr: &Expr) -> bool {
         } => matches!(**expr, Expr::Number(..)),
         _ => false,
     }
+}
+
+/// A bare symbolic long immediate has a fixed extension field. Keep register
+/// spellings and opForge expressions out of the host symbol namespace.
+pub fn external_immediate<'a>(mnemonic: &str, operands: &'a [Expr]) -> Option<(&'a str, Span)> {
+    let [Expr::Immediate(value, _), dst] = operands else {
+        return None;
+    };
+    let Expr::Identifier(name, span) = value.as_ref() else {
+        return None;
+    };
+    (mnemonic.eq_ignore_ascii_case("move.l")
+        && register(dst, b'D')
+        && !super::is_register(name)
+        && matches!(
+            name.as_bytes().first(),
+            Some(b'a'..=b'z' | b'A'..=b'Z' | b'_')
+        )
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    .then_some((name, *span))
 }
 
 pub fn validate(mnemonic: &str, operands: &[Expr]) -> Result<(), (Rejection, Option<Span>)> {

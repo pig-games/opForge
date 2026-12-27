@@ -325,7 +325,8 @@ enum {
     OPFORGE_FRAGMENT_COMPLETE = 1,
     OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL = 2,
     OPFORGE_FRAGMENT_NEEDS_LAYOUT = 3,
-    OPFORGE_FRAGMENT_NEEDS_FIXUP = 4
+    OPFORGE_FRAGMENT_NEEDS_FIXUP = 4,
+    OPFORGE_FRAGMENT_RELOCATABLE = 5
 };
 typedef struct opforge_fragment_view {
     const uint8_t *data;
@@ -333,11 +334,32 @@ typedef struct opforge_fragment_view {
     uint32_t state;
 } opforge_fragment_view;
 
-/* COMPLETE supplies exactly len instruction bytes, borrowed until report
- * destruction, without padding, unresolved references or fixups. Other
- * states return NULL and zero bytes. NULL and non-fragment reports yield
- * INVALID. Do not free data or race access with destruction. */
+/* Opt in to one symbolic MOVE.L #name,Dn. Same input and ownership rules
+ * as opforge_asm_encode_68080_instruction, which still rejects symbols.
+ * On success inspect the fragment state before using its bytes. */
+opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t len);
+
+/* COMPLETE supplies exactly len final bytes. RELOCATABLE supplies len
+ * unpadded bytes with one placeholder that the host MUST fix up. Both
+ * are borrowed until report destruction. Other states return NULL and
+ * zero bytes. NULL and non-fragment reports yield INVALID. */
 opforge_fragment_view opforge_asm_report_fragment(const opforge_asm_report *report);
+
+enum { OPFORGE_FIXUP_NONE = 0, OPFORGE_FIXUP_ABS32_BE = 1 };
+typedef struct opforge_fragment_fixup_view {
+    const char *symbol;
+    uint32_t kind;
+    uint32_t offset;
+    uint32_t addend;
+} opforge_fragment_fixup_view;
+
+/* RELOCATABLE has exactly one ABS32_BE field. Replace four zero bytes at
+ * the instruction-relative byte offset with the absolute symbol address
+ * plus addend (currently zero), big endian, with no PC adjustment. The
+ * case-sensitive ASCII symbol is NUL-terminated and borrowed until report
+ * destruction. Do not free views or race their use with report destruction.
+ * All other reports, including NULL, yield NONE with NULL symbol and zeros. */
+opforge_fragment_fixup_view opforge_asm_report_fragment_fixup(const opforge_asm_report *report);
 
 opforge_status opforge_asm_report_status(const opforge_asm_report *report);
 size_t opforge_asm_report_error_count(const opforge_asm_report *report);

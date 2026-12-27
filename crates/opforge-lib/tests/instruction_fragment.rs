@@ -68,3 +68,44 @@ fn fragment_rejects_references_layout_and_non_instructions() {
         assert!(encode_68080_instruction(text).is_err(), "{text}");
     }
 }
+
+#[test]
+fn external_long_immediate_is_an_explicit_host_fixup() {
+    use libopforge::asm::{encode_68080_fragment, FragmentFixup};
+    for (name, register, opcode) in [("_External", "d0", 0x20), ("MixedCase_2", "D7", 0x2e)] {
+        let source = format!("MOVE.L #{name},{register}");
+        let fragment = encode_68080_fragment(&source).unwrap();
+        assert_eq!(fragment.bytes, [opcode, 0x3c, 0, 0, 0, 0]);
+        assert_eq!(
+            fragment.fixup,
+            Some(FragmentFixup::Absolute32Be {
+                offset: 2,
+                symbol: name.into(),
+                addend: 0,
+            })
+        );
+        assert_eq!(
+            encode_68080_instruction(&source).unwrap_err().requirement,
+            FragmentRequirement::UnresolvedSymbol
+        );
+        let fixed = encode_68080_fragment("nop").unwrap();
+        assert_eq!(fixed.bytes, [0x4e, 0x71]);
+        assert_eq!(fixed.fixup, None);
+    }
+    for source in [
+        "move.l #foo+4,d0",
+        "move.l #foo-bar,d0",
+        "move.l #foo.w,d0",
+        "move.l #foo,a0",
+        "move.w #foo,d0",
+        "move.l #d1,d0",
+        "move.l foo,d0",
+        "move.l #0,d0",
+        "move.l #foo,(a0)",
+        "bra foo",
+        "move.l #$,d0",
+        "add.l #foo,d0",
+    ] {
+        assert!(encode_68080_fragment(source).is_err(), "{source}");
+    }
+}

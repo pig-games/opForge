@@ -26,6 +26,29 @@ static int check_fragment(const char *text, size_t len, uint32_t state) {
     return ok;
 }
 
+static int check_symbolic_fragment(void) {
+    char text[] = "move.l #_External,d0";
+    const char invalid[] = "move.l #_External+4,d0";
+    opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, sizeof text - 1);
+    opforge_fragment_view view = opforge_asm_report_fragment(r);
+    opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
+    int ok;
+    memset(text, 0, sizeof text);
+    ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
+        && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == 6
+        && view.data && !memcmp(view.data, "\x20\x3c\0\0\0\0", 6)
+        && field.kind == OPFORGE_FIXUP_ABS32_BE && field.offset == 2 && field.addend == 0
+        && field.symbol && !strcmp(field.symbol, "_External");
+    opforge_asm_report_free(r);
+    r = opforge_asm_encode_68080_fragment(invalid, sizeof invalid - 1);
+    view = opforge_asm_report_fragment(r);
+    field = opforge_asm_report_fragment_fixup(r);
+    ok = ok && r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
+        && !view.data && !view.len && !field.symbol && field.kind == OPFORGE_FIXUP_NONE;
+    opforge_asm_report_free(r);
+    return ok;
+}
+
 int main(int argc, char **argv) {
     opforge_asm_request req;
     opforge_asm_report *report;
@@ -34,6 +57,9 @@ int main(int argc, char **argv) {
     int ok;
     if (argc != 4) return 2;
     if (opforge_asm_report_fragment(NULL).state != OPFORGE_FRAGMENT_INVALID
+        || opforge_asm_report_fragment_fixup(NULL).kind != OPFORGE_FIXUP_NONE
+        || !check_symbolic_fragment()
+        || !check_fragment("move.l #_External,d0", 20, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
         || !check_fragment(NULL, 1, OPFORGE_FRAGMENT_INVALID)
         || !check_fragment("", 0, OPFORGE_FRAGMENT_INVALID)
         || !check_fragment("\xff", 1, OPFORGE_FRAGMENT_INVALID)

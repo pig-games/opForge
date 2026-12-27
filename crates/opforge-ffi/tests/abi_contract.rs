@@ -297,6 +297,14 @@ fn exported_header_matches_rust_abi_contract() {
     }
     constants!(
         OPFORGE_ABI_VERSION,
+        OPFORGE_FRAGMENT_INVALID,
+        OPFORGE_FRAGMENT_COMPLETE,
+        OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL,
+        OPFORGE_FRAGMENT_NEEDS_LAYOUT,
+        OPFORGE_FRAGMENT_NEEDS_FIXUP,
+        OPFORGE_FRAGMENT_RELOCATABLE,
+        OPFORGE_FIXUP_NONE,
+        OPFORGE_FIXUP_ABS32_BE,
         OPFORGE_SYNTAX_OPFORGE,
         OPFORGE_SYNTAX_MOT,
         OPFORGE_SOURCE_READ,
@@ -320,6 +328,21 @@ fn exported_header_matches_rust_abi_contract() {
             $(writeln!(c_source, "_Static_assert(offsetof({}, {}) == {}, \"offset {}.{}\");", $c, stringify!($field), std::mem::offset_of!($rust, $field), $c, stringify!($field)).unwrap();)+
         }};
     }
+    layout!(
+        "opforge_fragment_view",
+        ffi::OpforgeFragmentView,
+        data,
+        len,
+        state
+    );
+    layout!(
+        "opforge_fragment_fixup_view",
+        ffi::OpforgeFragmentFixupView,
+        symbol,
+        kind,
+        offset,
+        addend
+    );
     layout!("opforge_string_list", ffi::OpforgeStringList, items, count);
     layout!(
         "opforge_asm_diagnostics_options",

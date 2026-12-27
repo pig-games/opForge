@@ -746,7 +746,7 @@ impl<'a> AsmLine<'a> {
         Ok(())
     }
 
-    fn bind_external_symbol(
+    pub(super) fn bind_external_symbol(
         &mut self,
         name: String,
         external: &str,

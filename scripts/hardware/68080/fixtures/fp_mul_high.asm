@@ -1,5 +1,5 @@
+.module main
 ; Standalone AmigaOS behavioral probe. Expected memory values are independent IEEE-754 constants.
-        .module main
         .cpu 68080
         .fpu 68080
         .region ram, $0000, $ffff
@@ -21,14 +21,14 @@ start:
         FBEQ failed
         LEA result,A0
         FSTORE.D FP24,(A0)
-        CMP.L #$40180000,(A0)+
+        CMPI.L #$40180000,(A0)+
         BNE failed
         TST.L (A0)+
         BNE failed
-        CMP.L #$c0decafe,(A0)
+        CMPI.L #$c0decafe,(A0)
         BNE failed
         LEA guard_before,A0
-        CMP.L #$11223344,(A0)
+        CMPI.L #$11223344,(A0)
         BNE failed
         MOVEQ #0,D2
         LEA pass_msg,A2
@@ -77,4 +77,4 @@ result:
         .endsection
         .place code in ram
         .output "build/fp_mul_high.hunk", format=hunk, sections=code
-        .endmodule
+.endmodule

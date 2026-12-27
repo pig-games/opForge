@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 28fc251ada0c2ee71cb450b4c05a141af8278b641c9ddf93a7942650521d3ec3
+@remark Markdown SHA-256 6a1b5c457f5bbff22ce681fc5a0cc03f78b2b08d1ae18387b460e2a8df8e1764
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -5595,9 +5595,10 @@ this full-profile build.
 @{"Up" link e3-fpu-and-apollo-extensions}  @{"Contents" link MAIN}
 
 For 68080 MOVE2.B, MOVE2.W, and MOVE2.L address-indirect transfers, use
-(An) and a pair of data or address registers. MOVE2.W (A1),.pair(D2,D3) loads the pair
-and emits 0E 51 24 03. MOVE2.W .pair(D2,D3),(A1) stores it and emits 0E 51
-2C 03. The extension word uses the current 68080 decoder. Predecrement behavior is undefined.
+(An) and a pair of data or address registers. MOVE2.W (A1),.pair(D2,D3)
+loads the pair and emits 0E 51 24 03. MOVE2.W .pair(D2,D3),(A1) stores it
+and emits 0E 51 2C 03. The extension word uses the current 68080 decoder.
+Predecrement behavior is undefined.
 
 The Core 12895 development decoder gives separate AMMX encodings for
 16-byte memory operations. @{b}opForge@{ub} accepts the following spellings under
@@ -5625,12 +5626,12 @@ uses word size without a suffix. The package supports both directions with
 data or address registers and indirect, postincrement, or predecrement
 memory operands.
 
-For the current 68080 decoder, TEX (An,Ax,Ay*Dm),Dn
-loads a texture byte and REX Dn,(An,Ax,Ay*Dm) stores one. Dm supplies the
-stride. Use A registers for the base and coordinates and D registers for
-the stride and data. For example, TEX (A0,A2,A1*D3),D4 emits FE 28 34 3E
-10 02 and REX D4,(A0,A2,A1*D3) emits FE 28 34 3F 10 02. The legacy TEX.B
-form uses (An,Ay*Dm,Ax) and its original opcode layout.
+For the current 68080 decoder, TEX (An,Ax,Ay*Dm),Dn loads a texture byte
+and REX Dn,(An,Ax,Ay*Dm) stores one. Dm supplies the stride. Use A
+registers for the base and coordinates and D registers for the stride and
+data. For example, TEX (A0,A2,A1*D3),D4 emits FE 28 34 3E 10 02 and REX
+D4,(A0,A2,A1*D3) emits FE 28 34 3F 10 02. The legacy TEX.B form uses
+(An,Ay*Dm,Ax) and its original opcode layout.
 
 On the @{b}PC edition@{ub}, the 68080 long-counter branches DBcc.L and FDBcc.L use
 the displacement word as the base: instruction address + 2 for DBcc.L, + 4

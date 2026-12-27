@@ -1,5 +1,5 @@
+.module main
 ; Standalone AmigaOS behavioral probe. Expected memory values are independent IEEE-754 constants.
-        .module main
         .cpu 68080
         .fpu 68080
         .region ram, $0000, $ffff
@@ -25,18 +25,18 @@ start:
         BNE failed
         FSTORE.D FP15,(A0)
         LEA result,A0
-        CMP.L #$400921fb,(A0)+
+        CMPI.L #$400921fb,(A0)+
         BNE failed
-        CMP.L #$54442d18,(A0)+
+        CMPI.L #$54442d18,(A0)+
         BNE failed
-        CMP.L #$bff00000,(A0)+
+        CMPI.L #$bff00000,(A0)+
         BNE failed
         TST.L (A0)+
         BNE failed
-        CMP.L #$c0decafe,(A0)
+        CMPI.L #$c0decafe,(A0)
         BNE failed
         LEA guard_before,A0
-        CMP.L #$11223344,(A0)
+        CMPI.L #$11223344,(A0)
         BNE failed
         MOVEQ #0,D2
         LEA pass_msg,A2
@@ -86,4 +86,4 @@ result_low:
         .endsection
         .place code in ram
         .output "build/fp_transfer_roundtrip.hunk", format=hunk, sections=code
-        .endmodule
+.endmodule

@@ -27,3 +27,20 @@ or incomplete result. Do not retry an uncertain execution blindly.
 
 No hardware execution or hardware validation is implied by a host assembly test.
 Do not execute the probes against an older core with different opcode definitions.
+
+For the explicitly confirmed target image and OS, the opt-in runner can perform
+these checks through AmigaCtl. It requires the already-built Hunk files, not a
+particular local assembler installation. Example (replace placeholders):
+
+```sh
+python3 scripts/hardware/68080/run_probes.py --host V4_ADDRESS \
+    --image UNICORN_r12991_serial_rom9917_exp4825_s9.jic --os 9.9.17b1 \
+    --candidate FULL_GIT_SHA --binary-dir build --receipt new-receipt.json
+```
+
+The image filename and OS release are operator assertions; the runner verifies
+the live revision using `ApolloControl CO`. It records the actual system
+information and byte-for-byte readbacks, and refuses to overwrite a receipt.
+It does not power-cycle, retry, or remove scratch files. Mocked CLI tests can
+be run without a V4 using
+`python3 -m unittest discover -s scripts/hardware/68080 -p 'test_*.py'`.

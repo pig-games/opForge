@@ -135,12 +135,18 @@ clobber rules and relaxation tests.
 
 ### Apollo A6000 hardware check
 
-On 2026-12-27, four C probes built with Apollo GCC 6.5.0b, opForge-backed
+On 2026-12-27, six C probes built with Apollo GCC 6.5.0b, opForge-backed
 GAS and the original Apollo linker ran on a physical A6000. At both `-O0`
 and `-O2`, the scalar and combined probes stored 32 and returned 33. The
 combined probes also executed `PADD.B D0,D1,D2` and verified independent
-byte wraparound in the low 32 bits. All four exited with code 0 and
-returned the expected bytes. The exact FPGA build was not recorded.
+byte wraparound in the low 32 bits.
+
+Two additional probes exercised the [symbolic long immediate](#symbolic-long-immediate)
+at `-O0` and `-O2`. GAS recorded a 32-bit absolute relocation for
+`_External`, defined in a separate C translation unit. On the A6000,
+both probes confirmed that the relocated pointer equaled `&External`
+and read the expected value `0x13579BDF` through it. All six probes
+exited with code 0. The exact FPGA build was not recorded.
 
 See “A6000 hardware results” in `gas/README.opforge` in the companion
 binutils checkout for the AmigaCtl job IDs and output words. These runs

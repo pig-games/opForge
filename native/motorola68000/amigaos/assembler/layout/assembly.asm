@@ -1252,10 +1252,9 @@ decisionsReady
 	movea.l a3, a1
 	movea.l a6, a2
 	lea BranchState, a3
-	jsr branches.prefix
-	bne.w bad
-	tst.l d1
-	beq.w branchPrefixReady
+	jsr branches.stepOrPrefix
+	cmpi.l #branches.RESULT_PREFIX, d0
+	bne.w branchResult
 	; The shared statement owner publishes the prepared lexical identity at PC
 	; before the guard, including controls whose own arm will be unselected.
 	movem.l d1-d7/a0-a6, -(sp)
@@ -1275,10 +1274,10 @@ decisionsReady
 prefixDone
 	movem.l (sp)+, d1-d7/a0-a6
 	bne.w bad
-branchPrefixReady
 	jsr branches.step
+branchResult
 	movea.l a1, a3
-	cmpi.l #2, d0
+	cmpi.l #branches.RESULT_INVALID, d0
 	beq.w bad
 	cmpi.l #branches.RESULT_SELECTED, d0
 	beq.w selectedBranch

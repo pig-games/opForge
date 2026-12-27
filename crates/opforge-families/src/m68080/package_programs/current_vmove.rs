@@ -100,10 +100,9 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             for (dst_shape, dst_mode, dst_prefix) in modes {
                 let (dst, dst_bank, dst_low, dst_mode) =
                     operand(1, dst_shape, dst_mode, dst_prefix);
-                let classes: &[u16] = if form.counted { &[0, 4] } else { &[0] };
-                for class in classes {
+                {
                     let count = if form.counted {
-                        format!(",reg2.class{class}")
+                        ",reg2.classes0+4".to_string()
                     } else {
                         String::new()
                     };

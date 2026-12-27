@@ -40,8 +40,8 @@ use crate::families::m68k::package_programs::{
 
 use super::{
     DEVELOPMENT_MOVE16_FORMS, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES, INDIRECT_EA_MODE,
-    MOVE16_COUNT_SHIFT, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT,
-    TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_STORE_OPCODE,
+    MOVE16_COUNT_SHIFT, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, TEXTURE_COORDINATE_WORD,
+    TEXTURE_LOAD_OPCODE, TEXTURE_STORE_OPCODE,
 };
 
 mod branches;
@@ -86,16 +86,8 @@ const PARAM_INTEGER_IEEE_DOUBLE: &str = "enc.numeric.integer-ieee-double";
 const PARAM_BANK_PREFIX: &str = "enc.m68080.bank-prefix";
 const PARAM_PERM_FIRST: &str = "enc.m68080.perm-first";
 const PARAM_PERM_SECOND: &str = "enc.m68080.perm-second";
-const PARAM_AMMX_THREE_REGISTER_FIRST: &str = "enc.m68080.ammx-three-register-first";
 const PARAM_AMMX_THREE_REGISTER_SECOND: &str = "enc.m68080.ammx-three-register-second";
-const PARAM_AMMX_C2P_SECOND: &str = "enc.m68080.ammx-c2p-second";
-const PARAM_AMMX_GROUP_FIRST: &str = "enc.m68080.ammx-group-first";
-const PARAM_AMMX_GROUP_SECOND: &str = "enc.m68080.ammx-group-second";
-const PARAM_AMMX_INDIRECT_FIRST: &str = "enc.m68080.ammx-indirect-first";
-const PARAM_AMMX_VEA_FIRST: &str = "enc.m68080.ammx-vea-first";
 const PARAM_AMMX_VEA_BASE_FIRST: &str = "enc.m68080.ammx-vea-base-first";
-const PARAM_AMMX_FIXED_EA_FIRST: &str = "enc.m68080.ammx-fixed-ea-first";
-const PARAM_AMMX_VPERM_SECOND: &str = "enc.m68080.ammx-vperm-second";
 const PARAM_MOVE16_COUNT_SECOND: &str = "enc.m68080.move16-count-second";
 const PARAM_TEX_SECOND: &str = "enc.m68080.tex-second";
 const PARAM_TEX_STANDARD: &str = "enc.m68080.tex-standard";
@@ -106,7 +98,6 @@ const FIXUP_EXTENDED_SHORT: &str = "fix.m68080.extended-short";
 const PARAM_SCALAR_BYTE: &str = "enc.template.scalar-byte";
 const VALUE_MOV3Q_MINUS_ONE: &str = "scalar.mov3q-minus-one";
 const VALUE_MOV3Q_POSITIVE: &str = "scalar.mov3q-positive";
-const VALUE_STOREM3_MODE: &str = "scalar.m68080.storem3-mode";
 const VALUE_PERM_SELECTOR: &str = "scalar.m68080.perm-selector";
 const VALUE_PACKED_THREE_BIT_COUNT: &str = "scalar.packed-three-bit-count";
 const DIAG_ADDIW_IMMEDIATE_RANGE: &str = "encoding.addiw.immediate.range";
@@ -593,46 +584,6 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         },
         SemanticProgramDescriptor {
             owner: owner.clone(),
-            id: PARAM_AMMX_THREE_REGISTER_FIRST.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::Fields {
-                base: 0xfe00,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
-                        input: 0,
-                        shift: 8,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 1,
-                        shift: 7,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 2,
-                        shift: 6,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 3,
-                        shift: 0,
-                        bits: 4,
-                        min: 0,
-                        max: 15,
-                    },
-                ],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
             id: PARAM_AMMX_THREE_REGISTER_SECOND.to_string(),
             kind: SemanticProgramKind::Encoding,
             program: compile_encoding_program(&[EncodingStep::InputFields {
@@ -653,153 +604,6 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                         bits: 4,
                         min: 0,
                         max: 15,
-                    },
-                ],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_AMMX_C2P_SECOND.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::Fields {
-                base: 0x00a8,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![EncodingFieldSpec {
-                    input: 0,
-                    shift: 10,
-                    bits: 4,
-                    min: 0,
-                    max: 15,
-                }],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_AMMX_GROUP_FIRST.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::Fields {
-                base: 0xfe00,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
-                        input: 0,
-                        shift: 8,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 1,
-                        shift: 6,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 2,
-                        shift: 2,
-                        bits: 2,
-                        min: 0,
-                        max: 3,
-                    },
-                ],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_AMMX_GROUP_SECOND.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::InputFields {
-                base_input: 0,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![EncodingFieldSpec {
-                    input: 1,
-                    shift: 10,
-                    bits: 4,
-                    min: 0,
-                    max: 15,
-                }],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_AMMX_INDIRECT_FIRST.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::Fields {
-                base: 0xfe10,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
-                        input: 0,
-                        shift: 8,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 1,
-                        shift: 7,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 2,
-                        shift: 6,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 3,
-                        shift: 0,
-                        bits: 3,
-                        min: 0,
-                        max: 7,
-                    },
-                ],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_AMMX_VEA_FIRST.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::Fields {
-                base: 0xfe00,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
-                        input: 0,
-                        shift: 8,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 1,
-                        shift: 7,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 2,
-                        shift: 6,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 3,
-                        shift: 0,
-                        bits: 6,
-                        min: 0,
-                        max: 63,
                     },
                 ],
             }])?,
@@ -853,109 +657,57 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         },
         SemanticProgramDescriptor {
             owner: owner.clone(),
-            id: PARAM_AMMX_FIXED_EA_FIRST.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::Fields {
-                base: 0xfe3f,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
-                        input: 0,
-                        shift: 8,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 1,
-                        shift: 7,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                    EncodingFieldSpec {
-                        input: 2,
-                        shift: 6,
-                        bits: 1,
-                        min: 0,
-                        max: 1,
-                    },
-                ],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_AMMX_VPERM_SECOND.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::Fields {
-                base: 0,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
-                        input: 0,
-                        shift: 12,
-                        bits: 4,
-                        min: 0,
-                        max: 15,
-                    },
-                    EncodingFieldSpec {
-                        input: 1,
-                        shift: 8,
-                        bits: 4,
-                        min: 0,
-                        max: 15,
-                    },
-                    EncodingFieldSpec {
-                        input: 2,
-                        shift: 0,
-                        bits: 4,
-                        min: 0,
-                        max: 15,
-                    },
-                ],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
             id: PARAM_MOVE2_BANKS.to_string(),
             kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::InputFields {
-                base_input: 0,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
+            program: compile_encoding_program(&[
+                EncodingStep::InputFields {
+                    base_input: 0,
+                    width: 2,
+                    endian: EncodingEndian::Big,
+                    fields: vec![EncodingFieldSpec {
                         input: 1,
-                        shift: 12,
-                        bits: 3,
-                        min: 0,
-                        max: 7,
-                    },
-                    EncodingFieldSpec {
-                        input: 2,
-                        shift: 6,
-                        bits: 2,
-                        min: 0,
-                        max: 3,
-                    },
-                    EncodingFieldSpec {
-                        input: 3,
                         shift: 0,
                         bits: 3,
                         min: 0,
                         max: 7,
-                    },
-                    EncodingFieldSpec {
-                        input: 4,
-                        shift: 4,
-                        bits: 2,
-                        min: 0,
-                        max: 3,
-                    },
-                ],
-            }])?,
+                    }],
+                },
+                EncodingStep::InputFields {
+                    base_input: 2,
+                    width: 2,
+                    endian: EncodingEndian::Big,
+                    fields: vec![
+                        EncodingFieldSpec {
+                            input: 3,
+                            shift: 12,
+                            bits: 3,
+                            min: 0,
+                            max: 7,
+                        },
+                        EncodingFieldSpec {
+                            input: 4,
+                            shift: 6,
+                            bits: 2,
+                            min: 0,
+                            max: 3,
+                        },
+                        EncodingFieldSpec {
+                            input: 5,
+                            shift: 0,
+                            bits: 3,
+                            min: 0,
+                            max: 7,
+                        },
+                        EncodingFieldSpec {
+                            input: 6,
+                            shift: 4,
+                            bits: 2,
+                            min: 0,
+                            max: 3,
+                        },
+                    ],
+                },
+            ])?,
         },
         SemanticProgramDescriptor {
             owner: owner.clone(),
@@ -1112,6 +864,8 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         "MOVE2",
         "MOVEX",
         "MOVEH.W",
+        "MOVEH.B",
+        "MOVEH.L",
         "MOVZ2.L",
         "DBRA.L",
         "C2P",
@@ -1402,12 +1156,15 @@ fn rejection_instruction_programs(
     owner: ScopedOwner,
     mnemonics: impl IntoIterator<Item = String>,
 ) -> Vec<VmProgramDescriptor> {
-    mnemonics.into_iter().map(|mnemonic| VmProgramDescriptor {
-        owner: owner.clone(),
-        mnemonic,
-        mode_key: "semantic".to_string(),
-        program: vec![SEMANTIC_VM_OP_EMIT_OPERAND, 0, SEMANTIC_VM_OP_END],
-    }).collect()
+    mnemonics
+        .into_iter()
+        .map(|mnemonic| VmProgramDescriptor {
+            owner: owner.clone(),
+            mnemonic,
+            mode_key: "semantic".to_string(),
+            program: vec![SEMANTIC_VM_OP_EMIT_OPERAND, 0, SEMANTIC_VM_OP_END],
+        })
+        .collect()
 }
 
 pub fn shared_legacy_rejection_instruction_programs() -> Vec<VmProgramDescriptor> {
@@ -1421,20 +1178,30 @@ pub fn legacy_rejection_instruction_programs(cpu_id: &str) -> Vec<VmProgramDescr
     let classic = family_form_names();
     rejection_instruction_programs(
         ScopedOwner::Cpu(cpu_id.to_string()),
-        legacy_rejection_form_mnemonics().into_iter().filter(|mnemonic| classic.contains(mnemonic)),
+        legacy_rejection_form_mnemonics()
+            .into_iter()
+            .filter(|mnemonic| classic.contains(mnemonic)),
     )
 }
 
 pub fn shared_legacy_rejection_mode_selectors() -> Vec<ModeSelectorDescriptor> {
-    let shared = shared_legacy_rejection_form_mnemonics().into_iter().collect::<std::collections::BTreeSet<_>>();
+    let shared = shared_legacy_rejection_form_mnemonics()
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
     rejection_mode_selectors(ScopedOwner::Family("motorola68000".to_string()))
-        .into_iter().filter(|selector| shared.contains(&selector.mnemonic)).collect()
+        .into_iter()
+        .filter(|selector| shared.contains(&selector.mnemonic))
+        .collect()
 }
 
 pub fn legacy_rejection_mode_selectors(cpu_id: &str) -> Vec<ModeSelectorDescriptor> {
-    let shared = shared_legacy_rejection_form_mnemonics().into_iter().collect::<std::collections::BTreeSet<_>>();
+    let shared = shared_legacy_rejection_form_mnemonics()
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
     rejection_mode_selectors(ScopedOwner::Cpu(cpu_id.to_string()))
-        .into_iter().filter(|selector| !shared.contains(&selector.mnemonic)).collect()
+        .into_iter()
+        .filter(|selector| !shared.contains(&selector.mnemonic))
+        .collect()
 }
 
 fn rejection_mode_selectors(owner: ScopedOwner) -> Vec<ModeSelectorDescriptor> {
@@ -1751,15 +1518,6 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
             program: compile_value_program(
                 ValueProgramSource::Input(0),
                 &[ValueConstraint::InclusiveRange { min: 1, max: 7 }],
-            )?,
-        },
-        ValueProgramDescriptor {
-            owner: ScopedOwner::Cpu("m68080".to_string()),
-            id: VALUE_STOREM3_MODE.to_string(),
-            opcode_version: VALUE_VM_OPCODE_VERSION_V1,
-            program: compile_value_program(
-                ValueProgramSource::Input(0),
-                &[ValueConstraint::InclusiveRange { min: 0, max: 3 }],
             )?,
         },
         ValueProgramDescriptor {
@@ -2226,7 +1984,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                             shape_key: "direct_direct".to_string(),
                             mode_key: "semantic".to_string(),
                             operand_plan: format!(
-                                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{ea},{left},{right};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first},{ea};encode:{PARAM_MOVE2_BANKS}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{left_low},{left_bank},{right_low},{right_bank}"
+                                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{ea},{left},{right};encode:{PARAM_MOVE2_BANKS}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first},{ea},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{left_low},{left_bank},{right_low},{right_bank}"
                             ),
                             priority: 0,
                             unstable_widen: false,
@@ -2746,6 +2504,19 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank: 0,
         },
     ]);
+
+    for mnemonic in ["MOVEH.B", "MOVEH.L"] {
+        selectors.push(ModeSelectorDescriptor {
+            owner: owner.clone(),
+            mnemonic: mnemonic.into(),
+            shape_key: "register_register|register_direct|direct_register|direct_direct|immediate_register".into(),
+            mode_key: "semantic".into(),
+            operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVEH_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}literal:0"),
+            priority: 0,
+            unstable_widen: false,
+            width_rank: 0,
+        });
+    }
 
     for (mnemonic, base) in [("EXTUB.L", 0x4bc0_u32), ("EXTUW.L", 0x4dc0_u32)] {
         selectors.push(ModeSelectorDescriptor {

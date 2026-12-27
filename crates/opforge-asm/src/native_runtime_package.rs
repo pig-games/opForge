@@ -1708,7 +1708,7 @@ fn value_triple_immediate(shape: &str, recipe: &CandidateRecipe) -> Option<u8> {
     let has_register = |slot| {
         inputs
             .iter()
-            .any(|input| matches!(input, Projection::Register { operand, .. } if *operand == slot))
+            .any(|input| matches!(input, Projection::Register { operand, .. } | Projection::RegisterClassChoice { operand, .. } if *operand == slot))
     };
     let scalar_slot = inputs.iter().any(|mut input| {
         while let Projection::ValueProgram { source, .. }
@@ -2499,6 +2499,32 @@ fn write_projection(
         push_word(out, u16::from(*reverse));
         return Ok(true);
     }
+    if let Projection::RegisterClassChoice {
+        operand,
+        first,
+        second,
+        shift,
+        mask,
+    } = projection
+    {
+        if usize::from(*operand) >= package::SOURCE_OPERAND_LIMIT
+            || *first == MISSING
+            || *second == MISSING
+            || first == second
+            || *shift >= 16
+        {
+            return Ok(false);
+        }
+        // A missing second operand and a present second class denotes an
+        // alternative class for the same operand, never an XOR lookup.
+        out.extend_from_slice(&[29, *operand]);
+        push_word(out, *first);
+        push_word(out, *second);
+        push_word(out, *mask);
+        push_word(out, value_program);
+        out.extend_from_slice(&[*shift, u8::MAX]);
+        return Ok(true);
+    }
     if let Projection::RegisterIndex {
         operand,
         class,
@@ -2643,6 +2669,7 @@ fn write_projection(
             return Ok(false)
         }
         Projection::RegisterIndex { .. }
+        | Projection::RegisterClassChoice { .. }
         | Projection::SignedScalar(_)
         | Projection::RegisterListMask(_)
         | Projection::RegisterMask { .. }
@@ -3104,6 +3131,35 @@ mod dictionary_role_contract_tests {
         )
         .unwrap());
         assert_eq!(wire, [42]);
+    }
+
+    #[test]
+    fn register_class_choice_uses_same_operand_sentinel() {
+        let programs = Programs::default();
+        let mut wire = Vec::new();
+        let projection = Projection::RegisterClassChoice {
+            operand: 1,
+            first: 0,
+            second: 4,
+            shift: 3,
+            mask: 7,
+        };
+        assert!(write_projection(&mut wire, &projection, &programs).unwrap());
+        assert_eq!(wire, [29, 1, 0, 0, 0, 4, 0, 7, 255, 255, 3, 255]);
+        let mut wire = Vec::new();
+        assert!(!write_projection(
+            &mut wire,
+            &Projection::RegisterClassChoice {
+                operand: 1,
+                first: 4,
+                second: 4,
+                shift: 3,
+                mask: 7,
+            },
+            &programs
+        )
+        .unwrap());
+        assert!(wire.is_empty());
     }
 
     #[test]

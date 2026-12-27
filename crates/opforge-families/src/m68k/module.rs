@@ -237,7 +237,9 @@ impl FamilyModule for Motorola68000FamilyModule {
         &self,
     ) -> Result<Vec<package::VmProgramDescriptor>, package::OpcpuCodecError> {
         let mut programs = super::package_programs::instruction_programs();
-        programs.extend(crate::m68080::package_programs::shared_legacy_rejection_instruction_programs());
+        programs.extend(
+            crate::m68080::package_programs::shared_legacy_rejection_instruction_programs(),
+        );
         Ok(programs)
     }
 

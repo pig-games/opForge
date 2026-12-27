@@ -2212,11 +2212,32 @@ pub fn m68020_mode_selectors(cpu_id: &str, include_rtm: bool) -> Vec<ModeSelecto
     if cpu_id != "m68080" {
         for (mnemonic, operation, format, member, payload, priority) in [
             ("FMOVE.S", 0x00, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
-            ("FMOVE.S", 0x00, 1, None, PARAM_CLASSIC_INTEGER_IEEE_SINGLE, 2),
+            (
+                "FMOVE.S",
+                0x00,
+                1,
+                None,
+                PARAM_CLASSIC_INTEGER_IEEE_SINGLE,
+                2,
+            ),
             ("FMUL.S", 0x23, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
-            ("FMUL.S", 0x23, 1, None, PARAM_CLASSIC_INTEGER_IEEE_SINGLE, 2),
+            (
+                "FMUL.S",
+                0x23,
+                1,
+                None,
+                PARAM_CLASSIC_INTEGER_IEEE_SINGLE,
+                2,
+            ),
             ("FSUB.S", 0x28, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
-            ("FSUB.S", 0x28, 1, None, PARAM_CLASSIC_INTEGER_IEEE_SINGLE, 2),
+            (
+                "FSUB.S",
+                0x28,
+                1,
+                None,
+                PARAM_CLASSIC_INTEGER_IEEE_SINGLE,
+                2,
+            ),
             ("FMUL.W", 0x23, 4, None, PARAM_SCALAR_WORD, 2),
         ] {
             let (guard, source) = if let Some(field) = member {

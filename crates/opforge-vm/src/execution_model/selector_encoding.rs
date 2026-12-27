@@ -2,8 +2,9 @@ use crate::binary_source_package::{
     indirect_value_source, value_projection_source, ValueProgramContext,
 };
 use crate::selector_encoding_utils::{
-    encode_fixed_width_value, encode_relative_offset, mode_key_operand_size, parse_register_index,
-    parse_register_index_projection, parse_register_index_xor, project_register_index,
+    encode_fixed_width_value, encode_relative_offset, mode_key_operand_size,
+    parse_register_class_choice, parse_register_index, parse_register_index_projection,
+    parse_register_index_xor, project_register_index,
 };
 use families::m65816::encode_runtime_operand_plan as encode_m65816_runtime_operand_plan;
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
@@ -1989,9 +1990,9 @@ fn project_runtime_input(
             .filter(|spec| {
                 value_program.context.is_none()
                     && spec.rsplit_once('/').is_some_and(|(_, terminal)| {
-                        terminal.strip_prefix('r').is_some_and(|class| {
-                            class.parse::<u16>().is_ok()
-                        })
+                        terminal
+                            .strip_prefix('r')
+                            .is_some_and(|class| class.parse::<u16>().is_ok())
                     })
             })
         {
@@ -2431,6 +2432,17 @@ fn project_register_input(
             left_register.index ^ right_register.index,
             projection,
         ))));
+    }
+    if register_spec.contains(".classes") {
+        let (index, first, second, transform) = parse_register_class_choice(register_spec, source)?;
+        let Some(register) = input
+            .expr(index)
+            .and_then(|expr| semantic_resolved_register(expr, expr_ctx))
+        else {
+            return Ok(None);
+        };
+        return Ok((register.class == first || register.class == second)
+            .then(|| i64::from(project_register_index(register.index, transform))));
     }
     let ((index, class), projection) = parse_register_index(register_spec, source)?;
     Ok(resolved_register_index(

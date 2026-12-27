@@ -2966,20 +2966,41 @@ return
 	.include "branch_sizing.i"
 	.include "register_constraints.i"
 
-; Package register-index projection, with an optional second lookup.
+; Package register-index projection, with an optional alternative class or second lookup.
 ; The result is the unsigned index (or XOR), shifted then masked.
 projectionRegisterIndex	.block
 	cmpi.b #16, package.RegisterIndexProjection.Shift(a4)
 	bhs.w bad
 	cmpi.w #$ffff, package.Projection.Class(a4)
 	beq.w bad
+	cmpi.b #$ff, package.RegisterIndexProjection.OtherOperand(a4)
+	bne.w primaryPair
+	cmpi.w #$ffff, package.RegisterIndexProjection.OtherClass(a4)
+	beq.w primaryOnly
+	move.w package.RegisterIndexProjection.OtherClass(a4), d0
+	cmp.w package.Projection.Class(a4), d0
+	beq.w bad
+	bsr.w projectionRegister
+	beq.w project
+	; Another class for the very same operand. Retry only its register lookup.
+	move.l a4, -(sp)
+	suba.w #PROJECTION_BYTES, sp
+	move.b package.Projection.Operand(a4), package.Projection.Operand(sp)
+	move.w package.RegisterIndexProjection.OtherClass(a4), package.Projection.Class(sp)
+	movea.l sp, a4
+	bsr.w projectionRegister
+	adda.w #PROJECTION_BYTES, sp
+	movea.l (sp)+, a4
+	tst.l d0
+	bne.w done
+	bra.w project
+primaryOnly
 	bsr.w projectionRegister
 	bne.w done
-	cmpi.b #$ff, package.RegisterIndexProjection.OtherOperand(a4)
-	bne.w paired
-	cmpi.w #$ffff, package.RegisterIndexProjection.OtherClass(a4)
-	bne.w bad
 	bra.w project
+primaryPair
+	bsr.w projectionRegister
+	bne.w done
 paired
 	cmpi.b #MAX_OPERANDS-1, package.RegisterIndexProjection.OtherOperand(a4)
 	bhi.w bad

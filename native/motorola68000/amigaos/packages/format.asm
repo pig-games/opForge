@@ -344,6 +344,7 @@ Reserved	.word ?
 
 ; Projection kind 29 carries the optional second exact register requirement
 ; and an unsigned right shift and mask. FF/FFFF denotes a unary projection.
+; FF plus a non-FFFF OtherClass is an alternative class for the same operand.
 RegisterIndexProjection	.struct
 Kind	.byte ?
 Operand	.byte ?

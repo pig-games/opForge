@@ -4786,6 +4786,11 @@ fn m68080_branch_extension_slice() {
 #[test]
 fn m68080_current_scalar_transfer_words() {
     let cases: &[(&str, &[u8])] = &[
+        (
+            "    MOVEX.L 4(A2,D3.W),D17",
+            &[0x0e, 0xb2, 0x10, 0x90, 0x30, 0x04],
+        ),
+        ("    MOVEX.W D1,D8", &[0x0e, 0x41, 0x00, 0x50]),
         ("    MOVEX.W D31,D17", &[0x0e, 0x47, 0x13, 0x90]),
         ("    MOVEX.L D27,(A2)+", &[0x0e, 0x9a, 0x38, 0xd0]),
         ("    MOVEH.W (A0),D31", &[0x0e, 0x50, 0x70, 0xd3]),
@@ -4799,7 +4804,11 @@ fn m68080_current_scalar_transfer_words() {
             let (entries, diagnostics) =
                 assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
             assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
-            assert_eq!(entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(), *wanted, "{line}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
         }
         for line in [
             "    MOVEX.L D1,A1",
@@ -4809,7 +4818,10 @@ fn m68080_current_scalar_transfer_words() {
         ] {
             let (entries, diagnostics) =
                 assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
-            assert!(entries.is_empty() && !diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
         }
     }
 }

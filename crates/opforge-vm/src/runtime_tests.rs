@@ -621,15 +621,15 @@ fn motorola68000_expression_parser_parity_cases(
             "$1020",
         ),
         (
-            "examples/motorola68000/68080_ammx_addressing_matrix.asm",
+            "examples/motorola68000/68080_full_additional_surface.asm",
             "m68080",
-            16,
-            "ammxTarget",
+            19,
+            "branchExtLoop",
         ),
         (
             "examples/motorola68000/68080_ammx_addressing_matrix.asm",
             "m68080",
-            40,
+            9,
             "3",
         ),
         (
@@ -4648,7 +4648,7 @@ fn execution_model_motorola68000_authoritative_parser_matches_host_for_audited_f
 
     let mut ctx = TestAssemblerContext::new();
     ctx.addr = 0x1000;
-    ctx.values.insert("ammxTarget".to_string(), 0x1234);
+    ctx.values.insert("branchExtLoop".to_string(), 0x10b0);
 
     for (relative_path, cpu_id, line_num, expr_source) in cases {
         let (host_tokens, host_end_span) = tokenize_core_expr_tokens(expr_source, line_num);
@@ -10514,7 +10514,7 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     register_mos6502_family_stack(&mut registry);
     register_motorola68000_family_stack(&mut registry);
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
-    assert_eq!(chunks.value_programs.len(), 37);
+    assert_eq!(chunks.value_programs.len(), 39);
     assert!(chunks
         .value_programs
         .iter()
@@ -10529,8 +10529,8 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             .iter()
             .filter(|program| matches!(program.owner, ScopedOwner::Cpu(_)))
             .count(),
-        20,
-        "CPU packages own the 68020+ widths, 68080 branch alignment, integer and AMMX constraints, and the 65816 contextual address projections"
+        22,
+        "CPU packages own the 68020+ widths, 68080 branch alignment, current repeat/byte constraints, and the 65816 contextual address projections"
     );
     let package_bytes =
         encode_hierarchy_chunks_from_chunks(&chunks).expect("value package serialization");
@@ -10545,6 +10545,19 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
         .resolve_pipeline("m68020", None)
         .expect("resolve m68020 package hierarchy");
     let apollo = model.resolve_pipeline("m68080", None).unwrap();
+    for (program, input, expected) in [
+        ("value.m68080.repeat-high", 31, 1),
+        ("value.m68080.repeat-low", 31, 15),
+        ("value.m68080.splat-byte", -1, 255),
+    ] {
+        assert_eq!(
+            model
+                .execute_value_program(&apollo, program, &[input])
+                .unwrap(),
+            expected
+        );
+    }
+
     assert_eq!(
         model
             .execute_value_program(&apollo, "scalar.branch-aligned", &[42])
@@ -13808,7 +13821,7 @@ fn serialized_m68k_state_program_owns_transitions_legality_and_reset() {
 }
 
 #[test]
-fn serialized_register_index_relation_encodes_banked_register_forms() {
+fn serialized_current_fp_register_fields_and_retired_banked_forms() {
     let mut registry = ModuleRegistry::new();
     register_motorola68000_family_stack(&mut registry);
     let bytes = build_hierarchy_package_from_registry(&registry).expect("m68k hierarchy package");
@@ -13817,7 +13830,8 @@ fn serialized_register_index_relation_encodes_banked_register_forms() {
         .selectors
         .iter()
         .filter(|selector| {
-            selector.owner == ScopedOwner::Cpu("m68020".to_string())
+            (matches!(&selector.owner, ScopedOwner::Cpu(cpu) if cpu == "m68020")
+                || selector.owner == ScopedOwner::Family("motorola68000".to_string()))
                 && selector.mnemonic.eq_ignore_ascii_case("FMUL.W")
         })
         .collect::<Vec<_>>();
@@ -13839,12 +13853,18 @@ fn serialized_register_index_relation_encodes_banked_register_forms() {
         Expr::Identifier("FP3".to_string(), Span::default()),
         Expr::Identifier("E5".to_string(), Span::default()),
     ];
+    let current =
+        ["FP8", "FP16", "FP24"].map(|name| Expr::Register(name.to_string(), Span::default()));
     assert_eq!(
         model
-            .encode_instruction_from_exprs("m68080", None, "FMUL.W", &operands, &ctx)
-            .expect("execute serialized banked-register selector"),
-        Some(vec![0x7D, 0x54, 0xF2, 0x04, 0x51, 0xA3])
+            .encode_instruction_from_exprs("m68080", None, "FMUL", &current, &ctx)
+            .expect("execute serialized current bank fields"),
+        Some(vec![0xfc, 0xc8, 0x08, 0xeb])
     );
+    assert!(model
+        .encode_instruction_from_exprs("m68080", None, "FMUL.W", &operands, &ctx)
+        .is_err());
+    ctx.cpu_flags.insert("m68k.fpu_target".to_string(), 1);
     let error = model
         .encode_instruction_from_exprs("m68020", None, "FMUL.W", &operands, &ctx)
         .expect_err("older profile must reject serialized banked-register form");

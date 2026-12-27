@@ -32,35 +32,68 @@ pub(super) fn vector_word_programs(
     owner: &ScopedOwner,
 ) -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
     let field = |input, shift, bits| EncodingFieldSpec {
-        input, shift, bits, min: 0, max: (1 << bits) - 1,
+        input,
+        shift,
+        bits,
+        min: 0,
+        max: (1 << bits) - 1,
     };
     [
         (REGISTER_WORDS, false, false),
         (REGISTER_PAIR_WORDS, false, true),
         (MEMORY_WORDS, true, false),
         (MEMORY_PAIR_WORDS, true, true),
-    ].into_iter().map(|(id, memory, pair)| {
+    ]
+    .into_iter()
+    .map(|(id, memory, pair)| {
         let first = if memory {
-            vec![field(0, 7, 1), field(1, 6, 1), field(2, 3, 3), field(3, 0, 3)]
+            vec![
+                field(0, 7, 1),
+                field(1, 6, 1),
+                field(2, 3, 3),
+                field(3, 0, 3),
+            ]
         } else {
-            vec![field(0, 8, 1), field(1, 7, 1), field(2, 6, 1), field(3, 0, 4)]
+            vec![
+                field(0, 8, 1),
+                field(1, 7, 1),
+                field(2, 6, 1),
+                field(3, 0, 4),
+            ]
         };
         let mut second = vec![field(5, 12, 4), field(6, 8, 4)];
         if pair {
             // A projected low bit can only be 0 or 1. Reject 1 using the
             // reserved-zero field, preserving the original pair constraint.
-            second.push(EncodingFieldSpec { input: 7, shift: 7, bits: 1, min: -1, max: 0 });
+            second.push(EncodingFieldSpec {
+                input: 7,
+                shift: 7,
+                bits: 1,
+                min: -1,
+                max: 0,
+            });
         }
         Ok(SemanticProgramDescriptor {
             owner: owner.clone(),
             id: id.into(),
             kind: SemanticProgramKind::Encoding,
             program: compile_encoding_program(&[
-                EncodingStep::Fields { base: 0xfe00, width: 2, endian: EncodingEndian::Big, fields: first },
-                EncodingStep::InputFields { base_input: 4, width: 2, endian: EncodingEndian::Big, fields: second },
+                EncodingStep::Fields {
+                    base: 0xfe00,
+                    width: 2,
+                    endian: EncodingEndian::Big,
+                    fields: first,
+                },
+                EncodingStep::InputFields {
+                    base_input: 4,
+                    width: 2,
+                    endian: EncodingEndian::Big,
+                    fields: second,
+                },
             ])?,
         })
-    }).collect()
+    })
+    .collect()
 }
 
 /// Shared ordinary-memory EA plans: the opcode's second word always
@@ -166,9 +199,24 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let mut selectors = Vec::new();
     for &(mnemonic, opcode) in CURRENT_VECTOR_THREE_OPCODES {
         let pair = crate::m68080::current_pair_opcode(opcode);
-        let register_program = if pair { REGISTER_PAIR_WORDS } else { REGISTER_WORDS };
-        let memory_program = if pair { MEMORY_PAIR_WORDS } else { MEMORY_WORDS };
-        let second = format!(",{literal}{opcode},{b_low},{d_low}{}", if pair { format!(",{d}{mask}1") } else { String::new() });
+        let register_program = if pair {
+            REGISTER_PAIR_WORDS
+        } else {
+            REGISTER_WORDS
+        };
+        let memory_program = if pair {
+            MEMORY_PAIR_WORDS
+        } else {
+            MEMORY_WORDS
+        };
+        let second = format!(
+            ",{literal}{opcode},{b_low},{d_low}{}",
+            if pair {
+                format!(",{d}{mask}1")
+            } else {
+                String::new()
+            }
+        );
         selectors.push(ModeSelectorDescriptor {
             owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: "register_register_register".into(), mode_key: "semantic".into(),
             operand_plan: format!("{seq}match:_{sep}{a},{b},{d};encode:{register_program}{sep}{a}{shift}4,{b_high},{d_high},{a}{mask}15{second}"),
@@ -199,15 +247,14 @@ pub(super) fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescrip
         } else {
             (0, 1, 2, "direct_register_immediate")
         };
-        let classes: &[u16] = if vector {
-            &[CURRENT_VECTOR_CLASS]
+        let register = if vector {
+            format!("reg{reg}.class{CURRENT_VECTOR_CLASS}")
         } else {
-            &[0, 4]
+            format!("reg{reg}.classes0+4")
         };
         let high_count = format!("{value}{}:expr{count}", super::direct_fpu::REPEAT_HIGH);
         let low_count = format!("{value}{}:expr{count}", super::direct_fpu::REPEAT_LOW);
-        for class in classes {
-            let register = format!("reg{reg}.class{class}");
+        {
             let reg_high = format!("{register}{shift}4");
             let reg_low = format!("{register}{mask}15");
             for address in memory_forms(ea, store) {
@@ -231,14 +278,13 @@ pub(super) fn unary_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor
     let d = format!("reg1.class{CURRENT_VECTOR_CLASS}");
     let mut selectors = Vec::new();
     for &(mnemonic, opcode, subop, scalar) in crate::m68080::CURRENT_VECTOR_UNARY_OPCODES {
-        let second=format!(",{literal}{opcode},{literal}{subop},{d}{mask}15");
-        let classes: &[u16] = if scalar {
-            &[0, 4]
-        } else {
-            &[CURRENT_VECTOR_CLASS]
-        };
-        for class in classes {
-            let a = format!("reg0.class{class}");
+        let second = format!(",{literal}{opcode},{literal}{subop},{d}{mask}15");
+        {
+            let a = if scalar {
+                "reg0.classes0+4".into()
+            } else {
+                format!("reg0.class{CURRENT_VECTOR_CLASS}")
+            };
             selectors.push(ModeSelectorDescriptor {
                 owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"register_register".into(),mode_key:"semantic".into(),
                 operand_plan:format!("{seq}match:_{sep}{a},{d};encode:{REGISTER_WORDS}{sep}{a}{shift}4,{literal}0,{d}{shift}4,{a}{mask}15{second}"),priority:0,unstable_widen:false,width_rank:0,
@@ -279,13 +325,12 @@ pub(super) fn memory_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescripto
     let b = format!("reg0.class{CURRENT_VECTOR_CLASS}");
     let mut selectors = Vec::new();
     for &(mnemonic, opcode, scalar) in crate::m68080::CURRENT_VECTOR_MEMORY_OPCODES {
-        let classes: &[u16] = if scalar {
-            &[0, 4]
-        } else {
-            &[CURRENT_VECTOR_CLASS]
-        };
-        for class in classes {
-            let d = format!("reg1.class{class}");
+        {
+            let d = if scalar {
+                "reg1.classes0+4".into()
+            } else {
+                format!("reg1.class{CURRENT_VECTOR_CLASS}")
+            };
             for a in memory_forms(2, true) {
                 selectors.push(ModeSelectorDescriptor{
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"register_register_direct".into(),mode_key:"semantic".into(),

@@ -54,10 +54,20 @@ pub(super) fn semantic_programs(
             id: id.to_string(),
             kind: SemanticProgramKind::Encoding,
             program: compile_encoding_program(&[
-                EncodingStep::InputFields { base_input: 0, width: 2, endian: EncodingEndian::Big, fields },
                 EncodingStep::InputFields {
-                    base_input: second_input, width: 2, endian: EncodingEndian::Big,
-                    fields: vec![field(second_input + 1, 12, 4), field(second_input + 2, 8, 4)],
+                    base_input: 0,
+                    width: 2,
+                    endian: EncodingEndian::Big,
+                    fields,
+                },
+                EncodingStep::InputFields {
+                    base_input: second_input,
+                    width: 2,
+                    endian: EncodingEndian::Big,
+                    fields: vec![
+                        field(second_input + 1, 12, 4),
+                        field(second_input + 2, 8, 4),
+                    ],
                 },
             ])?,
         })
@@ -65,7 +75,12 @@ pub(super) fn semantic_programs(
     Ok(vec![
         direct_fpu_words(
             PARAM_DIRECT_FPU_REGISTER_FIRST,
-            vec![field(1, 7, 1), field(2, 6, 1), field(3, 0, 5), field(4, 8, 1)],
+            vec![
+                field(1, 7, 1),
+                field(2, 6, 1),
+                field(3, 0, 5),
+                field(4, 8, 1),
+            ],
             5,
         )?,
         direct_fpu_words(

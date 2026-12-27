@@ -1,8 +1,8 @@
 //! Numeric package view used by the experimental binary-source frontend.
 
 use crate::selector_encoding_utils::{
-    parse_register_index, parse_register_index_projection, parse_register_index_xor,
-    RegisterIndexTransform,
+    parse_register_class_choice, parse_register_index, parse_register_index_projection,
+    parse_register_index_xor, RegisterIndexTransform,
 };
 use package::SemanticProgramKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -205,6 +205,13 @@ pub enum Projection {
         operand: u8,
         class: u16,
         other: Option<(u8, u16)>,
+        shift: u8,
+        mask: u16,
+    },
+    RegisterClassChoice {
+        operand: u8,
+        first: u16,
+        second: u16,
         shift: u8,
         mask: u16,
     },
@@ -771,6 +778,25 @@ fn role_projections(plan: &str, names: &mut NameTable) -> Vec<Projection> {
             }
             continue;
         }
+        if let Projection::RegisterClassChoice {
+            operand,
+            first,
+            second,
+            ..
+        } = projection
+        {
+            let role = Projection::RegisterClassChoice {
+                operand,
+                first,
+                second,
+                shift: 0,
+                mask: u16::MAX,
+            };
+            if !result.contains(&role) {
+                result.push(role);
+            }
+            continue;
+        }
         if let Projection::RegisterIndex {
             operand,
             class,
@@ -969,6 +995,7 @@ fn non_member_mask(source: &str) -> u8 {
         Some(Projection::RegisterIndex { operand, other, .. }) => {
             (1 << operand) | other.map_or(0, |(operand, _)| 1 << operand)
         }
+        Some(Projection::RegisterClassChoice { operand, .. }) => 1 << operand,
         _ => non_member_operand(source)
             .filter(|operand| *operand < 3)
             .map_or(0, |operand| 1 << operand),
@@ -1080,6 +1107,7 @@ fn pure_structure(input: &Projection) -> bool {
         Projection::NameUniqueness { .. }
             | Projection::Register { .. }
             | Projection::RegisterIndex { .. }
+            | Projection::RegisterClassChoice { .. }
             | Projection::NamedRegister { .. }
             | Projection::BareRegisterUpdate { .. }
             | Projection::IndirectRegister { .. }
@@ -1318,6 +1346,23 @@ fn bounded_tuple_item(value: &str) -> Option<u8> {
 }
 
 fn register_index_projection(value: &str) -> Option<Projection> {
+    if let Some(spec) = value
+        .strip_prefix("reg")
+        .filter(|spec| spec.contains(".classes"))
+    {
+        let (operand, first, second, transform) = parse_register_class_choice(spec, value).ok()?;
+        if operand >= package::SOURCE_OPERAND_LIMIT {
+            return None;
+        }
+        return Some(Projection::RegisterClassChoice {
+            operand: operand as u8,
+            first,
+            second,
+            shift: transform.shift,
+            mask: transform.mask,
+        });
+    }
+
     let ((operand, class), other, transform) = if let Some(spec) =
         value.strip_prefix(package::MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX)
     {
@@ -2789,6 +2834,47 @@ mod tests {
     }
 
     #[test]
+    fn register_class_choice_preserves_one_alternative_role() {
+        let mut names = NameTable::default();
+        let projection = Projection::RegisterClassChoice {
+            operand: 1,
+            first: 0,
+            second: 4,
+            shift: 3,
+            mask: 7,
+        };
+        assert_eq!(
+            super::parse_projection("reg1.classes0+4.shr3.and7", &mut names),
+            Some(projection)
+        );
+        let plan = "semv.inputs.v1:encode@reg1.classes0+4.shr3.and7,reg1.classes0+4.and7";
+        assert_eq!(
+            super::role_projections(plan, &mut names),
+            [Projection::RegisterClassChoice {
+                operand: 1,
+                first: 0,
+                second: 4,
+                shift: 0,
+                mask: u16::MAX
+            }]
+        );
+        assert_eq!(super::member_excluded(plan), 0b10);
+        for invalid in [
+            "reg1.classes0+0",
+            "reg1.classes65535+4",
+            "reg1.classes0+65535",
+            "reg1.classes0+4.shr16",
+            "reg4.classes0+4",
+        ] {
+            assert_eq!(
+                super::parse_projection(invalid, &mut names),
+                None,
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
     fn register_index_plans_lower_execution_and_plain_register_roles() {
         let mut names = NameTable::default();
         assert_eq!(
@@ -2861,7 +2947,7 @@ mod tests {
     }
 
     #[test]
-    fn m68080_load_and_fmul_export_bounded_register_index_inputs() {
+    fn m68080_current_transfer_and_fmul_export_bounded_register_index_inputs() {
         let mut registry = registry::ModuleRegistry::new();
         families::register_motorola68000_family_stack(&mut registry);
         let core = super::RuntimeModelCore::from_registry(&registry).unwrap();
@@ -2869,11 +2955,11 @@ mod tests {
         let package = super::BinarySourcePackage::prepare(&core, &resolved).unwrap();
         for (mnemonic, projection) in [
             (
-                "load",
-                Projection::RegisterIndex {
+                "dataldm",
+                Projection::RegisterClassChoice {
                     operand: 1,
-                    class: 4,
-                    other: None,
+                    first: 0,
+                    second: 4,
                     shift: 4,
                     mask: u16::MAX,
                 },
@@ -2883,8 +2969,8 @@ mod tests {
                 Projection::RegisterIndex {
                     operand: 1,
                     class: 2,
-                    other: Some((2, 4)),
-                    shift: 3,
+                    other: None,
+                    shift: 4,
                     mask: u16::MAX,
                 },
             ),

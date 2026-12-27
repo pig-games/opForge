@@ -2,7 +2,9 @@
 //! Immutable operands in package order. A bad field is a deferred error:
 //! an earlier mismatch can make it unreachable for a particular instruction.
 
-use crate::selector_encoding_utils::{parse_register_index, RegisterIndexTransform};
+use crate::selector_encoding_utils::{
+    parse_register_class_choice, parse_register_index, RegisterIndexTransform,
+};
 use opcore::parser::UnaryOp;
 use package::{
     MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR, MODE_SELECTOR_PLAN_DUPLICATE_REGISTER_PREFIX,
@@ -357,6 +359,10 @@ impl Source {
             .strip_prefix("reg")
             .filter(|spec| spec.starts_with(|c: char| c.is_ascii_digit()))
         {
+            if spec.contains(".classes") {
+                parse_register_class_choice(spec, source)?;
+                return Ok(Self::Runtime(source.into()));
+            }
             let ((index, class), projection) = parse_register_index(spec, source)?;
             return Ok(Self::Register {
                 index,

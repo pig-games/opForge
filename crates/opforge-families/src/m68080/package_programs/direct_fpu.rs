@@ -22,7 +22,9 @@ use package::{
 };
 use types::hierarchy::ScopedOwner;
 
-use super::super::{DIRECT_FPU_FIRST_WORD, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES};
+use super::super::{
+    DIRECT_FPU_FIRST_WORD, DIRECT_FPU_OPCODES, DIRECT_FPU_REGISTER_FORMAT, DIRECT_FPU_SIZES,
+};
 use super::{
     PARAM_INDEX_EXTENSION, PARAM_INTEGER_IEEE_DOUBLE, PARAM_INTEGER_IEEE_SINGLE, PARAM_SCALAR_LONG,
     PARAM_SCALAR_WORD,
@@ -169,7 +171,7 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                             &source,
                             DIRECT_FPU_FIRST_WORD,
                             &format!("{source},{literal}0"),
-                            0x80 | opcode,
+                            DIRECT_FPU_REGISTER_FORMAT | opcode,
                             "",
                         );
                     }

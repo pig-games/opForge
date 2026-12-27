@@ -682,7 +682,7 @@ impl M68080CpuHandler {
         let (register_flag, size, vea) = if suffix.is_empty() {
             (
                 1,
-                0,
+                3,
                 EncodedAmmxVea {
                     a_bit: 0,
                     ea_bits: fp_code(source)?,

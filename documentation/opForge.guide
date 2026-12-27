@@ -5625,11 +5625,11 @@ uses word size without a suffix. The package supports both directions with
 data or address registers and indirect, postincrement, or predecrement
 memory operands.
 
-On Apollo Core 12540 and later PRM-compatible cores, TEX (An,Ax,Ay*Dm),Dn
+For the current 68080 decoder, TEX (An,Ax,Ay*Dm),Dn
 loads a texture byte and REX Dn,(An,Ax,Ay*Dm) stores one. Dm supplies the
 stride. Use A registers for the base and coordinates and D registers for
-the stride and data. For example, TEX (A0,A2,A1*D3),D4 emits FE 30 34 3E
-90 0A and REX D4,(A0,A2,A1*D3) emits FE 30 34 3F 90 0A. The legacy TEX.B
+the stride and data. For example, TEX (A0,A2,A1*D3),D4 emits FE 28 34 3E
+10 02 and REX D4,(A0,A2,A1*D3) emits FE 28 34 3F 10 02. The legacy TEX.B
 form uses (An,Ay*Dm,Ax) and its original opcode layout.
 
 On the @{b}PC edition@{ub}, the 68080 long-counter branches DBcc.L and FDBcc.L use
@@ -5686,7 +5686,7 @@ for the optional size choice and the limits on decimal input.
 The November 2026 PRM direct three-operand FADD, FSUB, FMUL, FDIV, and
 FSQRT use the 68080 FPU. Omit the suffix for a floating-point register
 source. Use .L (long integer), .S (single), or .D (double) for a vector
-effective address source. For example, FADD FP0,FP1,FP2 emits FC 00 12 88
+effective address source. For example, FADD FP0,FP1,FP2 emits FC 00 12 E8
 and FADD.S (A0),FP1,FP2 emits FC 10 12 28. FSQRT validates the middle
 operand as a floating-point register and ignores its value. B-register
 addressing is available, including with E-register floating-point

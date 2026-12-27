@@ -51,10 +51,10 @@ ADDR    BYTES                    LINE  SOURCE
 ----                               48
 10B6    FE 3F 9E 00 32 10 AB 78    49          VPERM #$3210AB78,D0,E1,E6
 10BE    FF FF 12 00 76 54 32 10    50          VPERM #$76543210,E8,E9,E10
-10C6    FE 30 34 3E 90 0A          51          TEX (A0,A2,A1*D3),D4
-10CC    FE 30 34 3F 90 0A          52          REX D4,(A0,A2,A1*D3)
-10D2    FE 37 21 3E E0 0D          53          TEX (A7,A5,A6*D2),D1
-10D8    FE 32 67 3F B0 08          54          REX D7,(A2,A0,A3*D6)
+10C6    FE 28 34 3E 10 02          51          TEX (A0,A2,A1*D3),D4
+10CC    FE 28 34 3F 10 02          52          REX D4,(A0,A2,A1*D3)
+10D2    FE 2F 21 3E 60 05          53          TEX (A7,A5,A6*D2),D1
+10D8    FE 2A 67 3F 30 00          54          REX D7,(A2,A0,A3*D6)
 ----                               55
 10DE    F6 19 00 00 20 00          56          MOVE16 ($2000).L,(A1)
 10E4    0E D0 54 11                57          MOVE16.AMMX (A0),(A1)
@@ -95,7 +95,7 @@ ADDR    BYTES
 1090    01 25 FE 10 03 26 FE 30 20 3E 98 60 FE 30 21 3E
 10A0    9A 51 FE 30 22 3E 9E 82 FE 30 24 3E 90 30 FE 0A
 10B0    01 07 FF 02 23 07 FE 3F 9E 00 32 10 AB 78 FF FF
-10C0    12 00 76 54 32 10 FE 30 34 3E 90 0A FE 30 34 3F
-10D0    90 0A FE 37 21 3E E0 0D FE 32 67 3F B0 08 F6 19
+10C0    12 00 76 54 32 10 FE 28 34 3E 10 02 FE 28 34 3F
+10D0    10 02 FE 2F 21 3E 60 05 FE 2A 67 3F 30 00 F6 19
 10E0    00 00 20 00 0E D0 54 11 0E D2 C4 13 0E D4 D4 15
 10F0    04 D6 1C 17 0C D1 3C 10 00

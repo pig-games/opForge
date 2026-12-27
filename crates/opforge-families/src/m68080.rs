@@ -19,11 +19,11 @@ const MOVE2_EXTENSION_OPCODE: u16 = 0x0011;
 const MOVE2_STORE_BIT: u16 = 1 << 11;
 const MOVEH_EXTENSION_OPCODE: u16 = 0x0013;
 
-// November 2026 PRM variable-stride texture transfers, introduced in Core 12540.
-const TEXTURE_OPCODE_WORD: u16 = 0xfe30;
+// Current variable-stride texture transfers; unused bits are zero.
+const TEXTURE_OPCODE_WORD: u16 = 0xfe28;
 const TEXTURE_LOAD_OPCODE: u16 = 0x003e;
 const TEXTURE_STORE_OPCODE: u16 = 0x003f;
-const TEXTURE_COORDINATE_WORD: u16 = 0x8008;
+const TEXTURE_COORDINATE_WORD: u16 = 0;
 
 // November 2026 PRM coprocessor ID 6 floating-point operations.
 const DIRECT_FPU_OPCODES: &[(&str, u16)] = &[
@@ -35,6 +35,8 @@ const DIRECT_FPU_OPCODES: &[(&str, u16)] = &[
 ];
 const DIRECT_FPU_SIZES: &[(&str, u16)] = &[("L", 0), ("S", 1), ("D", 2)];
 const DIRECT_FPU_FIRST_WORD: u16 = 0xfc00;
+// R=1, FF=11 selects a direct floating-point register source.
+const DIRECT_FPU_REGISTER_FORMAT: u16 = 0x00e0;
 
 // Development Core 12895 decoder. Keep the two-EA encodings distinct from
 // the classic memory-to-memory MOVE16 spelling.

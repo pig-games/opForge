@@ -1984,6 +1984,21 @@ fn project_runtime_input(
                 return Ok(None);
             };
             Some(value)
+        } else if let Some(spec) = projected_source
+            .strip_prefix(MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX)
+            .filter(|spec| {
+                value_program.context.is_none()
+                    && spec.rsplit_once('/').is_some_and(|(_, terminal)| {
+                        terminal.strip_prefix('r').is_some_and(|class| {
+                            class.parse::<u16>().is_ok()
+                        })
+                    })
+            })
+        {
+            // The existing v1 native projection ABI applies a value program
+            // to a resolved register-expression path just as it does to a
+            // direct register. Keep the desktop evaluator in lockstep.
+            project_expr_path(spec, ExprPathScalar::Exact, input, expr_ctx)?
         } else if let Some((index, bracketed)) = indirect_value_source(projected_source) {
             let index = index
                 .parse::<usize>()

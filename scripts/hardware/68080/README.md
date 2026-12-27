@@ -16,6 +16,8 @@ result, launch, or timeout as a hardware pass.
 | `fp_storem_wrap` | Two 64-bit registers FP31 and FP0, in that order; pointer advance +16; surrounding canaries |
 | `vector_storem_wrap` | V31 and V0, independent values in both halves, +32 and canaries |
 | `data_stm_wrap` | D31 and D0, exact 32-bit values, +8 and canaries |
+| `move2_banked` | D17 and D27 load/store, low D1/D3 canaries, +8 updates |
+| `texture_banked` | Independent stride and data register banks, byte access at offset 17 rather than 35, adjacent canaries |
 
 Assemble each fixture with the exact candidate opForge, then transfer the resulting
 Hunk executable to a unique scratch directory. All fixtures declare their own

@@ -5081,6 +5081,8 @@ fn m68080_current_behavioral_probes_build_hunk() {
         "fp_storem_wrap",
         "vector_storem_wrap",
         "data_stm_wrap",
+        "move2_banked",
+        "texture_banked",
     ] {
         let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));
         let content = fs::read_to_string(&source).expect("behavioral source");

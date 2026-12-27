@@ -1156,6 +1156,13 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .iter()
             .flat_map(|mnemonic| [format!("{mnemonic}.B"), format!("{mnemonic}.W")]),
     );
+    for base in ["FLOAD", "FSTORE"] {
+        mnemonics.extend(
+            DIRECT_FPU_SIZES
+                .iter()
+                .map(|(suffix, _)| format!("{base}.{suffix}")),
+        );
+    }
     for base in ["FLOADI", "FSTOREI"] {
         mnemonics.extend(
             FPU_DATA_REGISTER_TRANSFER_FORMATS
@@ -1284,6 +1291,13 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
         ]
         .map(str::to_string),
     );
+    for base in ["FLOAD", "FSTORE"] {
+        forms.extend(
+            DIRECT_FPU_SIZES
+                .iter()
+                .map(|(suffix, _)| format!("{base}.{suffix}")),
+        );
+    }
     for base in ["FLOADI", "FSTOREI"] {
         forms.extend(
             FPU_DATA_REGISTER_TRANSFER_FORMATS

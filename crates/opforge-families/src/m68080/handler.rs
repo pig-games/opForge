@@ -642,6 +642,112 @@ impl M68080CpuHandler {
         )
     }
 
+    fn current_fpu_register_code(operand: &Operand) -> Option<u16> {
+        let Operand::FpuDataRegister { register, .. } = operand else {
+            return None;
+        };
+        if !register.to_ascii_uppercase().starts_with("FP") {
+            return None;
+        }
+        let (bank, low) = Self::banked_fpu_register_descriptor(register)?;
+        Some((bank << 3) | low)
+    }
+
+    fn encode_current_fpu_ea(
+        &self,
+        operand: &Operand,
+        size: u16,
+        store: bool,
+        ctx: &dyn AssemblerContext,
+    ) -> Result<EncodedAmmxVea, EncodeResult<Vec<u8>>> {
+        if store
+            && matches!(
+                operand,
+                Operand::Immediate { .. }
+                    | Operand::PcDisplacement { .. }
+                    | Operand::PcIndexed { .. }
+            )
+        {
+            return Err(EncodeResult::error(
+                "FSTORE requires a writable effective address",
+            ));
+        }
+        if let Operand::Immediate { expr, .. } = operand {
+            let value = M68KFamilyHandler::eval_expr(expr, ctx)
+                .map_err(|err| EncodeResult::error_with_span(err, operand.span()))?;
+            let extension = match size {
+                0 => u32::try_from(value)
+                    .or_else(|_| i32::try_from(value).map(|v| v as u32))
+                    .map_err(|_| EncodeResult::error("FPU long immediate out of 32-bit range"))?
+                    .to_be_bytes()
+                    .to_vec(),
+                1 => (value as f32).to_be_bytes().to_vec(),
+                2 => (value as f64).to_be_bytes().to_vec(),
+                _ => unreachable!(),
+            };
+            return Ok(EncodedAmmxVea {
+                a_bit: 0,
+                ea_bits: 0x3c,
+                extension,
+            });
+        }
+        let vea = self.encode_ammx_vea(operand, "FPU effective address", ctx)?;
+        if vea.a_bit != 0
+            || (matches!(operand, Operand::DataRegister { .. }) && (size == 2 || vea.ea_bits > 7))
+        {
+            return Err(EncodeResult::error(
+                "current FPU format requires ordinary address modes and D0-D7 for .L/.S",
+            ));
+        }
+        Ok(vea)
+    }
+
+    fn encode_current_fpu_transfer(
+        &self,
+        mnemonic: &str,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> Option<EncodeResult<Vec<u8>>> {
+        let upper = mnemonic.to_ascii_uppercase();
+        let (base, suffix) = upper.rsplit_once('.').unwrap_or((&upper, ""));
+        let store = match base {
+            "FLOAD" => false,
+            "FSTORE" => true,
+            _ => return None,
+        };
+        let Some(&(_, size)) = DIRECT_FPU_SIZES.iter().find(|&&(name, _)| name == suffix) else {
+            return Some(EncodeResult::error("FLOAD/FSTORE require .L, .S, or .D"));
+        };
+        let [first, second] = operands else {
+            return Some(EncodeResult::error("FLOAD/FSTORE require two operands"));
+        };
+        let (ea, fp) = if store {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        let Some(code) = Self::current_fpu_register_code(fp) else {
+            return Some(EncodeResult::error("FLOAD/FSTORE require FP0-FP31"));
+        };
+        let vea = match self.encode_current_fpu_ea(ea, size, store, ctx) {
+            Ok(vea) => vea,
+            Err(err) => return Some(err),
+        };
+        let mut bytes = Vec::new();
+        let word = ((code & 15) << 12) | (size << 5) | if store { 2 } else { 1 };
+        Self::emit_apollo_two_word_instruction(
+            &mut bytes,
+            6,
+            0,
+            code >> 4,
+            0,
+            vea.ea_bits,
+            word,
+            &vea.extension,
+        );
+        Some(EncodeResult::ok(bytes))
+    }
+
     fn encode_direct_fpu_instruction(
         &self,
         mnemonic: &str,
@@ -790,6 +896,9 @@ impl M68080CpuHandler {
     ) -> EncodeResult<Vec<u8>> {
         if display_name.eq_ignore_ascii_case("FSAVE") {
             return EncodeResult::error("FSAVE is not supported on the current m68080 target");
+        }
+        if let Some(result) = self.encode_current_fpu_transfer(mnemonic, operands, ctx) {
+            return result;
         }
         if let Some(result) = self.encode_direct_fpu_instruction(mnemonic, operands, ctx) {
             return result;

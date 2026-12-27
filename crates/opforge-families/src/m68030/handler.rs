@@ -144,7 +144,9 @@ impl CpuHandler for M68030CpuHandler {
 
             if matches!(
                 parsed.kind,
-                FpuMnemonicKind::Floadi
+                FpuMnemonicKind::Fload
+                    | FpuMnemonicKind::Fstore
+                    | FpuMnemonicKind::Floadi
                     | FpuMnemonicKind::Fstorei
                     | FpuMnemonicKind::Fmoverz
                     | FpuMnemonicKind::Fmoveurz
@@ -205,7 +207,9 @@ impl CpuHandler for M68030CpuHandler {
                 | FpuMnemonicKind::Frestore => {
                     self.base.encode_instruction(mnemonic, operands, ctx)
                 }
-                FpuMnemonicKind::Floadi
+                FpuMnemonicKind::Fload
+                | FpuMnemonicKind::Fstore
+                | FpuMnemonicKind::Floadi
                 | FpuMnemonicKind::Fstorei
                 | FpuMnemonicKind::Fmoverz
                 | FpuMnemonicKind::Fmoveurz => unreachable!(),

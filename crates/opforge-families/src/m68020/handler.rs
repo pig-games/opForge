@@ -1724,6 +1724,9 @@ impl M68020CpuHandler {
                 self.encode_fnop(&parsed.display_name, parsed.size, parsed.format, operands)
             }
             FpuMnemonicKind::Fmove => self.encode_fmove(parsed.size, parsed.format, operands, ctx),
+            FpuMnemonicKind::Fload | FpuMnemonicKind::Fstore => {
+                EncodeResult::error("FLOAD/FSTORE are only supported on m68080")
+            }
             FpuMnemonicKind::Floadi => self.encode_fmove_data_register_alias(
                 &parsed.display_name,
                 parsed.size,
@@ -2372,7 +2375,9 @@ impl CpuHandler for M68020CpuHandler {
 
             if matches!(
                 parsed.kind,
-                FpuMnemonicKind::Floadi
+                FpuMnemonicKind::Fload
+                    | FpuMnemonicKind::Fstore
+                    | FpuMnemonicKind::Floadi
                     | FpuMnemonicKind::Fstorei
                     | FpuMnemonicKind::Fmoverz
                     | FpuMnemonicKind::Fmoveurz

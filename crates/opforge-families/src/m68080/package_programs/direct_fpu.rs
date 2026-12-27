@@ -348,5 +348,135 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
             }
         }
     }
+    selectors.extend(transfer_selectors(owner));
+    selectors
+}
+
+fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
+    let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
+    let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
+    let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
+    let mut selectors = Vec::new();
+    for (base, opcode, ea, fp, direct) in [
+        ("FLOAD", 1, 0, 1, "direct_register"),
+        ("FSTORE", 2, 1, 0, "register_direct"),
+    ] {
+        let store = base == "FSTORE";
+        for class in [2, crate::m68080::CURRENT_FP_HIGH_CLASS] {
+            let register = format!("reg{fp}.class{class}");
+            let high = format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
+            let low = format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
+            for &(suffix, size) in DIRECT_FPU_SIZES {
+                let mnemonic = format!("{base}.{suffix}");
+                let second = (size << 5) | opcode;
+                let mut add = |shape: &str,
+                               matches: &str,
+                               mode: u16,
+                               input: &str,
+                               extension: &str| {
+                    let (program, inputs) = if shape == "register_register" {
+                        (
+                            PARAM_DIRECT_FPU_REGISTER_FIRST,
+                            format!("{input},{literal}0"),
+                        )
+                    } else {
+                        (PARAM_DIRECT_FPU_FIRST, input.to_string())
+                    };
+                    selectors.push(ModeSelectorDescriptor {
+                        owner: owner.clone(),
+                        mnemonic: mnemonic.clone(),
+                        shape_key: shape.to_string(),
+                        mode_key: "semantic".to_string(),
+                        operand_plan: format!(
+                            "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{matches},{register};encode:{program}{sep}{literal}{},{high},{literal}0,{inputs};encode:{PARAM_DIRECT_FPU_SECOND}{sep}{literal}{second},{low},{literal}0{extension}",
+                            DIRECT_FPU_FIRST_WORD | mode
+                        ),
+                        priority: 100 + class,
+                        unstable_widen: false,
+                        width_rank: 0,
+                    });
+                };
+                if suffix != "D" {
+                    let data = format!("reg{ea}.class0");
+                    add("register_register", &data, 0, &data, "");
+                }
+                if !store {
+                    let expr = format!("expr{ea}");
+                    let scalar = match suffix {
+                        "L" => PARAM_SCALAR_LONG,
+                        "S" => PARAM_INTEGER_IEEE_SINGLE,
+                        "D" => PARAM_INTEGER_IEEE_DOUBLE,
+                        _ => unreachable!(),
+                    };
+                    add(
+                        "immediate_register",
+                        &expr,
+                        0x3c,
+                        &format!("{literal}4"),
+                        &format!(";encode:{scalar}{sep}{expr}"),
+                    );
+                }
+                for (prefix, mode) in [
+                    (MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX, 0x10),
+                    (MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX, 0x18),
+                    (
+                        MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
+                        0x20,
+                    ),
+                ] {
+                    let register = format!("{prefix}{ea}.class1");
+                    add(direct, &register, mode, &register, "");
+                }
+                for (width, mode, scalar) in [
+                    ("W", 0x38, PARAM_SCALAR_WORD),
+                    ("L", 0x39, PARAM_SCALAR_LONG),
+                ] {
+                    let binding = format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}{ea}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{width}");
+                    let value = format!("{MODE_SELECTOR_PLAN_MEMBER_PREFIX}{ea}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{width}");
+                    add(
+                        direct,
+                        &binding,
+                        mode,
+                        &format!("{literal}{}", mode & 7),
+                        &format!(";encode:{scalar}{sep}{value}"),
+                    );
+                }
+                let displacement =
+                    format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}{ea}{item}0");
+                for address_class in [1, 8] {
+                    let pc = address_class == 8;
+                    if store && pc {
+                        continue;
+                    }
+                    let reg = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}{ea}{item}1.class{address_class}");
+                    let matches = format!("{reg},{displacement},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value2");
+                    let (mode, input, fixup) = if pc {
+                        (0x3a, format!("{literal}2"), FIXUP_PC_WORD)
+                    } else {
+                        (0x28, reg.clone(), FIXUP_DIRECT_FPU_DISPLACEMENT)
+                    };
+                    add(
+                        direct,
+                        &matches,
+                        mode,
+                        &input,
+                        &format!(";fixup:{fixup}{sep}{displacement}"),
+                    );
+                    for (index_class, index_long, qualifier) in
+                        [(0, 0, "W"), (0, 1, "L"), (1, 0, "W"), (1, 1, "L")]
+                    {
+                        let index = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_QUALIFIED_REGISTER_PREFIX}{ea}{item}2{MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR}{qualifier}.class{index_class}");
+                        let matches = format!("{reg},{displacement},{index},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value3");
+                        let (mode, input, extension) = if pc {
+                            (0x3b,format!("{literal}3"),format!(";encode:{PARAM_DIRECT_FPU_PC_INDEX}{sep}{index},{literal}{index_class},{literal}{index_long};fixup:{FIXUP_PC_BYTE}{sep}{displacement}"))
+                        } else {
+                            (0x30,reg.clone(),format!(";encode:{PARAM_INDEX_EXTENSION}{sep}{index},{literal}{index_class},{literal}{index_long},{displacement}"))
+                        };
+                        add(direct, &matches, mode, &input, &extension);
+                    }
+                }
+            }
+        }
+    }
     selectors
 }

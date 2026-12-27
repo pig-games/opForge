@@ -5125,6 +5125,58 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_fload_fstore_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("FLOAD.S (A0)+,FP16", &[0xfc, 0x98, 0x00, 0x21]),
+        ("FSTORE.S FP24,(A1)+", &[0xfc, 0x99, 0x80, 0x22]),
+        ("FLOAD.D (A2)+,FP18", &[0xfc, 0x9a, 0x20, 0x41]),
+        ("FSTORE.D FP20,(A2)", &[0xfc, 0x92, 0x40, 0x42]),
+        ("FSTORE.L FP18,D1", &[0xfc, 0x81, 0x20, 0x02]),
+        ("FLOAD.L D3,FP7", &[0xfc, 0x03, 0x70, 0x01]),
+        ("FLOAD.L #42,FP0", &[0xfc, 0x3c, 0x00, 0x01, 0, 0, 0, 42]),
+        ("FLOAD.D 8(A2),FP31", &[0xfc, 0xaa, 0xf0, 0x41, 0, 8]),
+        (
+            "FSTORE.S FP15,($1234).W",
+            &[0xfc, 0x38, 0xf0, 0x22, 0x12, 0x34],
+        ),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "FLOAD.D D0,FP16",
+            "FSTORE.D FP1,D7",
+            "FLOAD.S (B0),FP1",
+            "FLOAD.S D8,FP1",
+            "FSTORE.L FP1,#3",
+            "FLOAD.L (A0),E0",
+            "FLOAD (A0),FP1",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+        let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+            &[".cpu 68020", ".fpu 68881", "FLOAD.D (A0),FP0"],
+            lockstep,
+        )
+        .unwrap();
+        assert!(entries.is_empty() && !diagnostics.is_empty());
+    }
+}
+
+#[test]
 fn m68080_current_decoder_fsave_is_rejected_without_affecting_68881() {
     for lockstep in [false, true] {
         let (entries, diagnostics) =

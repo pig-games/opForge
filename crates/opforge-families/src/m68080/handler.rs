@@ -773,6 +773,72 @@ impl M68080CpuHandler {
         Some(EncodeResult::ok(bytes))
     }
 
+    fn encode_current_fpu_unary(
+        &self,
+        mnemonic: &str,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> Option<EncodeResult<Vec<u8>>> {
+        let upper = mnemonic.to_ascii_uppercase();
+        let (base, suffix) = upper.rsplit_once('.').unwrap_or((&upper, ""));
+        let &(_, subop) = super::CURRENT_FPU_UNARY_SUBOPS
+            .iter()
+            .find(|&&(name, _)| name == base)?;
+        let (source, destination) = match operands {
+            [source] if base == "FTST" => (source, 0),
+            [source, dest] if base != "FTST" => {
+                let Some(code) = Self::current_fpu_register_code(dest) else {
+                    return Some(EncodeResult::error(
+                        "current FPU operation requires FP0-FP31",
+                    ));
+                };
+                (source, code)
+            }
+            // Transitional legacy shapes are retired separately.
+            _ => return None,
+        };
+        let (format, vea) = if suffix.is_empty() {
+            let Some(code) = Self::current_fpu_register_code(source) else {
+                return Some(EncodeResult::error(
+                    "unsized FPU operation requires an FP register source",
+                ));
+            };
+            (
+                0xe0,
+                EncodedAmmxVea {
+                    a_bit: code >> 4,
+                    ea_bits: code & 15,
+                    extension: Vec::new(),
+                },
+            )
+        } else {
+            let Some(&(_, size)) = DIRECT_FPU_SIZES.iter().find(|&&(name, _)| name == suffix)
+            else {
+                return Some(EncodeResult::error(
+                    "current FPU effective address requires .L, .S, or .D",
+                ));
+            };
+            let vea = match self.encode_current_fpu_ea(source, size, false, ctx) {
+                Ok(vea) => vea,
+                Err(err) => return Some(err),
+            };
+            (size << 5, vea)
+        };
+        let mut bytes = Vec::new();
+        let word = (subop << 12) | ((destination & 15) << 8) | format | 0x0d;
+        Self::emit_apollo_two_word_instruction(
+            &mut bytes,
+            6,
+            vea.a_bit,
+            0,
+            destination >> 4,
+            vea.ea_bits,
+            word,
+            &vea.extension,
+        );
+        Some(EncodeResult::ok(bytes))
+    }
+
     fn encode_current_fpu_transfer(
         &self,
         mnemonic: &str,
@@ -967,6 +1033,9 @@ impl M68080CpuHandler {
     ) -> EncodeResult<Vec<u8>> {
         if display_name.eq_ignore_ascii_case("FSAVE") {
             return EncodeResult::error("FSAVE is not supported on the current m68080 target");
+        }
+        if let Some(result) = self.encode_current_fpu_unary(mnemonic, operands, ctx) {
+            return result;
         }
         if let Some(result) = self.encode_current_fpu_multiple(mnemonic, operands, ctx) {
             return result;

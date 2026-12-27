@@ -5125,6 +5125,46 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_fpu_unary_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    FSQRT FP31,FP16", &[0xfd, 0x4f, 0x00, 0xed]),
+        ("    FNEG FP8,FP24", &[0xfc, 0x48, 0x18, 0xed]),
+        ("    FABS FP16,FP15", &[0xfd, 0x00, 0x2f, 0xed]),
+        ("    FCMP FP7,FP31", &[0xfc, 0x47, 0x3f, 0xed]),
+        ("    FTST FP31", &[0xfd, 0x0f, 0x40, 0xed]),
+        ("    FINT.L D3,FP18", &[0xfc, 0x43, 0x52, 0x0d]),
+        ("    FINTRZ.D (A2)+,FP31", &[0xfc, 0x5a, 0x6f, 0x4d]),
+        ("    FTST.S (A1)", &[0xfc, 0x11, 0x40, 0x2d]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    FABS.F (A0),FP1",
+            "    FNEG.D D0,FP1",
+            "    FINT.L (B0),FP1",
+            "    FTST FP32",
+            "    FCMP FP1,V0",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn m68080_current_behavioral_probes_build_hunk() {
     for name in ["fp_transfer_roundtrip", "fp_mul_high", "fp_storem_wrap"] {
         let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));

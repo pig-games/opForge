@@ -360,15 +360,76 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
     let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
     let mut selectors = Vec::new();
-    for (base, opcode, ea, fp, direct) in [
-        ("FLOAD", 1, 0, 1, "direct_register"),
-        ("FSTORE", 2, 1, 0, "register_direct"),
-    ] {
+    let specs = [("FLOAD", 1, None), ("FSTORE", 2, None)].into_iter().chain(
+        crate::m68080::CURRENT_FPU_UNARY_SUBOPS
+            .iter()
+            .map(|&(name, subop)| (name, 0x0d, Some(subop))),
+    );
+    for (base, opcode, subop) in specs {
+        let unary = subop.is_some();
         let store = base == "FSTORE";
-        for class in [2, crate::m68080::CURRENT_FP_HIGH_CLASS] {
+        let test = base == "FTST";
+        let (ea, fp, direct) = if store {
+            (1, 0, "register_direct")
+        } else if test {
+            (0, 0, "direct")
+        } else {
+            (0, 1, "direct_register")
+        };
+        let classes: &[u16] = if test {
+            &[0]
+        } else {
+            &[2, crate::m68080::CURRENT_FP_HIGH_CLASS]
+        };
+        for &class in classes {
             let register = format!("reg{fp}.class{class}");
-            let high = format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
-            let low = format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
+            let high = if test {
+                format!("{literal}0")
+            } else {
+                format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4")
+            };
+            let low = if test {
+                format!("{literal}0")
+            } else {
+                format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15")
+            };
+            let (field_b_high, field_b_low, field_d_high, field_d_low) = if let Some(subop) = subop
+            {
+                (
+                    format!("{literal}0"),
+                    format!("{literal}{subop}"),
+                    high.clone(),
+                    low.clone(),
+                )
+            } else {
+                (
+                    high.clone(),
+                    low.clone(),
+                    format!("{literal}0"),
+                    format!("{literal}0"),
+                )
+            };
+            let register_match = if test {
+                String::new()
+            } else {
+                format!(",{register}")
+            };
+            if unary {
+                for source_class in [2, crate::m68080::CURRENT_FP_HIGH_CLASS] {
+                    let source = format!("reg0.class{source_class}");
+                    let source_low =
+                        format!("{source}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
+                    let source_high =
+                        format!("{source}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
+                    selectors.push(ModeSelectorDescriptor {
+                        owner:owner.clone(), mnemonic:base.to_string(),
+                        shape_key:if test { "register" } else { "register_register" }.to_string(),
+                        mode_key:"semantic".to_string(),
+                        operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{source}{register_match};encode:{PARAM_DIRECT_FPU_REGISTER_FIRST}{sep}{literal}{},{field_b_high},{field_d_high},{source_low},{source_high};encode:{PARAM_DIRECT_FPU_SECOND}{sep}{literal}{},{field_b_low},{field_d_low}",DIRECT_FPU_FIRST_WORD,0xe0|opcode),
+                        priority:300+class,unstable_widen:false,width_rank:0,
+                    });
+                }
+            }
             for &(suffix, size) in DIRECT_FPU_SIZES {
                 let mnemonic = format!("{base}.{suffix}");
                 let second = (size << 5) | opcode;
@@ -377,7 +438,7 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                                mode: u16,
                                input: &str,
                                extension: &str| {
-                    let (program, inputs) = if shape == "register_register" {
+                    let (program, inputs) = if matches!(shape, "register_register" | "register") {
                         (
                             PARAM_DIRECT_FPU_REGISTER_FIRST,
                             format!("{input},{literal}0"),
@@ -391,17 +452,27 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         shape_key: shape.to_string(),
                         mode_key: "semantic".to_string(),
                         operand_plan: format!(
-                            "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{matches},{register};encode:{program}{sep}{literal}{},{high},{literal}0,{inputs};encode:{PARAM_DIRECT_FPU_SECOND}{sep}{literal}{second},{low},{literal}0{extension}",
+                            "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{matches}{register_match};encode:{program}{sep}{literal}{},{field_b_high},{field_d_high},{inputs};encode:{PARAM_DIRECT_FPU_SECOND}{sep}{literal}{second},{field_b_low},{field_d_low}{extension}",
                             DIRECT_FPU_FIRST_WORD | mode
                         ),
-                        priority: 100 + class,
+                        priority: 300 + class,
                         unstable_widen: false,
                         width_rank: 0,
                     });
                 };
                 if suffix != "D" {
                     let data = format!("reg{ea}.class0");
-                    add("register_register", &data, 0, &data, "");
+                    add(
+                        if test {
+                            "register"
+                        } else {
+                            "register_register"
+                        },
+                        &data,
+                        0,
+                        &data,
+                        "",
+                    );
                 }
                 if !store {
                     let expr = format!("expr{ea}");
@@ -412,7 +483,11 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         _ => unreachable!(),
                     };
                     add(
-                        "immediate_register",
+                        if test {
+                            "immediate"
+                        } else {
+                            "immediate_register"
+                        },
                         &expr,
                         0x3c,
                         &format!("{literal}4"),

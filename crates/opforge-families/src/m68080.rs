@@ -65,6 +65,15 @@ const DIRECT_FPU_OPCODES: &[(&str, u16)] = &[
     ("FDIV", 0x0c),
     ("FSQRT", 0x0d),
 ];
+const CURRENT_FPU_UNARY_SUBOPS: &[(&str, u16)] = &[
+    ("FSQRT", 0),
+    ("FNEG", 1),
+    ("FABS", 2),
+    ("FCMP", 3),
+    ("FTST", 4),
+    ("FINT", 5),
+    ("FINTRZ", 6),
+];
 const DIRECT_FPU_SIZES: &[(&str, u16)] = &[("L", 0), ("S", 1), ("D", 2)];
 const DIRECT_FPU_FIRST_WORD: u16 = 0xfc00;
 // R=1, FF=11 selects a direct floating-point register source.

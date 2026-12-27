@@ -1188,7 +1188,10 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .iter()
             .map(|(suffix, _)| format!("FDB{suffix}.L")),
     );
-    for &(base, _) in DIRECT_FPU_OPCODES {
+    for &(base, _) in DIRECT_FPU_OPCODES
+        .iter()
+        .chain(super::CURRENT_FPU_UNARY_SUBOPS)
+    {
         for mnemonic in std::iter::once(base.to_string()).chain(
             DIRECT_FPU_SIZES
                 .iter()

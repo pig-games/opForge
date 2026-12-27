@@ -29,11 +29,13 @@ pub(super) fn pair_second_program(
                     min: 0,
                     max: 15,
                 },
+                // The projected low bit is 0 or 1. A signed one-bit field
+                // admits 0 but rejects 1; valid pairs leave reserved bit 7 clear.
                 EncodingFieldSpec {
                     input: 3,
                     shift: 7,
                     bits: 1,
-                    min: 0,
+                    min: -1,
                     max: 0,
                 },
             ],

@@ -3158,8 +3158,10 @@ bad
 
 ; Tuple fields retain exact arity and item index from the package selector.
 ; Shared bounds expose scalar/name leaves; classes and qualifiers remain package data.
+; Tuple structure and plain register names are fixed in the prepared view.
+; Scalar leaves use evaluateScalar's normal proof. Products may evaluate
+; another expression before exposing a register, even on a failed candidate.
 projectionTupleItem	.block
-	sf SizingIndependent
 	cmpi.b #14, package.Projection.Kind(a4)
 	beq.w arity
 	bsr.w tupleProjectionSpan
@@ -3190,6 +3192,7 @@ projectionTupleItem	.block
 	move.b 2(a0), d1
 	bra.w lookupRegister
 identity
+	sf SizingIndependent
 	bsr.w observeOperandGeometry
 	movem.l d4-d5, -(sp)
 	moveq #1, d4
@@ -3230,6 +3233,7 @@ bad
 tupleRegisterLeaf	.block
 	cmpi.b #products.BINARY_TAG, (a0)
 	bne.w plain
+	sf SizingIndependent
 	bsr.w observeOperandGeometry
 	movem.l d4-d5, -(sp)
 	moveq #0, d4
@@ -3369,7 +3373,6 @@ done
 ; Project a package-mapped register mask through the reusable bounded list
 ; parser. The map and reversal reside in this row's projection metadata.
 projectionRegisterMask	.block
-	sf SizingIndependent
 	bsr.w operandSpan
 	tst.l d0
 	bne.w return

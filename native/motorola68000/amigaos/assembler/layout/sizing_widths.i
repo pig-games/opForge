@@ -54,10 +54,9 @@ sizingInstruction	.block
 	sub.l Session+session.State.Base, d3
 	move.l a1, d4
 	sub.l a0, d4
+	; One slot per 8 stream bytes. Form the aligned byte offset directly.
 	move.l d3, d5
-	lsr.l #2, d5
-	andi.l #WIDTH_SLOTS-1, d5
-	mulu.w #WIDTH_SLOT_BYTES, d5
+	andi.l #(WIDTH_SLOTS-1)*WIDTH_SLOT_BYTES, d5
 	movea.l SizingWidths+memory.Block.Pointer, a3
 	adda.l d5, a3
 	cmp.l WidthSlot.Offset(a3), d3

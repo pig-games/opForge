@@ -157,6 +157,7 @@ const DIAG_FMOVE_D_INVALID_DESTINATION: &str = "encoding.m68080.fmove-d-invalid-
 const DIAG_AMMX_LOAD_IMMEDIATE_SIZE: &str = "encoding.m68080.ammx-load-immediate-size";
 const DIAG_FPU_EXTENDED_LITERAL: &str = "encoding.m68080.fpu-extended-literal";
 const DIAG_FPU_REGISTER_FORM: &str = "encoding.m68080.fpu-register-form";
+pub(super) const DIAG_RETIRED_FSAVE: &str = "encoding.m68080.retired-fsave";
 const DIAG_TEX8_NESTED_SHAPE: &str = "encoding.m68080.tex8-nested-shape";
 const DIAG_TEX16_NESTED_SHAPE: &str = "encoding.m68080.tex16-nested-shape";
 const DIAG_TEX_EXTERNAL_D0_SHAPE: &str = "encoding.m68080.tex-external-d0-shape";
@@ -3890,6 +3891,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
 
 pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
     vec![
+        DiagnosticDescriptor { code: DIAG_RETIRED_FSAVE.into(), message_template: "FSAVE is not supported on the current m68080 target".into() },
         DiagnosticDescriptor {
             code: DIAG_ADDIW_IMMEDIATE_RANGE.to_string(),
             message_template:

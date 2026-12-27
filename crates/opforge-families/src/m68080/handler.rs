@@ -788,6 +788,9 @@ impl M68080CpuHandler {
         display_name: &str,
         target_name: &str,
     ) -> EncodeResult<Vec<u8>> {
+        if display_name.eq_ignore_ascii_case("FSAVE") {
+            return EncodeResult::error("FSAVE is not supported on the current m68080 target");
+        }
         if let Some(result) = self.encode_direct_fpu_instruction(mnemonic, operands, ctx) {
             return result;
         }

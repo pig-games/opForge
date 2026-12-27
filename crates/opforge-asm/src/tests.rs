@@ -5125,6 +5125,32 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_decoder_fsave_is_rejected_without_affecting_68881() {
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", "    FSAVE (A0)"], lockstep)
+                .unwrap();
+        assert!(
+            entries.is_empty()
+                && diagnostics
+                    .iter()
+                    .any(|message| message.contains("FSAVE is not supported")),
+            "{diagnostics:?}"
+        );
+        let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+            &[".cpu 68020", ".fpu 68881", "    FSAVE (A0)"],
+            lockstep,
+        )
+        .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            [0xf3, 0x10]
+        );
+    }
+}
+
+#[test]
 fn m68080_current_fp_register_file_and_arithmetic_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    FMUL FP8,FP16,FP24", &[0xfc, 0xc8, 0x08, 0xeb]),

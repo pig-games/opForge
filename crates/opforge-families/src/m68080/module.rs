@@ -524,6 +524,17 @@ impl CpuModule for M68080CpuModule {
         selectors.extend(
             crate::families::m68k::package_programs::m68020_mode_selectors(CPU_ID.as_str(), false),
         );
+        for selector in &mut selectors {
+            if selector.mnemonic.eq_ignore_ascii_case("FSAVE") {
+                selector.operand_plan = format!(
+                    "{}{}{}{}0.class1",
+                    package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX,
+                    super::package_programs::DIAG_RETIRED_FSAVE,
+                    package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR,
+                    package::MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX,
+                );
+            }
+        }
         selectors.extend(super::package_programs::mode_selectors());
         Ok(selectors)
     }

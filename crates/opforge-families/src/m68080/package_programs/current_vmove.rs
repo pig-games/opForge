@@ -3,8 +3,8 @@
 use super::*;
 use crate::m68080::{CURRENT_VECTOR_CLASS, CURRENT_VMOVE_FORMS};
 
-const FIXED: &str = "enc.m68080.current-vmove-second";
-const COUNTED: &str = "enc.m68080.current-vmove-counted-second";
+const FIXED: &str = "enc.m68080.current-vmove-words";
+const COUNTED: &str = "enc.m68080.current-vmove-counted-words";
 
 pub(super) fn semantic_programs(
     owner: &ScopedOwner,
@@ -19,20 +19,28 @@ pub(super) fn semantic_programs(
     [false, true]
         .into_iter()
         .map(|counted| {
-            let mut fields = vec![field(1, 8, 2), field(2, 6, 2), field(3, 0, 3)];
+            let mut fields = vec![field(3, 8, 2), field(4, 6, 2), field(5, 0, 3)];
             if counted {
-                fields.push(field(4, 11, 5));
+                fields.push(field(6, 11, 5));
             }
             Ok(SemanticProgramDescriptor {
                 owner: owner.clone(),
                 id: if counted { COUNTED } else { FIXED }.into(),
                 kind: SemanticProgramKind::Encoding,
-                program: compile_encoding_program(&[EncodingStep::InputFields {
-                    base_input: 0,
-                    width: 2,
-                    endian: EncodingEndian::Big,
-                    fields,
-                }])?,
+                program: compile_encoding_program(&[
+                    EncodingStep::InputFields {
+                        base_input: 0,
+                        width: 2,
+                        endian: EncodingEndian::Big,
+                        fields: vec![field(1, 0, 3)],
+                    },
+                    EncodingStep::InputFields {
+                        base_input: 2,
+                        width: 2,
+                        endian: EncodingEndian::Big,
+                        fields,
+                    },
+                ])?,
             })
         })
         .collect()
@@ -106,7 +114,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     let second = if form.counted { COUNTED } else { FIXED };
                     selectors.push(ModeSelectorDescriptor{
                         owner:owner.clone(),mnemonic:form.mnemonic.to_string(),shape_key:shape,mode_key:"semantic".into(),
-                        operand_plan:format!("{seq}match:_{sep}{src},{dst}{count};encode:{PARAM_FIELD_0}{sep}{literal}{},{src_low};encode:{second}{sep}{literal}{},{src_bank},{dst_bank},{dst_low}{count}{extension}",form.first_word|src_mode,form.second_word|dst_mode),
+                        operand_plan:format!("{seq}match:_{sep}{src},{dst}{count};encode:{second}{sep}{literal}{},{src_low},{literal}{},{src_bank},{dst_bank},{dst_low}{count}{extension}",form.first_word|src_mode,form.second_word|dst_mode),
                         priority:0,unstable_widen:false,width_rank:0,
                     });
                 }

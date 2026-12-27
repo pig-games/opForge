@@ -23,45 +23,44 @@ pub(super) fn splat_byte_value(
         )?,
     })
 }
-const PAIR_SECOND: &str = "enc.m68080.current-vector-pair-second";
-pub(super) fn pair_second_program(
+const REGISTER_WORDS: &str = "enc.m68080.current-vector-register-words";
+const REGISTER_PAIR_WORDS: &str = "enc.m68080.current-vector-register-pair-words";
+const MEMORY_WORDS: &str = "enc.m68080.current-vector-memory-words";
+const MEMORY_PAIR_WORDS: &str = "enc.m68080.current-vector-memory-pair-words";
+
+pub(super) fn vector_word_programs(
     owner: &ScopedOwner,
-) -> Result<SemanticProgramDescriptor, OpcpuCodecError> {
-    Ok(SemanticProgramDescriptor {
-        owner: owner.clone(),
-        id: PAIR_SECOND.into(),
-        kind: SemanticProgramKind::Encoding,
-        program: compile_encoding_program(&[EncodingStep::InputFields {
-            base_input: 0,
-            width: 2,
-            endian: EncodingEndian::Big,
-            fields: vec![
-                EncodingFieldSpec {
-                    input: 1,
-                    shift: 12,
-                    bits: 4,
-                    min: 0,
-                    max: 15,
-                },
-                EncodingFieldSpec {
-                    input: 2,
-                    shift: 8,
-                    bits: 4,
-                    min: 0,
-                    max: 15,
-                },
-                // The projected low bit is 0 or 1. A signed one-bit field
-                // admits 0 but rejects 1; valid pairs leave reserved bit 7 clear.
-                EncodingFieldSpec {
-                    input: 3,
-                    shift: 7,
-                    bits: 1,
-                    min: -1,
-                    max: 0,
-                },
-            ],
-        }])?,
-    })
+) -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
+    let field = |input, shift, bits| EncodingFieldSpec {
+        input, shift, bits, min: 0, max: (1 << bits) - 1,
+    };
+    [
+        (REGISTER_WORDS, false, false),
+        (REGISTER_PAIR_WORDS, false, true),
+        (MEMORY_WORDS, true, false),
+        (MEMORY_PAIR_WORDS, true, true),
+    ].into_iter().map(|(id, memory, pair)| {
+        let first = if memory {
+            vec![field(0, 7, 1), field(1, 6, 1), field(2, 3, 3), field(3, 0, 3)]
+        } else {
+            vec![field(0, 8, 1), field(1, 7, 1), field(2, 6, 1), field(3, 0, 4)]
+        };
+        let mut second = vec![field(5, 12, 4), field(6, 8, 4)];
+        if pair {
+            // A projected low bit can only be 0 or 1. Reject 1 using the
+            // reserved-zero field, preserving the original pair constraint.
+            second.push(EncodingFieldSpec { input: 7, shift: 7, bits: 1, min: -1, max: 0 });
+        }
+        Ok(SemanticProgramDescriptor {
+            owner: owner.clone(),
+            id: id.into(),
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[
+                EncodingStep::Fields { base: 0xfe00, width: 2, endian: EncodingEndian::Big, fields: first },
+                EncodingStep::InputFields { base_input: 4, width: 2, endian: EncodingEndian::Big, fields: second },
+            ])?,
+        })
+    }).collect()
 }
 
 /// Shared ordinary-memory EA plans: the opcode's second word always
@@ -166,22 +165,19 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let d_low = format!("{d}{mask}15");
     let mut selectors = Vec::new();
     for &(mnemonic, opcode) in CURRENT_VECTOR_THREE_OPCODES {
-        let second = if crate::m68080::current_pair_opcode(opcode) {
-            format!(";encode:{PAIR_SECOND}{sep}{literal}{opcode},{b_low},{d_low},{d}{mask}1")
-        } else {
-            format!(
-                ";encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{sep}{literal}{opcode},{b_low},{d_low}"
-            )
-        };
+        let pair = crate::m68080::current_pair_opcode(opcode);
+        let register_program = if pair { REGISTER_PAIR_WORDS } else { REGISTER_WORDS };
+        let memory_program = if pair { MEMORY_PAIR_WORDS } else { MEMORY_WORDS };
+        let second = format!(",{literal}{opcode},{b_low},{d_low}{}", if pair { format!(",{d}{mask}1") } else { String::new() });
         selectors.push(ModeSelectorDescriptor {
             owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: "register_register_register".into(), mode_key: "semantic".into(),
-            operand_plan: format!("{seq}match:_{sep}{a},{b},{d};encode:{PARAM_AMMX_THREE_REGISTER_FIRST}{sep}{a}{shift}4,{b_high},{d_high},{a}{mask}15{second}"),
+            operand_plan: format!("{seq}match:_{sep}{a},{b},{d};encode:{register_program}{sep}{a}{shift}4,{b_high},{d_high},{a}{mask}15{second}"),
             priority: 0, unstable_widen: false, width_rank: 0,
         });
         for ea in memory_forms(0, false) {
             selectors.push(ModeSelectorDescriptor {
                 owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"direct_register_register".into(),mode_key:"semantic".into(),
-                operand_plan:format!("{seq}match:_{sep}{},{b},{d};encode:{PARAM_AMMX_VEA_BASE_FIRST}{sep}{literal}0,{b_high},{d_high},{literal}{},{}{second}{}",ea.matches,ea.mode>>3,ea.low,ea.extension),
+                operand_plan:format!("{seq}match:_{sep}{},{b},{d};encode:{memory_program}{sep}{b_high},{d_high},{literal}{},{}{second}{}",ea.matches,ea.mode>>3,ea.low,ea.extension),
                 priority:0,unstable_widen:false,width_rank:0,
             });
         }
@@ -217,7 +213,7 @@ pub(super) fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescrip
             for address in memory_forms(ea, store) {
                 selectors.push(ModeSelectorDescriptor {
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:shape.into(),mode_key:"semantic".into(),
-                    operand_plan:format!("{seq}match:_{sep}{},{register},{high_count};encode:{PARAM_AMMX_VEA_BASE_FIRST}{sep}{literal}0,{reg_high},{high_count},{literal}{},{};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{sep}{literal}{opcode},{reg_low},{low_count}{}",address.matches,address.mode>>3,address.low,address.extension),
+                    operand_plan:format!("{seq}match:_{sep}{},{register},{high_count};encode:{MEMORY_WORDS}{sep}{reg_high},{high_count},{literal}{},{},{literal}{opcode},{reg_low},{low_count}{}",address.matches,address.mode>>3,address.low,address.extension),
                     priority:0,unstable_widen:false,width_rank:0,
                 });
             }
@@ -235,7 +231,7 @@ pub(super) fn unary_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor
     let d = format!("reg1.class{CURRENT_VECTOR_CLASS}");
     let mut selectors = Vec::new();
     for &(mnemonic, opcode, subop, scalar) in crate::m68080::CURRENT_VECTOR_UNARY_OPCODES {
-        let second=format!(";encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{sep}{literal}{opcode},{literal}{subop},{d}{mask}15");
+        let second=format!(",{literal}{opcode},{literal}{subop},{d}{mask}15");
         let classes: &[u16] = if scalar {
             &[0, 4]
         } else {
@@ -245,13 +241,13 @@ pub(super) fn unary_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor
             let a = format!("reg0.class{class}");
             selectors.push(ModeSelectorDescriptor {
                 owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"register_register".into(),mode_key:"semantic".into(),
-                operand_plan:format!("{seq}match:_{sep}{a},{d};encode:{PARAM_AMMX_THREE_REGISTER_FIRST}{sep}{a}{shift}4,{literal}0,{d}{shift}4,{a}{mask}15{second}"),priority:0,unstable_widen:false,width_rank:0,
+                operand_plan:format!("{seq}match:_{sep}{a},{d};encode:{REGISTER_WORDS}{sep}{a}{shift}4,{literal}0,{d}{shift}4,{a}{mask}15{second}"),priority:0,unstable_widen:false,width_rank:0,
             });
         }
         for a in memory_forms(0, false) {
             selectors.push(ModeSelectorDescriptor{
                 owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"direct_register".into(),mode_key:"semantic".into(),
-                operand_plan:format!("{seq}match:_{sep}{},{d};encode:{PARAM_AMMX_VEA_BASE_FIRST}{sep}{literal}0,{literal}0,{d}{shift}4,{literal}{},{}{second}{}",a.matches,a.mode>>3,a.low,a.extension),priority:0,unstable_widen:false,width_rank:0,
+                operand_plan:format!("{seq}match:_{sep}{},{d};encode:{MEMORY_WORDS}{sep}{literal}0,{d}{shift}4,{literal}{},{}{second}{}",a.matches,a.mode>>3,a.low,a.extension),priority:0,unstable_widen:false,width_rank:0,
             });
         }
         if scalar {
@@ -267,7 +263,7 @@ pub(super) fn unary_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor
             };
             selectors.push(ModeSelectorDescriptor{
                 owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"immediate_register".into(),mode_key:"semantic".into(),
-                operand_plan:format!("{seq}match:_{sep}expr0,{d};encode:{PARAM_AMMX_VEA_FIRST}{sep}{literal}0,{literal}0,{d}{shift}4,{literal}60{second};encode:{payload}{sep}{input}"),
+                operand_plan:format!("{seq}match:_{sep}expr0,{d};encode:{MEMORY_WORDS}{sep}{literal}0,{d}{shift}4,{literal}7,{literal}4{second};encode:{payload}{sep}{input}"),
                 priority:0,unstable_widen:false,width_rank:0,
             });
         }
@@ -293,7 +289,7 @@ pub(super) fn memory_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescripto
             for a in memory_forms(2, true) {
                 selectors.push(ModeSelectorDescriptor{
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"register_register_direct".into(),mode_key:"semantic".into(),
-                    operand_plan:format!("{seq}match:_{sep}{},{b},{d};encode:{PARAM_AMMX_VEA_BASE_FIRST}{sep}{literal}0,{b}{shift}4,{d}{shift}4,{literal}{},{};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{sep}{literal}{opcode},{b}{mask}15,{d}{mask}15{}",a.matches,a.mode>>3,a.low,a.extension),priority:0,unstable_widen:false,width_rank:0,
+                    operand_plan:format!("{seq}match:_{sep}{},{b},{d};encode:{MEMORY_WORDS}{sep}{b}{shift}4,{d}{shift}4,{literal}{},{},{literal}{opcode},{b}{mask}15,{d}{mask}15{}",a.matches,a.mode>>3,a.low,a.extension),priority:0,unstable_widen:false,width_rank:0,
                 });
             }
         }

@@ -219,60 +219,24 @@ impl CpuModule for M68080CpuModule {
             crate::families::m68k::package_programs::m68020_mode_selectors(CPU_ID.as_str(), false),
         );
         // A replaced mnemonic must not silently fall back to an inherited F2
-        // encoder. Keep a diagnostic for old-only operand shapes; current
-        // shapes are supplied exclusively by the FC selector module.
-        selectors.retain_mut(|selector| {
-            if selector.mnemonic.eq_ignore_ascii_case("FSAVE") {
-                selector.operand_plan = format!(
-                    "{}{}{}{}0.class1",
-                    package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX,
-                    super::package_programs::DIAG_RETIRED_FSAVE,
-                    package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR,
-                    package::MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX,
-                );
-                return true;
-            }
-            if !super::superseded_fpu_form(&selector.mnemonic) {
-                return true;
-            }
-            let (base, suffix) = selector
-                .mnemonic
-                .split_once('.')
-                .unwrap_or((&selector.mnemonic, ""));
-            let unary = super::CURRENT_FPU_UNARY_SUBOPS
-                .iter()
-                .any(|&(name, _)| name == base);
-            if unary && (suffix.is_empty() || matches!(suffix, "L" | "S" | "D")) {
-                let current_shape = if base == "FTST" {
-                    matches!(
-                        selector.shape_key.as_str(),
-                        "register" | "direct" | "immediate"
-                    )
-                } else {
-                    matches!(
-                        selector.shape_key.as_str(),
-                        "register_register" | "direct_register" | "immediate_register"
-                    )
-                };
-                if current_shape {
-                    return false;
-                }
-            }
-            // Existing inherited selectors carry a structural match. Reuse
-            // that proof, but replace their encoder by a current-target error.
-            let marker = format!("match:_{}", package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR);
-            if let Some((_, tail)) = selector.operand_plan.split_once(&marker) {
-                let inputs = tail.split(';').next().unwrap_or(tail);
-                selector.operand_plan = format!(
-                    "{}{}{}{}",
-                    package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX,
-                    super::package_programs::DIAG_RETIRED_FPU,
-                    package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR,
-                    inputs
-                );
-                return true;
-            }
-            false
+        // encoder. One CPU-owned shape rejection below covers each retired
+        // form; do not retain a separate reject for every old EA spelling.
+        selectors.retain(|selector| !super::superseded_fpu_form(&selector.mnemonic));
+        selectors.retain(|selector| !selector.mnemonic.eq_ignore_ascii_case("FSAVE"));
+        selectors.push(package::ModeSelectorDescriptor {
+            owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into()),
+            mnemonic: "FSAVE".into(),
+            shape_key: "direct|register|immediate".into(),
+            mode_key: "semantic".into(),
+            operand_plan: format!(
+                "{}{}{}literal:0",
+                package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX,
+                super::package_programs::DIAG_RETIRED_FSAVE,
+                package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR
+            ),
+            priority: 0,
+            unstable_widen: false,
+            width_rank: 0,
         });
         selectors.extend(super::package_programs::mode_selectors());
         // The structural diagnostic lane runs only after a normal encoding
@@ -332,14 +296,10 @@ impl CpuModule for M68080CpuModule {
                 } else {
                     None
                 }
-            } else if matches!(base, "FMOVE" | "FMOVEM") {
-                Some(two.to_string())
-            } else if matches!(base, "FLOADI" | "FSTOREI" | "FMOVERZ" | "FMOVEURZ") {
-                Some("register_register|register_direct".to_string())
-            } else if (arithmetic || unary) && suffix == "W" {
-                Some(format!("{two}|{three}"))
             } else {
-                None
+                // No current form with this spelling: reject canonical
+                // operand shapes without requiring the obsolete EA grammar.
+                Some(format!("register|direct|immediate|{two}|{three}"))
             };
             if let Some(shape) = shape {
                 selectors.push(reject(mnemonic.clone(), &shape, "literal:0"));

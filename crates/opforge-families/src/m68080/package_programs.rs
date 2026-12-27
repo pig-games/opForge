@@ -431,7 +431,7 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::semantic_programs(&owner)?;
     programs.extend(current_vmove::semantic_programs(&owner)?);
-    programs.push(current_vector::pair_second_program(&owner)?);
+    programs.extend(current_vector::vector_word_programs(&owner)?);
     programs.push(branches::program(&owner)?);
     programs.extend(pc_relative::programs(&owner)?);
     for bits in [0, 0x800, 0x8000, 0x8800] {
@@ -1373,21 +1373,66 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
     forms
 }
 
-pub fn legacy_rejection_instruction_programs(cpu_id: &str) -> Vec<VmProgramDescriptor> {
-    let owner = ScopedOwner::Cpu(cpu_id.to_string());
-    legacy_rejection_form_mnemonics()
+// A rejection for a form without a family-owned encoder is identical in
+// every classic profile. Share that fallback at the Motorola family owner;
+// CPU-owned classic and current encoders retain precedence. Keep forms that
+// overlap with family-owned encoders CPU-scoped.
+fn family_form_names() -> std::collections::BTreeSet<String> {
+    crate::families::m68k::package_programs::instruction_form_mnemonics()
         .into_iter()
-        .map(|mnemonic| VmProgramDescriptor {
-            owner: owner.clone(),
-            mnemonic,
-            mode_key: "semantic".to_string(),
-            program: vec![SEMANTIC_VM_OP_EMIT_OPERAND, 0, SEMANTIC_VM_OP_END],
-        })
         .collect()
 }
 
+pub fn shared_legacy_rejection_form_mnemonics() -> Vec<String> {
+    let classic = family_form_names();
+    legacy_rejection_form_mnemonics()
+        .into_iter()
+        .filter(|mnemonic| !classic.contains(mnemonic))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn rejection_instruction_programs(
+    owner: ScopedOwner,
+    mnemonics: impl IntoIterator<Item = String>,
+) -> Vec<VmProgramDescriptor> {
+    mnemonics.into_iter().map(|mnemonic| VmProgramDescriptor {
+        owner: owner.clone(),
+        mnemonic,
+        mode_key: "semantic".to_string(),
+        program: vec![SEMANTIC_VM_OP_EMIT_OPERAND, 0, SEMANTIC_VM_OP_END],
+    }).collect()
+}
+
+pub fn shared_legacy_rejection_instruction_programs() -> Vec<VmProgramDescriptor> {
+    rejection_instruction_programs(
+        ScopedOwner::Family("motorola68000".to_string()),
+        shared_legacy_rejection_form_mnemonics(),
+    )
+}
+
+pub fn legacy_rejection_instruction_programs(cpu_id: &str) -> Vec<VmProgramDescriptor> {
+    let classic = family_form_names();
+    rejection_instruction_programs(
+        ScopedOwner::Cpu(cpu_id.to_string()),
+        legacy_rejection_form_mnemonics().into_iter().filter(|mnemonic| classic.contains(mnemonic)),
+    )
+}
+
+pub fn shared_legacy_rejection_mode_selectors() -> Vec<ModeSelectorDescriptor> {
+    let shared = shared_legacy_rejection_form_mnemonics().into_iter().collect::<std::collections::BTreeSet<_>>();
+    rejection_mode_selectors(ScopedOwner::Family("motorola68000".to_string()))
+        .into_iter().filter(|selector| shared.contains(&selector.mnemonic)).collect()
+}
+
 pub fn legacy_rejection_mode_selectors(cpu_id: &str) -> Vec<ModeSelectorDescriptor> {
-    let owner = ScopedOwner::Cpu(cpu_id.to_string());
+    let shared = shared_legacy_rejection_form_mnemonics().into_iter().collect::<std::collections::BTreeSet<_>>();
+    rejection_mode_selectors(ScopedOwner::Cpu(cpu_id.to_string()))
+        .into_iter().filter(|selector| !shared.contains(&selector.mnemonic)).collect()
+}
+
+fn rejection_mode_selectors(owner: ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let reject = |mnemonic: String, shape_key: &str, inputs: &str| {
         ModeSelectorDescriptor {
         owner: owner.clone(),

@@ -33,9 +33,8 @@ use super::{
 };
 use crate::families::m68k::package_programs::{FIXUP_PC_BYTE, FIXUP_PC_WORD};
 
-const PARAM_DIRECT_FPU_REGISTER_FIRST: &str = "enc.m68080.direct-fpu-register-first";
-const PARAM_DIRECT_FPU_FIRST: &str = "enc.m68080.direct-fpu-first";
-const PARAM_DIRECT_FPU_SECOND: &str = "enc.m68080.direct-fpu-second";
+const PARAM_DIRECT_FPU_REGISTER_FIRST: &str = "enc.m68080.direct-fpu-register-words";
+const PARAM_DIRECT_FPU_FIRST: &str = "enc.m68080.direct-fpu-memory-words";
 pub(super) const PARAM_DIRECT_FPU_PC_INDEX: &str = "enc.m68080.direct-fpu-pc-index";
 pub(super) const FIXUP_DIRECT_FPU_DISPLACEMENT: &str = "fix.m68080.direct-fpu-displacement";
 
@@ -49,36 +48,30 @@ pub(super) fn semantic_programs(
         min: 0,
         max: (1 << bits) - 1,
     };
-    let direct_fpu_word = |id: &str, fields| -> Result<_, OpcpuCodecError> {
+    let direct_fpu_words = |id: &str, fields, second_input| -> Result<_, OpcpuCodecError> {
         Ok(SemanticProgramDescriptor {
             owner: owner.clone(),
             id: id.to_string(),
             kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::InputFields {
-                base_input: 0,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields,
-            }])?,
+            program: compile_encoding_program(&[
+                EncodingStep::InputFields { base_input: 0, width: 2, endian: EncodingEndian::Big, fields },
+                EncodingStep::InputFields {
+                    base_input: second_input, width: 2, endian: EncodingEndian::Big,
+                    fields: vec![field(second_input + 1, 12, 4), field(second_input + 2, 8, 4)],
+                },
+            ])?,
         })
     };
     Ok(vec![
-        direct_fpu_word(
+        direct_fpu_words(
             PARAM_DIRECT_FPU_REGISTER_FIRST,
-            vec![
-                field(1, 7, 1),
-                field(2, 6, 1),
-                field(3, 0, 5),
-                field(4, 8, 1),
-            ],
+            vec![field(1, 7, 1), field(2, 6, 1), field(3, 0, 5), field(4, 8, 1)],
+            5,
         )?,
-        direct_fpu_word(
+        direct_fpu_words(
             PARAM_DIRECT_FPU_FIRST,
             vec![field(1, 7, 1), field(2, 6, 1), field(3, 0, 3)],
-        )?,
-        direct_fpu_word(
-            PARAM_DIRECT_FPU_SECOND,
-            vec![field(1, 12, 4), field(2, 8, 4)],
+            4,
         )?,
         SemanticProgramDescriptor {
             owner: owner.clone(),
@@ -141,7 +134,7 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
             };
             selectors.push(ModeSelectorDescriptor {
                 owner:owner.clone(), mnemonic: mnemonic.to_string(), shape_key:form.to_string(),mode_key:"semantic".to_string(),
-                operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{matches},{middle},{dest};encode:{first_program}{sep}{literal}{first},{middle_high},{dest_high},{source};encode:{PARAM_DIRECT_FPU_SECOND}{sep}{literal}{second},{middle_low},{dest_low}{extension}"),
+                operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{matches},{middle},{dest};encode:{first_program}{sep}{literal}{first},{middle_high},{dest_high},{source},{literal}{second},{middle_low},{dest_low}{extension}"),
                 priority:100,unstable_widen:false,width_rank:0,
             });
         };
@@ -338,7 +331,7 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         owner:owner.clone(), mnemonic:base.to_string(),
                         shape_key:if test { "register" } else { "register_register" }.to_string(),
                         mode_key:"semantic".to_string(),
-                        operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{source}{register_match};encode:{PARAM_DIRECT_FPU_REGISTER_FIRST}{sep}{literal}{},{field_b_high},{field_d_high},{source_low},{source_high};encode:{PARAM_DIRECT_FPU_SECOND}{sep}{literal}{},{field_b_low},{field_d_low}",DIRECT_FPU_FIRST_WORD,0xe0|opcode),
+                        operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{source}{register_match};encode:{PARAM_DIRECT_FPU_REGISTER_FIRST}{sep}{literal}{},{field_b_high},{field_d_high},{source_low},{source_high},{literal}{},{field_b_low},{field_d_low}",DIRECT_FPU_FIRST_WORD,0xe0|opcode),
                         priority:300+class,unstable_widen:false,width_rank:0,
                     });
                 }
@@ -365,7 +358,7 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         shape_key: shape.to_string(),
                         mode_key: "semantic".to_string(),
                         operand_plan: format!(
-                            "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{matches}{register_match};encode:{program}{sep}{literal}{},{field_b_high},{field_d_high},{inputs};encode:{PARAM_DIRECT_FPU_SECOND}{sep}{literal}{second},{field_b_low},{field_d_low}{extension}",
+                            "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{matches}{register_match};encode:{program}{sep}{literal}{},{field_b_high},{field_d_high},{inputs},{literal}{second},{field_b_low},{field_d_low}{extension}",
                             DIRECT_FPU_FIRST_WORD | mode
                         ),
                         priority: 300 + class,
@@ -524,7 +517,7 @@ fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 let address = format!("{prefix}{ea}.class1");
                 selectors.push(ModeSelectorDescriptor {
                     owner:owner.clone(), mnemonic: mnemonic.to_string(),shape_key:shape.to_string(),mode_key:"semantic".to_string(),
-                    operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{address},{register},{count_high};encode:{PARAM_DIRECT_FPU_FIRST}{sep}{literal}{},{high},{count_high},{address};encode:{PARAM_DIRECT_FPU_SECOND}{sep}{literal}{opcode},{low},{count_low}",DIRECT_FPU_FIRST_WORD|mode),
+                    operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{address},{register},{count_high};encode:{PARAM_DIRECT_FPU_FIRST}{sep}{literal}{},{high},{count_high},{address},{literal}{opcode},{low},{count_low}",DIRECT_FPU_FIRST_WORD|mode),
                     priority:100+class,unstable_widen:false,width_rank:0,
                 });
             }

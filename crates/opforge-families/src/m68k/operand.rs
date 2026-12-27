@@ -125,6 +125,10 @@ pub enum FamilyOperand {
         register: ControlRegisterKind,
         span: Span,
     },
+    VectorRegister {
+        register: String,
+        span: Span,
+    },
     FpuDataRegister {
         register: String,
         span: Span,
@@ -226,6 +230,7 @@ impl FamilyOperand {
             | Self::AddressRegister { span, .. }
             | Self::SpecialRegister { span, .. }
             | Self::ControlRegister { span, .. }
+            | Self::VectorRegister { span, .. }
             | Self::FpuDataRegister { span, .. }
             | Self::FpuControlRegister { span, .. }
             | Self::AddressIndirect { span, .. }

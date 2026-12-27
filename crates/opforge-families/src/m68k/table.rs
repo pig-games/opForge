@@ -156,6 +156,7 @@ pub enum M68020MnemonicKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum M68080MnemonicKind {
+    CurrentVectorThree,
     Addiw,
     Cmpiw,
     Clrq,
@@ -716,6 +717,10 @@ fn m68020_base_kind(base: &str) -> Option<M68020MnemonicKind> {
 
 fn m68080_base_kind(base: &str) -> Option<M68080MnemonicKind> {
     match base {
+        "VAND" | "VOR" | "VEOR" | "VANDN" | "VNOR" | "VADD" | "VSUB" | "VADDUS" | "VSUBUS"
+        | "VMUL88" | "VMULA" | "VMULHW" | "VMULLW" | "VAVG" => {
+            Some(M68080MnemonicKind::CurrentVectorThree)
+        }
         "ADDIW" => Some(M68080MnemonicKind::Addiw),
         "CMPIW" => Some(M68080MnemonicKind::Cmpiw),
         "EXTUB" => Some(M68080MnemonicKind::Extub),

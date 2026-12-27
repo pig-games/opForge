@@ -51,6 +51,7 @@ use super::{
 mod ammx_memory;
 mod branches;
 mod brief_index;
+mod current_vector;
 mod direct_fpu;
 mod immediate_alu;
 mod pc_relative;
@@ -279,11 +280,13 @@ const FPU_CONDITIONS: &[(&str, u32)] = &[
 ];
 
 pub const M68080_REGISTER_IDS: &[&str] = &[
-    "E0", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13", "E14",
-    "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23", "B0", "B1", "B2", "B3", "B4",
-    "B5", "B6", "B7", "SFC", "DFC", "VBR", "CACR", "MSP", "ISP", "TC", "ITT0", "ITT1", "DTT0",
-    "DTT1", "MMUSR", "URP", "SRP", "PCR", "CCC", "IEP1", "IEP2", "BPC", "BPW", "DCH", "DCM", "STR",
-    "STC", "IEP3", "STH", "STB", "MWR",
+    "V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V13", "V14",
+    "V15", "V16", "V17", "V18", "V19", "V20", "V21", "V22", "V23", "V24", "V25", "V26", "V27",
+    "V28", "V29", "V30", "V31", "E0", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10",
+    "E11", "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23",
+    "B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "SFC", "DFC", "VBR", "CACR", "MSP", "ISP",
+    "TC", "ITT0", "ITT1", "DTT0", "DTT1", "MMUSR", "URP", "SRP", "PCR", "CCC", "IEP1", "IEP2",
+    "BPC", "BPW", "DCH", "DCM", "STR", "STC", "IEP3", "STH", "STB", "MWR",
 ];
 
 /// Convert CPU-owned AMMX register spelling to an opaque class/index pair.
@@ -296,6 +299,7 @@ pub fn compile_register_input(register: &str) -> Option<(u16, u16)> {
     match prefix.to_ascii_uppercase().as_str() {
         "D" if index <= 7 => Some((0, index)),
         "A" if index <= 7 => Some((1, index)),
+        "V" if index < 32 => Some((super::CURRENT_VECTOR_CLASS, index)),
         "E" if index <= 23 => Some((4, index + 8)),
         "B" if index <= 7 => Some((5, index)),
         _ => None,
@@ -318,6 +322,12 @@ pub fn register_encodings() -> Vec<RegisterEncodingDescriptor> {
             index,
         }))
         .collect::<Vec<_>>();
+    encodings.extend((0_u16..32).map(|index| RegisterEncodingDescriptor {
+        owner: owner.clone(),
+        id: format!("V{index}"),
+        class: super::CURRENT_VECTOR_CLASS,
+        index,
+    }));
     encodings.extend(
         [
             ("SFC", 0x000_u16),
@@ -1170,6 +1180,11 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         }
     }
     mnemonics.extend(
+        super::CURRENT_VECTOR_THREE_OPCODES
+            .iter()
+            .map(|(name, _)| name.to_string()),
+    );
+    mnemonics.extend(
         DEVELOPMENT_MOVE16_FORMS
             .iter()
             .map(|form| form.mnemonic.to_string()),
@@ -1202,6 +1217,11 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
         .iter()
         .map(|(mnemonic, _)| (*mnemonic).to_string())
         .collect::<Vec<_>>();
+    forms.extend(
+        super::CURRENT_VECTOR_THREE_OPCODES
+            .iter()
+            .map(|(name, _)| name.to_string()),
+    );
     forms.extend(
         AMMX_THREE_REGISTER_OPCODES
             .iter()
@@ -1632,6 +1652,7 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
 pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut selectors = brief_index::selectors(&owner);
+    selectors.extend(current_vector::selectors(&owner));
     selectors.extend(branches::selectors(&owner));
     selectors.extend(immediate_alu::selectors(&owner));
     selectors.extend(pc_relative::selectors());

@@ -71,6 +71,10 @@ impl M68KFamilyHandler {
                 "68000 control registers are not valid effective addresses",
                 operand.span(),
             )),
+            Operand::VectorRegister { .. } => Err(EncodeResult::error_with_span(
+                "vector registers are not valid scalar effective addresses",
+                operand.span(),
+            )),
             Operand::FpuDataRegister { .. } => Err(EncodeResult::error_with_span(
                 "FPU data registers are not valid effective addresses",
                 operand.span(),
@@ -348,6 +352,9 @@ impl M68KFamilyHandler {
             }
             Operand::ControlRegister { .. } => {
                 unreachable!("68000 control registers are not effective addresses")
+            }
+            Operand::VectorRegister { .. } => {
+                unreachable!("vector registers are not scalar effective addresses")
             }
             Operand::FpuDataRegister { .. } => {
                 unreachable!("FPU data registers are not effective addresses")

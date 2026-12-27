@@ -5125,6 +5125,73 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_vector_register_file_and_three_operand_words() {
+    // Independently derived fixed selector words: W2 bit 6 remains zero.
+    let opcodes = [
+        ("VAND", 0x08),
+        ("VOR", 0x09),
+        ("VEOR", 0x0a),
+        ("VANDN", 0x0b),
+        ("VNOR", 0x0c),
+        ("VADD.B", 0x10),
+        ("VADD.W", 0x11),
+        ("VSUB.B", 0x12),
+        ("VSUB.W", 0x13),
+        ("VADDUS.B", 0x14),
+        ("VADDUS.W", 0x15),
+        ("VSUBUS.B", 0x16),
+        ("VSUBUS.W", 0x17),
+        ("VMUL88", 0x18),
+        ("VMULA", 0x19),
+        ("VMULHW", 0x1a),
+        ("VMULLW", 0x1b),
+        ("VAVG.B", 0x28),
+    ];
+    let mut source = vec![".cpu 68080".to_string()];
+    let mut expected = Vec::new();
+    for (name, opcode) in opcodes {
+        source.push(format!("    {name} V16,V31,V8"));
+        expected.extend([0xff, 0x80, 0xf8, opcode]);
+    }
+    for (line, words) in [
+        ("    VAND (A2)+,V17,V31", [0xfe, 0xda, 0x1f, 0x08]),
+        ("    VOR V31,V16,V31", [0xff, 0xcf, 0x0f, 0x09]),
+        ("    VADD.B V0,V1,V2", [0xfe, 0x00, 0x12, 0x10]),
+    ] {
+        source.push(line.into());
+        expected.extend(words);
+    }
+    let lines = source.iter().map(String::as_str).collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&lines, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    for line in [
+        "    VAND D0,V1,V2",
+        "    VAND V0,FP1,V2",
+        "    VAND V0,V32,V2",
+        "    VADD.L V0,V1,V2",
+        "    VAND #1,V1,V2",
+    ] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], false).unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
+        );
+    }
+    let (entries, diagnostics) =
+        assemble_source_entries_with_runtime_mode(&[".cpu 68020", "    VAND V0,V1,V2"], false)
+            .unwrap();
+    assert!(entries.is_empty() && !diagnostics.is_empty());
+}
+
+#[test]
 fn m68080_current_move2_register_types_and_updates() {
     // Current extension: B type/index, direction, fixed bit 10, banks, C type/index.
     let cases: &[(&str, &[u8])] = &[

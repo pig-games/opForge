@@ -81,6 +81,9 @@ fn collect_expr(expr: &Expr, out: &mut HashSet<String>) {
 
 fn collect_68080_only_registers(operand: &FamilyOperand, out: &mut HashSet<String>) {
     match operand {
+        FamilyOperand::VectorRegister { register, .. } => {
+            out.insert(register.to_ascii_uppercase());
+        }
         FamilyOperand::DataRegister { register, .. }
         | FamilyOperand::AddressRegister { register, .. }
         | FamilyOperand::AddressIndirect { register, .. }

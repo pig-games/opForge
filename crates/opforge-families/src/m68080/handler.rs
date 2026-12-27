@@ -129,6 +129,9 @@ impl M68080CpuHandler {
 
         if let Some(parsed) = parse_m68080_mnemonic(mnemonic) {
             match parsed.kind {
+                M68080MnemonicKind::CurrentVectorThree => {
+                    return self.encode_current_vector_three(mnemonic, operands, ctx)
+                }
                 M68080MnemonicKind::Addiw => {
                     if parsed.size != Some(crate::families::m68k::OperationSize::Long) {
                         return EncodeResult::error("ADDIW requires .L size on m68080");
@@ -3421,6 +3424,69 @@ impl M68080CpuHandler {
 
     fn ammx_register_fields(code: u8) -> (u16, u16) {
         (u16::from((code >> 4) & 0x1), u16::from(code & 0x0F))
+    }
+
+    fn encode_current_vector_three(
+        &self,
+        mnemonic: &str,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> EncodeResult<Vec<u8>> {
+        let Some(&(_, opcode)) = super::CURRENT_VECTOR_THREE_OPCODES
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(mnemonic))
+        else {
+            return EncodeResult::error(format!("unsupported size suffix for {mnemonic}"));
+        };
+        let [source, middle, destination] = operands else {
+            return EncodeResult::error("expected three operands: Vn or memory, Vn, Vn");
+        };
+        let vector_code = |operand: &Operand| match operand {
+            Operand::VectorRegister { register, .. } => register
+                .strip_prefix('V')?
+                .parse::<u8>()
+                .ok()
+                .filter(|n| *n < 32),
+            _ => None,
+        };
+        let (Some(b), Some(d)) = (vector_code(middle), vector_code(destination)) else {
+            return EncodeResult::error(
+                "middle and destination operands require V0-V31 vector registers",
+            );
+        };
+        let vea = if let Some(code) = vector_code(source) {
+            let (a_bit, ea_bits) = Self::ammx_register_fields(code);
+            EncodedAmmxVea {
+                a_bit,
+                ea_bits,
+                extension: Vec::new(),
+            }
+        } else if matches!(source, Operand::AddressIndirect { register, .. } | Operand::AddressPostincrement { register, .. } | Operand::AddressPredecrement { register, .. } if M68KFamilyHandler::address_register_number(register).is_some())
+        {
+            match self.encode_ammx_vea(source, "source", ctx) {
+                Ok(vea) => vea,
+                Err(err) => return err,
+            }
+        } else {
+            return EncodeResult::error_with_span(
+                "current vector source requires V0-V31 or a supported memory effective address",
+                source.span(),
+            );
+        };
+        let (b_high, b_low) = Self::ammx_register_fields(b);
+        let (d_high, d_low) = Self::ammx_register_fields(d);
+        let mut bytes = Vec::new();
+        Self::emit_apollo_two_word_instruction(
+            &mut bytes,
+            Self::APOLLO_AMMX_SELECTOR,
+            vea.a_bit,
+            b_high,
+            d_high,
+            vea.ea_bits,
+            (b_low << 12) | (d_low << 8) | opcode,
+            &vea.extension,
+        );
+        EncodeResult::ok(bytes)
     }
 
     fn encode_ammx_vea(

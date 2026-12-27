@@ -1546,6 +1546,7 @@ impl<'a> AsmLine<'a> {
             | M68KFamilyOperand::AddressRegister { .. }
             | M68KFamilyOperand::SpecialRegister { .. }
             | M68KFamilyOperand::ControlRegister { .. }
+            | M68KFamilyOperand::VectorRegister { .. }
             | M68KFamilyOperand::FpuDataRegister { .. }
             | M68KFamilyOperand::FpuControlRegister { .. }
             | M68KFamilyOperand::AddressIndirect { .. }

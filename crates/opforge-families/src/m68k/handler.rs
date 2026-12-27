@@ -853,6 +853,31 @@ impl FamilyHandler for M68KFamilyHandler {
         mnemonic: &str,
         exprs: &[Expr],
     ) -> Result<Vec<Self::FamilyOperand>, FamilyParseError> {
+        if matches!(
+            parse_m68080_mnemonic(mnemonic).map(|p| p.kind),
+            Some(M68080MnemonicKind::CurrentVectorThree)
+        ) {
+            return exprs
+                .iter()
+                .map(|expr| {
+                    if let Expr::Register(name, span) | Expr::Identifier(name, span) = expr {
+                        let upper = name.to_ascii_uppercase();
+                        if upper
+                            .strip_prefix('V')
+                            .and_then(|n| n.parse::<u8>().ok())
+                            .is_some_and(|n| n < 32)
+                        {
+                            return Ok(FamilyOperand::VectorRegister {
+                                register: upper,
+                                span: *span,
+                            });
+                        }
+                    }
+                    self.parse_single_operand(expr)
+                })
+                .collect();
+        }
+
         if let Some(kind @ (M68080MnemonicKind::Tex | M68080MnemonicKind::Rex)) =
             parse_m68080_mnemonic(mnemonic).map(|parsed| parsed.kind)
         {

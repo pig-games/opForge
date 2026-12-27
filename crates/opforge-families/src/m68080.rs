@@ -25,6 +25,29 @@ const TEXTURE_LOAD_OPCODE: u16 = 0x003e;
 const TEXTURE_STORE_OPCODE: u16 = 0x003f;
 const TEXTURE_COORDINATE_WORD: u16 = 0;
 
+// Current 128-bit vector register file (separate from scalar and FPU registers).
+pub(crate) const CURRENT_VECTOR_CLASS: u16 = 9;
+pub(crate) const CURRENT_VECTOR_THREE_OPCODES: &[(&str, u16)] = &[
+    ("VAND", 0x08),
+    ("VOR", 0x09),
+    ("VEOR", 0x0a),
+    ("VANDN", 0x0b),
+    ("VNOR", 0x0c),
+    ("VADD.B", 0x10),
+    ("VADD.W", 0x11),
+    ("VSUB.B", 0x12),
+    ("VSUB.W", 0x13),
+    ("VADDUS.B", 0x14),
+    ("VADDUS.W", 0x15),
+    ("VSUBUS.B", 0x16),
+    ("VSUBUS.W", 0x17),
+    ("VMUL88", 0x18),
+    ("VMULA", 0x19),
+    ("VMULHW", 0x1a),
+    ("VMULLW", 0x1b),
+    ("VAVG.B", 0x28),
+];
+
 // November 2026 PRM coprocessor ID 6 floating-point operations.
 const DIRECT_FPU_OPCODES: &[(&str, u16)] = &[
     ("FADD", 0x08),

@@ -145,17 +145,25 @@ fn apollo() -> Vec<Case> {
         probe.files[0].1 = probe.files[0].1.replace(".syntax mot", ".syntax opforge");
         probe
     };
+    let classic =
+        |name, body: &str, expected| case(name, "68020", &format!(" .fpu 68881\n{body}"), expected);
+    let classic_explicit = |name, body: &str, expected| {
+        let mut probe = classic(name, body, expected);
+        probe.files[0].1 = probe.files[0].1.replace(".syntax mot", ".syntax opforge");
+        probe
+    };
     vec![
         // Independent instruction words from Apollo vasm 2.0g -m68080.
         // The default keeps the .S source precision and matches -no-opt.
-        case(
+        classic(
             "classic",
-            "68080",
             CLASSIC,
-            Some("2c 78 00 04 f2 3c 44 00 41 fb 99 9a f2 3c 44 a3 40 00 00 00
-                  f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18"),
+            Some(
+                "2c 78 00 04 f2 3c 44 00 41 fb 99 9a f2 3c 44 a3 40 00 00 00
+                  f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18",
+            ),
         ),
-        explicit(
+        classic_explicit(
             "classic-explicit",
             " move.l $4.w,a6
  fmove.s #$41fb999a.bits,fp0
@@ -164,12 +172,13 @@ fn apollo() -> Vec<Case> {
  fsub.s #$3dcccccd.bits,fp0
  move.l (a0,d0.w*4),a0
  divu.l #18200,d3",
-            Some("2c 78 00 04 f2 3c 44 00 41 fb 99 9a f2 3c 50 a3 00 02
-                  f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18"),
+            Some(
+                "2c 78 00 04 f2 3c 44 00 41 fb 99 9a f2 3c 50 a3 00 02
+                  f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18",
+            ),
         ),
-        case(
+        classic(
             "classic-fields",
-            "68080",
             " move.w $1234.w,a3
  move.l $123456.l,a1
  movea.l (a4,d3.l*8),a2
@@ -177,19 +186,22 @@ fn apollo() -> Vec<Case> {
  divs.l #-7,d5
  fmove.w fp7,(a4)+
  fmul.w #2,fp1",
-            Some("36 78 12 34 22 79 00 12 34 56 24 74 3e 00 2c 71 72 00 4c 7c 58 05
-                  ff ff ff f9 f2 1c 73 80 f2 3c 50 a3 00 02"),
+            Some(
+                "36 78 12 34 22 79 00 12 34 56 24 74 3e 00 2c 71 72 00 4c 7c 58 05
+                  ff ff ff f9 f2 1c 73 80 f2 3c 50 a3 00 02",
+            ),
         ),
-        case(
+        classic(
             "single-rounding",
-            "68080",
             " fmove.s #-0.125,fp3
  fsub.s #0.01*3,fp2
  fmul.s #1677721.5,fp7
  fmove.s #16777217.0,fp2
  fmove.s #16777219.0,fp2",
-            Some("f2 3c 45 80 be 00 00 00 f2 3c 45 28 3c f5 c2 8f f2 3c 47 a3 49 cc cc cc
-                  f2 3c 45 00 4b 80 00 00 f2 3c 45 00 4b 80 00 02"),
+            Some(
+                "f2 3c 45 80 be 00 00 00 f2 3c 45 28 3c f5 c2 8f f2 3c 47 a3 49 cc cc cc
+                  f2 3c 45 00 4b 80 00 00 f2 3c 45 00 4b 80 00 02",
+            ),
         ),
         case(
             "classic-020",
@@ -197,80 +209,72 @@ fn apollo() -> Vec<Case> {
             " .fpu 68881\n move.l (a0,d0*4),a0\n divu.l #18200,d3\n fmove.w fp1,(a0)+",
             Some("20 70 04 00 4c 7c 30 03 00 00 47 18 f2 18 70 80"),
         ),
-        case("bad-word-alias", "68080", " .use compat.mot (WORD_FMUL as Product)\n Product #32768,FP1", None),
-        case("no-single-fpu", "68080", " .fpu none\n fmove.s #6.29*5,fp0", None),
+        classic(
+            "bad-word-alias",
+            " .use compat.mot (WORD_FMUL as Product)\n Product #32768,FP1",
+            None,
+        ),
+        case(
+            "no-single-fpu",
+            "68080",
+            " .fpu none\n fload.s (a0),fp0",
+            None,
+        ),
         case("bad-scale", "68080", " move.l (a0,d0.w*3),a0", None),
-        case("early-move", "68000", " move.l $4.w,a6", Some("2c 78 00 04")),
+        case(
+            "early-move",
+            "68000",
+            " move.l $4.w,a6",
+            Some("2c 78 00 04"),
+        ),
         case("early-scale", "68000", " move.l (a0,d0*4),a0", None),
         case("early-div", "68000", " divu.l #18200,d3", None),
-        case("bad-index-arity", "68080", " move.l (a3,d0.w*2,d1),a0", None),
-        case("bad-decimal", "68080", " fsub.s #1.000000000,fp0", None),
-        case("bad-factor", "68080", " fmul.s #0.1*2+1,fp0", None),
-        case("bad-product", "68080", " fmove.s #50000.0*10000,fp0", None),
-        case("bad-fp", "68080", " fmove.w fp1,(d0)+", None),
+        case(
+            "bad-index-arity",
+            "68080",
+            " move.l (a3,d0.w*2,d1),a0",
+            None,
+        ),
+        classic("bad-decimal", " fsub.s #1.000000000,fp0", None),
+        classic("bad-factor", " fmul.s #0.1*2+1,fp0", None),
+        classic("bad-product", " fmove.s #50000.0*10000,fp0", None),
+        classic("bad-fp", " fmove.w fp1,(d0)+", None),
         case("bad-div", "68080", " divu.l #18200,a3", None),
+        case(
+            "current-fpu",
+            "68080",
+            " fload.l #42,fp0\n fmul fp8,fp16,fp24\n fstore.s fp24,(a1)+",
+            Some("fc 3c 00 01 00 00 00 2a fc c8 08 eb fc 99 80 22"),
+        ),
+        case("retired-fmove", "68080", " fmove.s #2,fp0", None),
+        case("retired-fmul", "68080", " fmul.s #2,fp1", None),
         case(
             "vector-memory",
             "68080",
-            "start:
- move16 (A0)+,(A1)+
- load (a0)+,d2
- pmula (a0)+,d2,d2
- pmula (a0)+,d3,d3
- pmula (a0)+,d6,d6
- pmula (a0)+,d7,d7
- pack3216 d2,d3,(a1)+
- pack3216 d6,d7,(a1)+
- unpack1632 (a0)+,d2:d3
- unpack1632 (a1),d2:d3
- unpack1632 (a1),d6:d7
- storem3 d2,d2,(a1)+",
-            Some("f6 20 90 00 fe 18 02 01 fe 18 22 19 fe 18 33 19 fe 18 66 19 fe 18 77 19
-                  fe 19 23 07 fe 19 67 07 fe 18 02 1e fe 11 02 1e fe 11 06 1e fe 19 22 26"),
+            "start:\n vmove16 (a0)+,(a1)+\n mergeb (a2),v17,v30\n packuswb v16,v31,(a2)+\n storemask v3,d17,(a2)",
+            Some("0e d8 54 19 fe d2 1e 22 fe da 0f 06 fe 52 31 04"),
         ),
-        case(
-            "raw-mask",
-            "68080",
-            "start:
- storem3 d2,d4,(a1)+
- STOREM3 D3,D4,(A1)+
- storem3 d2,#0,(a1)+
- storem3 d7,d7,(a3)+",
-            Some("fe 19 24 26 fe 19 34 26 fe 19 20 26 fe 1b 77 26"),
-        ),
-        case(
-            "vector-fields",
-            "68080",
-            "start:
- pmula (a1),d2,d7
- pack3216 d2,d4,(a3)
- unpack1632 (a0)+,e10:e11
- load (a2)+,e15",
-            Some("fe 11 27 19 fe 13 24 07 fe 58 02 1e fe 5a 07 01"),
-        ),
-        explicit("banked-register", " unpack1632 d0,.pair(e10,e11)", Some("fe 40 02 1e")),
-        explicit("banked-colon", " unpack1632 d0,e10:e11", Some("fe 40 02 1e")),
-        explicit("memory-pair", " unpack1632 (a0)+,.pair(d2,d3)", Some("fe 18 02 1e")),
-        explicit("register-pair", " unpack1632 d0,.pair(d2,d3)", Some("fe 00 02 1e")),
-        explicit("register-colon", " unpack1632 d0,d2:d3", Some("fe 00 02 1e")),
         explicit(
-            "banked-vector-fields",
-            "start:
- unpack1632 (a0)+,d2:d3
- pmula (b2)+,e10,e12
- pack3216 e10,e12,(b2)+
- storem3 e12,d3,(b0)+
- storem3.raw d2,d4,(a1)+",
-            Some("fe 18 02 1e ff da 24 19 ff da 24 07 ff 98 43 26 fe 19 24 26"),
+            "vector-fields",
+            " vand 4(a2),v1,v2\n mergew v31,v2,v0\n splatb d17,v31",
+            Some("fe 2a 12 08 00 04 ff 0f 20 23 ff 41 4f 01"),
         ),
-        explicit("bad-raw-mode", " storem3 d2,d4,(a1)+", None),
-        explicit("raw-immediate", " storem3.raw d2,#4,(a1)+", None),
-        explicit("wrong-call", " unpack1632 (a0)+,.bad(d2,d3)", None),
-        explicit("wrong-arity", " unpack1632 (a0)+,.pair(d2,d3,d4)", None),
-        case("bad-pair-start", "68080", " unpack1632 (a1),d1:d2", None),
-        case("bad-pair-end", "68080", " unpack1632 (a1)+,d2:d4", None),
-        case("bad-mode", "68080", " storem3 d2,#4,(a1)+", None),
-        case("bad-base", "68080", " storem3 d2,d4,(d1)+", None),
+        explicit("bad-pair-start", " mergeb v0,v1,v3", None),
+        explicit("bad-pair-end", " unpackpix (a0),v0,v31", None),
+        case("bad-mode", "68080", " storemask v1,#4,(a1)+", None),
+        case("bad-base", "68080", " storemask v1,d4,(d1)+", None),
+        explicit("bad-mask-register", " storemask v1,v2,(a0)", None),
+        case("retired-load", "68080", " load (a0)+,d2", None),
+        case("retired-pmula", "68080", " pmula (a0)+,d2,d2", None),
+        case("retired-pack3216", "68080", " pack3216 d2,d3,(a1)+", None),
+        case(
+            "retired-unpack1632",
+            "68080",
+            " unpack1632 (a0)+,d2:d3",
+            None,
+        ),
+        case("retired-storem3", "68080", " storem3 d2,d4,(a1)+", None),
+        explicit("retired-storem3-raw", " storem3.raw d2,d4,(a1)+", None),
         case(
             "wait",
             "68080",
@@ -294,7 +298,9 @@ fn apollo() -> Vec<Case> {
  cmp.l d1,d0 * Compare count
  bcs .again * Loop again
  rts",
-            Some("22 3c 00 01 67 60 4c 01 00 00 4e 7a 18 09 d2 80 4e 7a 08 09 b0 81 65 00 ff f8 4e 75"),
+            Some(
+                "22 3c 00 01 67 60 4c 01 00 00 4e 7a 18 09 d2 80 4e 7a 08 09 b0 81 65 00 ff f8 4e 75",
+            ),
         ),
         case(
             "swap",
@@ -302,14 +308,14 @@ fn apollo() -> Vec<Case> {
             "start:
  bra.s .done
 .again:
- load (a0),d1 * Read source
- vperm #$10325476,d1,d1,d1 * Swap bytes
- store d1,(a0)+ * Write result
+ vmove16 (a0),v1 * Read source
+ vlsr1 v1,v2 * Shift vector
+ vmove16 v2,(a0)+ * Write result
 .done:
  dbra.l d0,.again * Loop again
  perm #@0032,d1,d1 * Exchange pair
  perm #@7777,d1,d1",
-            Some("60 10 fe 10 01 01 fe 3f 11 01 10 32 54 76 fe 18 10 04 51 c8 ff ef 4c c1 10 1a 4c c1 1f ff"),
+            Some("60 0c 0e d0 54 01 fe 01 12 30 0e c2 54 18 51 c8 ff f3 4c c1 10 1a 4c c1 1f ff"),
         ),
         case(
             "take",
@@ -342,39 +348,22 @@ const SPEED: &[&str] = &[
     "WORD_FMUL=FMUL.S",
 ];
 
-// Apollo vasm 2.0g -m68080 -m68881 -Fbin -opt-speed / -no-opt.
-// Shortening both earlier operations changes both branch displacements.
+// Current FLOAD stays full width; shortening restore and branches changes both displacements.
 const ALL_FOUR: &str = "start:
  movem.l a6,-(sp)
- fmul.s #2,fp1
+ fload.l #2,fp1
  movem.l (sp)+,a6
  beq start
  bcs start
  rts";
 const NORMAL: &str =
-    "48 e7 00 02 f2 3c 44 a3 40 00 00 00 4c df 40 00 67 00 ff ee 65 00 ff ea 4e 75";
-const OPTIMIZED: &str = "48 e7 00 02 f2 3c 50 a3 00 02 2c 5f 67 f2 65 f0 4e 75";
+    "48 e7 00 02 fc 3c 10 01 00 00 00 02 4c df 40 00 67 00 ff ee 65 00 ff ea 4e 75";
+const OPTIMIZED: &str = "48 e7 00 02 fc 3c 10 01 00 00 00 02 2c 5f 67 f0 65 ee 4e 75";
 
 fn speed() -> Vec<Case> {
     vec![
         case("all-four", "68080", ALL_FOUR, Some(OPTIMIZED)),
-        case(
-            "classic-speed",
-            "68080",
-            CLASSIC,
-            Some("2c 78 00 04 f2 3c 44 00 41 fb 99 9a f2 3c 50 a3 00 02
-                  f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18"),
-        ),
-        case(
-            "word-fmul",
-            "68080",
-            " fmul.s #2,FP1
- fmul.s #32767,fp0
- fmul.s #32768,fp0
- fmul.s #0.1,fp0",
-            Some("f2 3c 50 a3 00 02 f2 3c 50 23 7f ff f2 3c 44 23 47 00 00 00
-                  f2 3c 44 23 3d cc cc cd"),
-        ),
+        case("retired-speed-fmul", "68080", " fmul.s #2,fp1", None),
         case(
             "aliases",
             "68020",
@@ -387,7 +376,12 @@ fn speed() -> Vec<Case> {
             "start:\n nop\n beq start+2",
             Some("4e 71 67 00 ff fe"),
         ),
-        case("repeated-alias", "68020", "start:\n nop\n beq start\n beq start\n movem.l a6,-(sp)\n movem.l (sp)+,a6\n bcs start", Some("4e 71 67 fc 67 fa 48 e7 00 02 2c 5f 65 f2")),
+        case(
+            "repeated-alias",
+            "68020",
+            "start:\n nop\n beq start\n beq start\n movem.l a6,-(sp)\n movem.l (sp)+,a6\n bcs start",
+            Some("4e 71 67 fc 67 fa 48 e7 00 02 2c 5f 65 f2"),
+        ),
         case("restore-stack", "68020", " movem.l (sp)+,a7", None),
         case(
             "short-range",
@@ -400,6 +394,17 @@ fn speed() -> Vec<Case> {
 
 fn speed_probes() -> Vec<(Case, &'static [&'static str])> {
     let mut probes: Vec<_> = speed().into_iter().map(|case| (case, SPEED)).collect();
+    // Explicit alias remains valid on the classic FPU; the current CPU
+    // must not emit the old instruction, even when the speed alias is selected.
+    probes.push((
+        case(
+            "classic-word-fmul-alias",
+            "68020",
+            " .fpu 68881\n fmul.s #2,fp1",
+            Some("f2 3c 50 a3 00 02"),
+        ),
+        SPEED,
+    ));
     for mut probe in speed() {
         probe.name = format!("preset-{}", probe.name);
         probes.push((probe, PRESET));

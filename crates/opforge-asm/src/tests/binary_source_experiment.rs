@@ -403,7 +403,6 @@ fn binary_source_packages_prepare() {
                     bytes[entry + 5],
                     match cpu {
                         "m6502" => 17,
-                        "m68080" => 18,
                         _ => 16,
                     },
                     "{cpu}"

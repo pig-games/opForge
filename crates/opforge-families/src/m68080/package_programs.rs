@@ -41,7 +41,7 @@ use crate::families::m68k::package_programs::{
 use super::{
     DEVELOPMENT_MOVE16_FORMS, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES, INDIRECT_EA_MODE,
     MOVE16_COUNT_SHIFT, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, MOVEH_EXTENSION_OPCODE,
-    TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
+    TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_STORE_OPCODE,
 };
 
 mod branches;
@@ -74,6 +74,7 @@ const PARAM_IMMEDIATE_WORD_FIELD_9: &str = "enc.template.immediate-word-field-9"
 const PARAM_FIELD_0: &str = "enc.template.field-0";
 const PARAM_FIELDS_0_9: &str = "enc.template.fields-0-9";
 const PARAM_FIELDS_9_0: &str = "enc.template.fields-9-0";
+const PARAM_MOVE2_BANKS: &str = "enc.m68080.move2-banks";
 const PARAM_FIELDS_12_0: &str = "enc.template.fields-12-0";
 const PARAM_FIELDS_12_6_0: &str = "enc.template.fields-12-6-0";
 const PARAM_INDEX_EXTENSION: &str = "enc.template.index-extension";
@@ -910,6 +911,46 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                         bits: 4,
                         min: 0,
                         max: 15,
+                    },
+                ],
+            }])?,
+        },
+        SemanticProgramDescriptor {
+            owner: owner.clone(),
+            id: PARAM_MOVE2_BANKS.to_string(),
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::InputFields {
+                base_input: 0,
+                width: 2,
+                endian: EncodingEndian::Big,
+                fields: vec![
+                    EncodingFieldSpec {
+                        input: 1,
+                        shift: 12,
+                        bits: 3,
+                        min: 0,
+                        max: 7,
+                    },
+                    EncodingFieldSpec {
+                        input: 2,
+                        shift: 6,
+                        bits: 2,
+                        min: 0,
+                        max: 3,
+                    },
+                    EncodingFieldSpec {
+                        input: 3,
+                        shift: 0,
+                        bits: 3,
+                        min: 0,
+                        max: 7,
+                    },
+                    EncodingFieldSpec {
+                        input: 4,
+                        shift: 4,
+                        bits: 2,
+                        min: 0,
+                        max: 3,
                     },
                 ],
             }])?,
@@ -2109,14 +2150,24 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                 ),
             ] {
                 let ea = format!("{prefix}{ea_operand}.class1");
-                for left_class in [0_u16, 1] {
-                    for right_class in [0_u16, 1] {
-                        let left = format!("{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg0.class{left_class}");
-                        let right = format!("{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg1.class{right_class}");
+                for left_class in [0_u16, 1, 4] {
+                    for right_class in [0_u16, 1, 4] {
+                        let left = format!(
+                            "{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg0.class{left_class}"
+                        );
+                        let right = format!(
+                            "{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg1.class{right_class}"
+                        );
                         let extension_base = MOVE2_EXTENSION_OPCODE
                             | direction
-                            | (left_class << 15)
-                            | (right_class << 3);
+                            | (u16::from(left_class == 1) << 15)
+                            | (u16::from(right_class == 1) << 3);
+                        let shift = MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX;
+                        let mask = MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX;
+                        let left_bank = format!("{left}{shift}3");
+                        let right_bank = format!("{right}{shift}3");
+                        let left_low = format!("{left}{mask}7");
+                        let right_low = format!("{right}{mask}7");
                         let first = opcode | mode;
                         selectors.push(ModeSelectorDescriptor {
                             owner: owner.clone(),
@@ -2124,7 +2175,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                             shape_key: "direct_direct".to_string(),
                             mode_key: "semantic".to_string(),
                             operand_plan: format!(
-                                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{ea},{left},{right};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first},{ea};encode:{PARAM_FIELDS_12_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{left},{right}"
+                                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{ea},{left},{right};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first},{ea};encode:{PARAM_MOVE2_BANKS}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{left_low},{left_bank},{right_low},{right_bank}"
                             ),
                             priority: 0,
                             unstable_widen: false,
@@ -2368,39 +2419,43 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         }
     }
 
-    for (mnemonic, operand, register, shape_key, operation) in [
-        (
-            "TEX",
-            0,
-            "reg1.class0",
-            "direct_register",
-            TEXTURE_LOAD_OPCODE,
-        ),
-        (
-            "REX",
-            1,
-            "reg0.class0",
-            "register_direct",
-            TEXTURE_STORE_OPCODE,
-        ),
+    for (mnemonic, operand, register_operand, shape_key, operation) in [
+        ("TEX", 0, 1, "direct_register", TEXTURE_LOAD_OPCODE),
+        ("REX", 1, 0, "register_direct", TEXTURE_STORE_OPCODE),
     ] {
         let tuple = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}{operand}/i");
         let base = format!("{tuple}/t0/r1");
         let x = format!("{tuple}/t1/r1");
         let y = format!("{tuple}/t2/l/r1");
-        let stride = format!("{tuple}/t2/r/r0");
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: mnemonic.to_string(),
-            shape_key: shape_key.to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{tuple}/a3,{base},{x},{y},{stride},{register};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{TEXTURE_OPCODE_WORD},{base};encode:{PARAM_TEX_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{operation},{stride},{register};encode:{PARAM_FIELDS_12_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{TEXTURE_COORDINATE_WORD},{y},{x}"
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        });
+        let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
+        let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
+        let value = MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX;
+        let high = direct_fpu::REPEAT_HIGH;
+        let low = direct_fpu::REPEAT_LOW;
+        for stride_class in [0, 4] {
+            let stride = format!("{tuple}/t2/r/r{stride_class}");
+            let stride_high = format!("{value}{high}:{stride}");
+            let stride_low = format!("{value}{low}:{stride}");
+            for register_class in [0, 4] {
+                let register = format!("reg{register_operand}.class{register_class}");
+                let reg_high =
+                    format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
+                let reg_low =
+                    format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
+                selectors.push(ModeSelectorDescriptor {
+                    owner: owner.clone(),
+                    mnemonic: mnemonic.to_string(),
+                    shape_key: shape_key.to_string(),
+                    mode_key: "semantic".to_string(),
+                    operand_plan: format!(
+                        "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{tuple}/a3,{base},{x},{y},{stride},{register};encode:{PARAM_AMMX_VEA_BASE_FIRST}{sep}{literal}0,{stride_high},{reg_high},{literal}5,{base};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{sep}{literal}{operation},{stride_low},{reg_low};encode:{PARAM_FIELDS_12_0}{sep}{literal}{TEXTURE_COORDINATE_WORD},{y},{x}"
+                    ),
+                    priority: 0,
+                    unstable_widen: false,
+                    width_rank: 0,
+                });
+            }
+        }
     }
 
     for (priority, (mnemonic, third_base)) in [("TEX8.512", 0x8860_u32), ("TEX16.256", 0x8a51)]

@@ -4784,6 +4784,64 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_banked_move2_and_texture_words() {
+    // Word 2 AA,BB,CC are independent two-bit bank selectors.
+    // TEX/REX W1 B,D extend the four-bit scalar fields in W2.
+    let cases: &[(&str, &[u8])] = &[
+        (
+            "    MOVE2.L (A2)+,.pair(D17,D27)",
+            &[0x0e, 0x9a, 0x14, 0xb3],
+        ),
+        (
+            "    MOVE2.L .pair(D17,D27),(A2)+",
+            &[0x0e, 0x9a, 0x1c, 0xb3],
+        ),
+        ("    MOVE2.W (A0),.pair(A1,D8)", &[0x0e, 0x50, 0x94, 0x10]),
+        ("    MOVE2.L (A1),.pair(D31,A7)", &[0x0e, 0x91, 0x74, 0xcf]),
+        (
+            "    TEX (A2,A3,A4*D18),D19",
+            &[0xfe, 0xea, 0x23, 0x3e, 0x40, 0x03],
+        ),
+        (
+            "    REX D19,(A2,A3,A4*D18)",
+            &[0xfe, 0xea, 0x23, 0x3f, 0x40, 0x03],
+        ),
+        (
+            "    TEX (A0,A1,A2*D8),D15",
+            &[0xfe, 0x28, 0x8f, 0x3e, 0x20, 0x01],
+        ),
+        (
+            "    REX D31,(A7,A0,A1*D0)",
+            &[0xfe, 0x6f, 0x0f, 0x3f, 0x10, 0x00],
+        ),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MOVE2.L (A2)+,.pair(V17,D27)",
+            "    TEX (A0,A1,A2*V8),D15",
+            "    REX V31,(A7,A0,A1*D0)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
     let cases: &[(&str, &[u8])] = &[
         (

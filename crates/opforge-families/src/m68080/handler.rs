@@ -68,6 +68,8 @@ impl Default for M68080CpuHandler {
     }
 }
 
+type IntegerBankedPair = ((u16, u16), (u16, u16));
+
 impl M68080CpuHandler {
     const APOLLO_AMMX_SELECTOR: u16 = 0b111;
     const LEGAL_FPU_TARGETS: [u32; 1] = [4];
@@ -1699,10 +1701,11 @@ impl M68080CpuHandler {
             );
         }
 
-        let (left_bits, right_bits) = match Self::integer_register_pair_fields(pair_operand) {
-            Ok(bits) => bits,
-            Err(err) => return err,
-        };
+        let ((left_bank, left_bits), (right_bank, right_bits)) =
+            match Self::integer_register_pair_fields(pair_operand, mnemonic == "MOVE2") {
+                Ok(bits) => bits,
+                Err(err) => return err,
+            };
 
         let mut bytes = Vec::new();
         Self::emit_word(
@@ -1714,6 +1717,8 @@ impl M68080CpuHandler {
         } else {
             (left_bits << 12)
                 | (u16::from(pair_to_ea) * MOVE2_STORE_BIT)
+                | (left_bank << 6)
+                | (right_bank << 4)
                 | right_bits
                 | MOVE2_EXTENSION_OPCODE
         };
@@ -1776,17 +1781,27 @@ impl M68080CpuHandler {
             Ok(fields) => fields.map(u16::from),
             Err(err) => return err,
         };
-        let data = match Self::plain_data_register_number(
-            register,
-            "Texture transfer must use a D0-D7 data register",
-        ) {
-            Ok(value) => u16::from(value),
-            Err(err) => return err,
+        let Operand::DataRegister {
+            register: data_name,
+            ..
+        } = register
+        else {
+            return EncodeResult::error("Texture transfer must use a D0-D31 data register");
         };
+        let Some((data_bank, data_low)) = Self::banked_data_register_descriptor(data_name) else {
+            return EncodeResult::error("Texture transfer must use a D0-D31 data register");
+        };
+        let data = data_bank * 8 + data_low;
 
         let mut bytes = Vec::new();
-        Self::emit_word(&mut bytes, TEXTURE_OPCODE_WORD | base);
-        Self::emit_word(&mut bytes, (stride << 12) | (data << 8) | opcode);
+        Self::emit_word(
+            &mut bytes,
+            TEXTURE_OPCODE_WORD | ((stride >> 4) << 7) | ((data >> 4) << 6) | base,
+        );
+        Self::emit_word(
+            &mut bytes,
+            ((stride & 15) << 12) | ((data & 15) << 8) | opcode,
+        );
         Self::emit_word(&mut bytes, TEXTURE_COORDINATE_WORD | (y << 12) | x);
         EncodeResult::ok(bytes)
     }
@@ -1808,12 +1823,16 @@ impl M68080CpuHandler {
         let Expr::Tuple(items, _) = inner.as_ref() else {
             return Err(invalid_shape());
         };
-        let [base, x, Expr::Binary {
-            op: BinaryOp::Multiply,
-            left: y,
-            right: stride,
-            ..
-        }] = items.as_slice()
+        let [
+            base,
+            x,
+            Expr::Binary {
+                op: BinaryOp::Multiply,
+                left: y,
+                right: stride,
+                ..
+            },
+        ] = items.as_slice()
         else {
             return Err(invalid_shape());
         };
@@ -1833,7 +1852,15 @@ impl M68080CpuHandler {
                 "Texture Y coordinate must be A0-A7 or SP",
                 *span,
             )?,
-            Self::plain_data_register_number_expr(stride, "Texture stride must be D0-D7", *span)?,
+            match stride.as_ref() {
+                Expr::Register(name, _) | Expr::Identifier(name, _) => {
+                    let Some((bank, low)) = Self::banked_data_register_descriptor(name) else {
+                        return Err(invalid_shape());
+                    };
+                    (bank * 8 + low) as u8
+                }
+                _ => return Err(invalid_shape()),
+            },
         ])
     }
 
@@ -2422,27 +2449,29 @@ impl M68080CpuHandler {
 
     fn integer_register_pair_fields(
         operand: &Operand,
-    ) -> Result<(u16, u16), EncodeResult<Vec<u8>>> {
+        allow_banked: bool,
+    ) -> Result<IntegerBankedPair, EncodeResult<Vec<u8>>> {
         let Operand::RegisterPair { left, right, span } = operand else {
             return Err(EncodeResult::error_with_span(
                 "68080 register-pair operand must use .pair(Rn,Rn) syntax",
                 operand.span(),
             ));
         };
-
-        let left_bits = Self::integer_register_name_field(left).ok_or_else(|| {
-            EncodeResult::error_with_span(
-                "68080 register pairs must use D0-D7 or A0-A7/SP registers",
+        let parse = |name| {
+            if let Some(low) = Self::integer_register_name_field(name) {
+                return Ok((0, low));
+            }
+            if allow_banked {
+                if let Some(fields) = Self::banked_data_register_descriptor(name) {
+                    return Ok(fields);
+                }
+            }
+            Err(EncodeResult::error_with_span(
+                "68080 register pair requires supported data or address registers",
                 *span,
-            )
-        })?;
-        let right_bits = Self::integer_register_name_field(right).ok_or_else(|| {
-            EncodeResult::error_with_span(
-                "68080 register pairs must use D0-D7 or A0-A7/SP registers",
-                *span,
-            )
-        })?;
-        Ok((left_bits, right_bits))
+            ))
+        };
+        Ok((parse(left.as_str())?, parse(right.as_str())?))
     }
 
     fn integer_register_name_field(register: &str) -> Option<u16> {

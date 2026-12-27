@@ -4251,25 +4251,27 @@ package, `move.l (a0,d0.w*4),a0` uses a brief index extension. Use
 form accepts `MOVEA.L`. Single-destination `DIVU.L #value,Dn` and
 `DIVS.L #value,Dn` encode the destination in both register fields.
 
-With the 68080 FPU active, `fmove.w fp1,(a0)+` stores a word and advances
-the address. The two-operand instructions `FMOVE.S`, `FMUL.S` and `FSUB.S`
-convert integer immediates to binary32. Use `#$3dcccccd.bits` to supply
-a raw binary32 value such as the nearest representation of 0.1.
-`fmul.s #2,fp1` emits eight bytes. `fmul.w #2,fp1` uses a signed word
-source and emits six. See the [Motorola migration examples](motorola-source-migration.md#moving-classic-instructions-on-the-68080)
-for the optional size choice and the limits on decimal input.
+The current 68080 FPU uses independent registers `FP0` through `FP31`.
+`FADD`, `FSUB`, `FMUL`, and `FDIV` take three operands. Omit the
+suffix for an FP-register source, or use `.L` (signed long integer),
+`.S` (binary32), or `.D` (binary64) for an effective-address source.
+For example, `FADD FP0,FP1,FP2` emits `FC 00 12 E8`. The current unary
+and comparison forms `FSQRT`, `FNEG`, `FABS`, `FCMP`, `FINT` and
+`FINTRZ` take a source and destination; `FTST` takes one source.
 
-The November 2026 PRM direct three-operand `FADD`, `FSUB`, `FMUL`, `FDIV`,
-and `FSQRT` use the 68080 FPU. Omit the suffix for a floating-point register
-source. Use `.L` (long integer), `.S` (single), or `.D` (double) for a
-vector effective address source. For example, `FADD FP0,FP1,FP2` emits
-`FC 00 12 E8` and `FADD.S (A0),FP1,FP2` emits `FC 10 12 28`.
-`FSQRT` validates the middle operand as a floating-point register and
-ignores its value. B-register addressing is available, including with
-E-register floating-point operands. Existing three-operand spellings
-with E registers that overlap the classic FPU syntax continue to use
-the BANK-prefixed encoding. The **PC edition** and **AmigaOS** assemblers convert integer
-expressions in `.S` and `.D` immediate operands to IEEE-754. For example,
+Use `FLOAD.S (A0)+,FP16` or `FSTORE.D FP20,(A2)` for transfers.
+`FLOADM.D (A2)+,FP0,#31` and `FSTOREM.D FP18,#2,(A2)+` transfer
+32 and 3 registers respectively; the literal repeat field is 0–31,
+and register numbering wraps modulo 32. Each register transfers eight
+bytes. Current scalar EA encoding accepts ordinary address modes and
+D0–D7 for `.L` or `.S`. Extended scalar EA and round-zero store modes
+remain subject to core qualification.
+
+The current target rejects old `FMOVE`, `FMOVEM`, `FLOADI`,
+`FSTOREI`, `FMOVERZ`, `FMOVEURZ`, superseded two-operand arithmetic,
+and BANK-prefixed FPU forms. Older 68k targets retain their classic FPU
+instructions. FPU arithmetic and transfer immediates use integer
+expressions converted to the specified IEEE-754 format; for example,
 `FMUL.S #2,FP1,FP2` emits `FC 3C 12 2B 40 00 00 00`. **AmigaOS** uses
 signed 32-bit integer expressions for this conversion.
 
@@ -4277,9 +4279,7 @@ The PRM limits the historical Line-A forms to Core 10280–10904. **opForge**
 still accepts those spellings for software targeting those builds.
 The MOVEC counters `BPC`, `BPW`, `DCH`, `DCM`, `STR`, `STC`, `STB`,
 and `MWR` are absent on some recent cores. `IEP3` and its historical
-alias `STH` use register code `$00C`. The PRM marks `FLOADI` and `FSTOREI`
-as core-dependent. Check availability on the intended core before using
-these instructions in new code.
+alias `STH` use register code `$00C`. Use the current target forms above for FPU transfers.
 
 #### FPU and MMU operand limits
 

@@ -27,7 +27,7 @@ const TEXTURE_COORDINATE_WORD: u16 = 0;
 
 // Current 128-bit vector register file (separate from scalar and FPU registers).
 pub(crate) const CURRENT_VECTOR_CLASS: u16 = 9;
-pub(crate) const CURRENT_FP_HIGH_CLASS: u16 = 10;
+pub(crate) const CURRENT_FP_CLASS: u16 = 2;
 pub(crate) fn extended_fp_index(name: &str) -> Option<u8> {
     let index = name
         .to_ascii_uppercase()
@@ -63,7 +63,6 @@ const DIRECT_FPU_OPCODES: &[(&str, u16)] = &[
     ("FSUB", 0x09),
     ("FMUL", 0x0b),
     ("FDIV", 0x0c),
-    ("FSQRT", 0x0d),
 ];
 const CURRENT_FPU_UNARY_SUBOPS: &[(&str, u16)] = &[
     ("FSQRT", 0),
@@ -74,6 +73,21 @@ const CURRENT_FPU_UNARY_SUBOPS: &[(&str, u16)] = &[
     ("FINT", 5),
     ("FINTRZ", 6),
 ];
+/// Retired or superseded F2 forms must never fall back to the classic encoder on this target.
+fn superseded_fpu_form(mnemonic: &str) -> bool {
+    let base = mnemonic
+        .split('.')
+        .next()
+        .unwrap_or(mnemonic)
+        .to_ascii_uppercase();
+    matches!(
+        base.as_str(),
+        "FMOVE" | "FMOVEM" | "FLOADI" | "FSTOREI" | "FMOVERZ" | "FMOVEURZ" | "FRESTORE"
+    ) || DIRECT_FPU_OPCODES.iter().any(|&(name, _)| name == base)
+        || CURRENT_FPU_UNARY_SUBOPS
+            .iter()
+            .any(|&(name, _)| name == base)
+}
 const DIRECT_FPU_SIZES: &[(&str, u16)] = &[("L", 0), ("S", 1), ("D", 2)];
 const DIRECT_FPU_FIRST_WORD: u16 = 0xfc00;
 // R=1, FF=11 selects a direct floating-point register source.

@@ -524,7 +524,10 @@ impl CpuModule for M68080CpuModule {
         selectors.extend(
             crate::families::m68k::package_programs::m68020_mode_selectors(CPU_ID.as_str(), false),
         );
-        for selector in &mut selectors {
+        // A replaced mnemonic must not silently fall back to an inherited F2
+        // encoder. Keep a diagnostic for old-only operand shapes; current
+        // shapes are supplied exclusively by the FC selector module.
+        selectors.retain_mut(|selector| {
             if selector.mnemonic.eq_ignore_ascii_case("FSAVE") {
                 selector.operand_plan = format!(
                     "{}{}{}{}0.class1",
@@ -533,8 +536,50 @@ impl CpuModule for M68080CpuModule {
                     package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR,
                     package::MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX,
                 );
+                return true;
             }
-        }
+            if !super::superseded_fpu_form(&selector.mnemonic) {
+                return true;
+            }
+            let (base, suffix) = selector
+                .mnemonic
+                .split_once('.')
+                .unwrap_or((&selector.mnemonic, ""));
+            let unary = super::CURRENT_FPU_UNARY_SUBOPS
+                .iter()
+                .any(|&(name, _)| name == base);
+            if unary && (suffix.is_empty() || matches!(suffix, "L" | "S" | "D")) {
+                let current_shape = if base == "FTST" {
+                    matches!(
+                        selector.shape_key.as_str(),
+                        "register" | "direct" | "immediate"
+                    )
+                } else {
+                    matches!(
+                        selector.shape_key.as_str(),
+                        "register_register" | "direct_register" | "immediate_register"
+                    )
+                };
+                if current_shape {
+                    return false;
+                }
+            }
+            // Existing inherited selectors carry a structural match. Reuse
+            // that proof, but replace their encoder by a current-target error.
+            let marker = format!("match:_{}", package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR);
+            if let Some((_, tail)) = selector.operand_plan.split_once(&marker) {
+                let inputs = tail.split(';').next().unwrap_or(tail);
+                selector.operand_plan = format!(
+                    "{}{}{}{}",
+                    package::MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX,
+                    super::package_programs::DIAG_RETIRED_FPU,
+                    package::MODE_SELECTOR_PLAN_INPUT_SEPARATOR,
+                    inputs
+                );
+                return true;
+            }
+            false
+        });
         selectors.extend(super::package_programs::mode_selectors());
         Ok(selectors)
     }

@@ -767,19 +767,16 @@ the requested memory classes use a [named Hunk object](#named-sections-on-amigao
 
 ### Moving classic instructions on the 68080
 
-Both editions accept the following Motorola forms. Use the same CPU package
-revision on each machine and put the matching `mot.i` on the module path
-on AmigaOS. The table shows how to keep the default bytes when changing a
-file to `.syntax opforge`. These are manual edits. The Python converter
-leaves instruction arithmetic and precision choices to you.
+For the current 68080 core, translate old F2-family instructions to the
+current FC forms explicitly; retaining the old encoding is not the goal.
+Use the same CPU package revision on each host. The converter leaves
+instruction arithmetic and precision choices to you.
 
-| Motorola source | Explicit opForge source | Instruction words |
+| Classic source | Current 68080 source | Instruction words |
 |---|---|---|
 | `move.l $4.w,A6` | unchanged | `2C78 0004` |
-| `fmove.s #6.29*5,FP0` | `fmove.s #$41fb999a.bits,FP0` | `F23C 4400 41FB 999A` |
-| `fmul.s #2,FP1` | unchanged | `F23C 44A3 4000 0000` |
-| `fmove.w FP1,(A0)+` | unchanged | `F218 7080` |
-| `fsub.s #0.1,FP0` | `fsub.s #$3dcccccd.bits,FP0` | `F23C 4428 3DCC CCCD` |
+| `fmul.s #2,FP1` | `fmul.s #2,FP1,FP1` | `FC3C 112B 4000 0000` |
+| `fmove.s FP1,(A0)+` | `fstore.s FP1,(A0)+` | `FC18 1022` |
 | `move.l (A0,D0*4),A0` | `move.l (A0,D0.w*4),A0` | `2070 0400` |
 | `divu.l #18200,D3` | unchanged | `4C7C 3003 0000 4718` |
 
@@ -788,23 +785,10 @@ in `MOVE.L` and `MOVEA.L` with an address register destination.
 An empty `*` comment separated by whitespace after that complete form
 is accepted. Use `;` when converting. The earlier `*` is multiplication.
 
-For `FMOVE.S`, `FMUL.S` and `FSUB.S`, the compact Motorola immediate
-accepts `#[-]digits.digits` optionally followed by `*digits`. Keep both
-sides of the point. The digits on both sides together, the unsigned
-multiplier and the integer product with the point removed must each fit
-in nine decimal digits. The adapter rounds the exact product once to the
-nearest binary32 value, with ties to even. Scientific notation and general
-floating-point expressions are outside this subset. The explicit `.bits`
-form supplies the 32 bits directly. Keep the original calculation in a
-comment if you expect to edit it later.
-
-To match ApolloCrossDev vasm 2.0g's `-opt-speed` choice for the multiply,
-use `--syntax-optimizations vasm-speed` or select just the multiply with
-`--syntax-alias WORD_FMUL=FMUL.S` in a `--syntax mot` build.
-The adapter selects this `mot.i` statement only for compact
-`#n,FP0` through `#n,FP7` with an unsigned decimal integer from 0 to 32767.
-In a converted file write `fmul.w #2,FP1` to retain `F23C 50A3 0002`.
-The two-byte size difference shifts following labels.
+Do not use the historical `WORD_FMUL` helper to select a two-operand
+FPU instruction for the current 68080. It is not a current FC encoding.
+For fractional literal values, provide an independently prepared IEEE-754
+memory constant and load the value with the current FPU instruction.
 
 ### Moving 68080 vector code
 

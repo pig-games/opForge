@@ -24,7 +24,6 @@ use package::{
     MODE_SELECTOR_PLAN_MEMBER_PREFIX, MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX,
     MODE_SELECTOR_PLAN_NAMED_REGISTER_RANGE_COUNT_PREFIX, MODE_SELECTOR_PLAN_OUT_OF_RANGE_PREFIX,
     MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX, MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX,
-    MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX,
     MODE_SELECTOR_PLAN_REGISTER_OR_NAMED_RANGE_PREFIX,
     MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR, MODE_SELECTOR_PLAN_REGISTER_SEQUENCE_PREFIX,
     MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX, MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX,
@@ -80,15 +79,12 @@ const PARAM_FIELDS_0_9: &str = "enc.template.fields-0-9";
 const PARAM_FIELDS_9_0: &str = "enc.template.fields-9-0";
 const PARAM_FIELDS_12_0: &str = "enc.template.fields-12-0";
 const PARAM_FIELDS_12_6_0: &str = "enc.template.fields-12-6-0";
-const PARAM_FIELDS_10_7_0: &str = "enc.template.fields-10-7-0";
-const PARAM_FULL_EXTENSION: &str = "enc.template.full-extension";
 const PARAM_INDEX_EXTENSION: &str = "enc.template.index-extension";
 const PARAM_SCALAR_WORD: &str = "enc.template.scalar-word";
 const PARAM_SCALAR_LONG: &str = "enc.template.scalar-long";
 const PARAM_INTEGER_IEEE_SINGLE: &str = "enc.numeric.integer-ieee-single";
 const PARAM_INTEGER_IEEE_DOUBLE: &str = "enc.numeric.integer-ieee-double";
 const PARAM_BANK_PREFIX: &str = "enc.m68080.bank-prefix";
-const PARAM_BANK_PREFIX_FPU: &str = "enc.m68080.bank-prefix-fpu";
 const PARAM_PERM_FIRST: &str = "enc.m68080.perm-first";
 const PARAM_PERM_SECOND: &str = "enc.m68080.perm-second";
 const PARAM_AMMX_THREE_REGISTER_FIRST: &str = "enc.m68080.ammx-three-register-first";
@@ -157,6 +153,7 @@ const DIAG_FMOVE_D_INVALID_DESTINATION: &str = "encoding.m68080.fmove-d-invalid-
 const DIAG_AMMX_LOAD_IMMEDIATE_SIZE: &str = "encoding.m68080.ammx-load-immediate-size";
 const DIAG_FPU_EXTENDED_LITERAL: &str = "encoding.m68080.fpu-extended-literal";
 const DIAG_FPU_REGISTER_FORM: &str = "encoding.m68080.fpu-register-form";
+pub(super) const DIAG_RETIRED_FPU: &str = "encoding.m68080.retired-fpu";
 pub(super) const DIAG_RETIRED_FSAVE: &str = "encoding.m68080.retired-fsave";
 const DIAG_TEX8_NESTED_SHAPE: &str = "encoding.m68080.tex8-nested-shape";
 const DIAG_TEX16_NESTED_SHAPE: &str = "encoding.m68080.tex16-nested-shape";
@@ -295,7 +292,7 @@ pub const M68080_REGISTER_IDS: &[&str] = &[
 /// Convert CPU-owned AMMX register spelling to an opaque class/index pair.
 pub fn compile_register_input(register: &str) -> Option<(u16, u16)> {
     if let Some(index) = super::extended_fp_index(register) {
-        return Some((super::CURRENT_FP_HIGH_CLASS, u16::from(index)));
+        return Some((super::CURRENT_FP_CLASS, u16::from(index)));
     }
     if register.eq_ignore_ascii_case("SP") {
         return Some((1, 7));
@@ -331,7 +328,7 @@ pub fn register_encodings() -> Vec<RegisterEncodingDescriptor> {
     encodings.extend((8_u16..32).map(|index| RegisterEncodingDescriptor {
         owner: owner.clone(),
         id: format!("FP{index}"),
-        class: super::CURRENT_FP_HIGH_CLASS,
+        class: super::CURRENT_FP_CLASS,
         index,
     }));
     encodings.extend((0_u16..32).map(|index| RegisterEncodingDescriptor {
@@ -519,46 +516,6 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                         bits: 2,
                         min: 0,
                         max: 3,
-                    },
-                ],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_BANK_PREFIX_FPU.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::Fields {
-                base: 0x7140,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
-                        input: 0,
-                        shift: 2,
-                        bits: 2,
-                        min: 0,
-                        max: 3,
-                    },
-                    EncodingFieldSpec {
-                        input: 1,
-                        shift: 0,
-                        bits: 2,
-                        min: 0,
-                        max: 3,
-                    },
-                    EncodingFieldSpec {
-                        input: 2,
-                        shift: 4,
-                        bits: 2,
-                        min: 0,
-                        max: 3,
-                    },
-                    EncodingFieldSpec {
-                        input: 3,
-                        shift: 9,
-                        bits: 3,
-                        min: 0,
-                        max: 7,
                     },
                 ],
             }])?,
@@ -1164,25 +1121,14 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
                 .map(|(suffix, _)| format!("{base}.{suffix}")),
         );
     }
-    for base in ["FLOADI", "FSTOREI"] {
+    for base in ["FLOADI", "FSTOREI", "FMOVERZ", "FMOVEURZ"] {
+        mnemonics.extend([base.to_string()]);
         mnemonics.extend(
             FPU_DATA_REGISTER_TRANSFER_FORMATS
                 .iter()
                 .map(|(suffix, _)| format!("{base}.{suffix}")),
         );
     }
-    for base in ["FMOVERZ", "FMOVEURZ"] {
-        mnemonics.extend(
-            FPU_ROUND_ZERO_FORMATS
-                .iter()
-                .map(|(suffix, _)| format!("{base}.{suffix}")),
-        );
-    }
-    mnemonics.extend(FPU_BANKED_THREE_OPERAND_OPS.iter().flat_map(|(base, _)| {
-        FPU_DATA_REGISTER_TRANSFER_FORMATS
-            .iter()
-            .map(move |(suffix, _)| format!("{base}.{suffix}"))
-    }));
     mnemonics.extend(
         FPU_CONDITIONS
             .iter()
@@ -2257,179 +2203,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank: 0,
         },
     ]);
-    for (suffix, format_field) in FPU_DATA_REGISTER_TRANSFER_FORMATS {
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: format!("FLOADI.{suffix}"),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class0,reg1.class2;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class0;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg1.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0",
-                0xf200_u32, 0x4000_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: format!("FSTOREI.{suffix}"),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class2,reg1.class0;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class0;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg0.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0",
-                0xf200_u32, 0x6000_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-    }
-
-    for (base, low_bits) in [("FMOVERZ", 1_u32), ("FMOVEURZ", 3_u32)] {
-        for (suffix, format_field) in FPU_ROUND_ZERO_FORMATS {
-            let mnemonic = format!("{base}.{suffix}");
-            let second_word = 0x6000_u32;
-
-            selectors.push(ModeSelectorDescriptor {
-                owner: owner.clone(),
-                mnemonic: mnemonic.clone(),
-                shape_key: "register_register".to_string(),
-                mode_key: "semantic".to_string(),
-                operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class2,reg1.class0;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class0;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{second_word},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg0.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{low_bits}",
-                    0xf200_u32
-                ),
-                priority: 0,
-                unstable_widen: false,
-                width_rank: 0,
-            });
-
-            for (priority, first_word, ea_source, trailing) in [
-                (
-                    1_u16,
-                    0xf210_u32,
-                    format!("{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}1.class1"),
-                    None,
-                ),
-                (
-                    2,
-                    0xf218,
-                    format!("{MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX}1.class1"),
-                    None,
-                ),
-                (
-                    3,
-                    0xf220,
-                    format!("{MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX}1.class1"),
-                    None,
-                ),
-                (
-                    4,
-                    0xf228,
-                    format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}1{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class1,{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}1.value2"),
-                    Some(format!("encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}1{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0")),
-                ),
-            ] {
-                let trailing = trailing.map(|step| format!(";{step}")).unwrap_or_default();
-                selectors.push(ModeSelectorDescriptor {
-                    owner: owner.clone(),
-                    mnemonic: mnemonic.clone(),
-                    shape_key: "register_direct".to_string(),
-                    mode_key: "semantic".to_string(),
-                    operand_plan: format!(
-                        "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class2,{ea_source};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first_word},{ea_source};encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{second_word},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg0.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{low_bits}{trailing}"
-                    ),
-                    priority,
-                    unstable_widen: false,
-                    width_rank: 0,
-                });
-            }
-
-            for (priority, index_class, index_long) in
-                [(5_u16, 0_u16, 0_u16), (6, 0, 1), (7, 1, 0), (8, 1, 1)]
-            {
-                let qualifier = if index_long == 0 { "W" } else { "L" };
-                let base_register = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}1{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class1");
-                let index_register = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_QUALIFIED_REGISTER_PREFIX}1{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}2{MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR}{qualifier}.class{index_class}");
-                let displacement = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}1{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0");
-                selectors.push(ModeSelectorDescriptor {
-                    owner: owner.clone(),
-                    mnemonic: mnemonic.clone(),
-                    shape_key: "register_direct".to_string(),
-                    mode_key: "semantic".to_string(),
-                    operand_plan: format!(
-                        "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class2,{base_register},{index_register},{displacement},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}1.value3;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{base_register};encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{second_word},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg0.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{low_bits};encode:{PARAM_INDEX_EXTENSION}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{index_register},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{index_long},{displacement}",
-                        0xf230_u32, index_class.min(1)
-                    ),
-                    priority,
-                    unstable_widen: false,
-                    width_rank: 0,
-                });
-            }
-
-            for (priority, suffix, first_word, scalar_program) in [
-                (9_u16, "W", 0xf238_u32, PARAM_SCALAR_WORD),
-                (10, "L", 0xf239, PARAM_SCALAR_LONG),
-            ] {
-                selectors.push(ModeSelectorDescriptor {
-                    owner: owner.clone(),
-                    mnemonic: mnemonic.clone(),
-                    shape_key: "register_direct".to_string(),
-                    mode_key: "semantic".to_string(),
-                    operand_plan: format!(
-                        "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class2,{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{suffix};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first_word};encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{second_word},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg0.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{low_bits};encode:{scalar_program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_MEMBER_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{suffix}"
-                    ),
-                    priority,
-                    unstable_widen: false,
-                    width_rank: 0,
-                });
-            }
-
-            let full_base = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}1/i/t1/r1");
-            let full_index = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}1/i/t2/qL.c0");
-            let full_scale = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}1/i/t2/s");
-            let full_displacement = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}1/i/t0/mW");
-            selectors.push(ModeSelectorDescriptor {
-                owner: owner.clone(),
-                mnemonic: mnemonic.clone(),
-                shape_key: "register_direct".to_string(),
-                mode_key: "semantic".to_string(),
-                operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class2,{full_base},{full_index},{full_scale},{full_displacement};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{full_base};encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{second_word},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg0.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{low_bits};encode:{PARAM_FULL_EXTENSION}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}2336,{full_index},{full_scale};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{full_displacement}",
-                    0xf230_u32
-                ),
-                priority: 11,
-                unstable_widen: false,
-                width_rank: 0,
-            });
-
-            for (priority, (base_item, index_item)) in
-                [(1_usize, 2_usize), (0, 1)].into_iter().enumerate()
-            {
-                let base = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}1/i/t0/b/t{base_item}/r1");
-                let index =
-                    format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}1/i/t0/b/t{index_item}/qL.c0");
-                let scale =
-                    format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}1/i/t0/b/t{index_item}/s");
-                let outer = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}1/i/t1/mW");
-                selectors.push(ModeSelectorDescriptor {
-                    owner: owner.clone(),
-                    mnemonic: mnemonic.clone(),
-                    shape_key: "register_direct".to_string(),
-                    mode_key: "semantic".to_string(),
-                    operand_plan: format!(
-                        "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class2,{base},{index},{scale},{outer};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{base};encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{second_word},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg0.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{low_bits};encode:{PARAM_FULL_EXTENSION}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}2322,{index},{scale};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{outer}",
-                        0xf230_u32
-                    ),
-                    priority: 12 + priority as u16,
-                    unstable_widen: false,
-                    width_rank: 0,
-                });
-            }
-        }
-    }
-
     selectors.push(ModeSelectorDescriptor {
         owner: owner.clone(),
         mnemonic: "DBRA.L".to_string(),
@@ -2472,98 +2245,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank: 0,
         }
     }));
-    selectors.extend([
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "FMOVE.D".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class0,reg1.class2;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class0;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}5,reg1.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0",
-                0xf200_u32, 0x4000_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "FMOVE.D".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class2,reg1.class0;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class0;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}5,reg0.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0",
-                0xf200_u32, 0x6000_u32
-            ),
-            priority: 1,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-    ]);
-    for (priority, (mnemonic, operation)) in [("FADD.D", 0x22_u16), ("FMOVE.X", 0x00)]
-        .into_iter()
-        .enumerate()
-    {
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: mnemonic.to_string(),
-            shape_key: "immediate_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0,reg1.class2;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}62012;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}16384,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}1,reg1.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{operation};encode:{PARAM_INTEGER_IEEE_SINGLE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0"
-            ),
-            priority: (20 + priority) as u16,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-    }
-    // Classic two-operand F-line operations. A .BITS member is an explicit
-    // binary32 payload, whereas an integer immediate needs numeric conversion.
-    for (mnemonic, operation, format_field, suffix, numeric_program, priority) in [
-        ("FMOVE.S", 0x00, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
-        ("FMOVE.S", 0x00, 1, None, PARAM_INTEGER_IEEE_SINGLE, 2),
-        ("FMUL.S", 0x23, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
-        ("FMUL.S", 0x23, 1, None, PARAM_INTEGER_IEEE_SINGLE, 2),
-        ("FSUB.S", 0x28, 1, Some("BITS"), PARAM_SCALAR_LONG, 1),
-        ("FSUB.S", 0x28, 1, None, PARAM_INTEGER_IEEE_SINGLE, 2),
-        ("FMUL.W", 0x23, 4, None, PARAM_SCALAR_WORD, 2),
-        ("FADD.D", 0x22, 5, Some("D"), PARAM_INTEGER_IEEE_DOUBLE, 0),
-        ("FMOVE.S", 0x00, 1, Some("S"), PARAM_INTEGER_IEEE_SINGLE, 1),
-    ] {
-        let (guard, source) = if let Some(field) = suffix {
-            let member = format!("0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{field}");
-            (
-                format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}{member},"),
-                format!("{MODE_SELECTOR_PLAN_MEMBER_PREFIX}{member}"),
-            )
-        } else {
-            (String::new(), "expr0".to_string())
-        };
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: mnemonic.to_string(),
-            shape_key: "immediate_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{guard}reg1.class2;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}62012;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}16384,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},reg1.class2,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{operation};encode:{numeric_program}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{source}"
-            ),
-            priority,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-    }
-    selectors.push(ModeSelectorDescriptor {
-        owner: owner.clone(),
-        mnemonic: "FMOVE.X".to_string(),
-        shape_key: "immediate_register".to_string(),
-        mode_key: "semantic".to_string(),
-        operand_plan: format!(
-            "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_FPU_EXTENDED_LITERAL}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}X,reg1.class2"
-        ),
-        priority: 0,
-        unstable_widen: false,
-        width_rank: 0,
-    });
     selectors.push(ModeSelectorDescriptor {
         owner: owner.clone(),
         mnemonic: "FSIN".to_string(),
@@ -2578,96 +2259,25 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     });
 
     selectors.extend(direct_fpu::mode_selectors(&owner));
-
-    for &(mnemonic, operation) in FPU_BANKED_THREE_OPERAND_OPS {
-        for (priority, (source_class, middle_class, destination_class)) in [0_u16, 4_u16]
-            .into_iter()
-            .flat_map(|source| {
-                [2_u16, 4_u16].into_iter().flat_map(move |middle| {
-                    [2_u16, 4_u16]
-                        .into_iter()
-                        .map(move |destination| (source, middle, destination))
-                })
-            })
-            .filter(|&(source, middle, destination)| source == 4 || middle == 4 || destination == 4)
-            .enumerate()
-        {
-            let source_bank = if source_class == 4 {
-                format!("reg0.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3")
+    for base in ["FLOADI", "FSTOREI", "FMOVERZ", "FMOVEURZ"] {
+        for mnemonic in std::iter::once(base.to_string()).chain(
+            FPU_DATA_REGISTER_TRANSFER_FORMATS
+                .iter()
+                .map(|(suffix, _)| format!("{base}.{suffix}")),
+        ) {
+            let inputs = if base == "FLOADI" {
+                "reg0.class0,reg1.class2"
             } else {
-                format!("{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0")
+                "reg0.class2,reg1.class0"
             };
-            let middle_bank = if middle_class == 4 {
-                format!("reg1.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3")
-            } else {
-                format!("{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0")
-            };
-            let source_low =
-                format!("reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7");
-            let middle_low =
-                format!("reg1.class{middle_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7");
-            let xor = format!(
-                "{MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX}1.class{middle_class}.with2.class{destination_class}"
-            );
-            for (suffix, format_field) in FPU_DATA_REGISTER_TRANSFER_FORMATS {
-                selectors.push(ModeSelectorDescriptor {
-                    owner: owner.clone(),
-                    mnemonic: format!("{mnemonic}.{suffix}"),
-                    shape_key: "register_register_register".to_string(),
-                    mode_key: "semantic".to_string(),
-                    operand_plan: format!(
-                        "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class},reg1.class{middle_class},reg2.class{destination_class};encode:{PARAM_BANK_PREFIX_FPU}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{source_bank},{middle_bank},{xor}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3,{xor}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}61952,{source_low};encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}16384,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{format_field},{middle_low},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{operation}"
-                    ),
-                    priority: priority as u16,
-                    unstable_widen: false,
-                    width_rank: 0,
-                });
-            }
-        }
-
-        for (priority, (source_class, middle_class, destination_class)) in [2_u16, 4_u16]
-            .into_iter()
-            .flat_map(|source| {
-                [2_u16, 4_u16].into_iter().flat_map(move |middle| {
-                    [2_u16, 4_u16]
-                        .into_iter()
-                        .map(move |destination| (source, middle, destination))
-                })
-            })
-            .filter(|&(source, middle, destination)| source == 4 || middle == 4 || destination == 4)
-            .enumerate()
-        {
-            let source_bank = if source_class == 4 {
-                format!("reg0.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3")
-            } else {
-                format!("{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0")
-            };
-            let middle_bank = if middle_class == 4 {
-                format!("reg1.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3")
-            } else {
-                format!("{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0")
-            };
-            let source_low =
-                format!("reg0.class{source_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7");
-            let middle_low =
-                format!("reg1.class{middle_class}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7");
-            let xor = format!(
-                "{MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX}1.class{middle_class}.with2.class{destination_class}"
-            );
-            selectors.push(ModeSelectorDescriptor {
-                owner: owner.clone(),
-                mnemonic: mnemonic.to_string(),
-                shape_key: "register_register_register".to_string(),
-                mode_key: "semantic".to_string(),
-                operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class{source_class},reg1.class{middle_class},reg2.class{destination_class};encode:{PARAM_BANK_PREFIX_FPU}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{source_bank},{middle_bank},{xor}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3,{xor}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}61952;encode:{PARAM_FIELDS_10_7_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,{source_low},{middle_low},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{operation}"
-                ),
-                priority: priority as u16,
-                unstable_widen: false,
-                width_rank: 0,
+            selectors.push(ModeSelectorDescriptor{
+                owner:owner.clone(),mnemonic,shape_key:"register_register".to_string(),mode_key:"semantic".to_string(),
+                operand_plan:format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_RETIRED_FPU}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}"),
+                priority:0,unstable_widen:false,width_rank:0,
             });
         }
     }
+
     for (mnemonic, opcode) in AMMX_THREE_REGISTER_OPCODES {
         for (priority, (first_class, second_class, third_class)) in [0_u16, 4_u16]
             .into_iter()
@@ -3912,6 +3522,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
 
 pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
     vec![
+        DiagnosticDescriptor { code: DIAG_RETIRED_FPU.into(), message_template: "superseded FPU form is not supported on the current m68080 target".into() },
         DiagnosticDescriptor { code: DIAG_RETIRED_FSAVE.into(), message_template: "FSAVE is not supported on the current m68080 target".into() },
         DiagnosticDescriptor {
             code: DIAG_ADDIW_IMMEDIATE_RANGE.to_string(),

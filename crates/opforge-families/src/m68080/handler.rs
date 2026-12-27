@@ -7,8 +7,7 @@ use crate::families::m68k::state;
 use crate::families::m68k::{
     deferred_fpu_message_for_cpu, operand::ControlRegisterKind, parse_fpu_mnemonic,
     parse_m68010_mnemonic, parse_m68080_mnemonic, parse_mnemonic, validate_fpu_target_for_cpu,
-    EffectiveAddressKind, FpuMnemonicKind, M68010MnemonicKind, M68080MnemonicKind,
-    M68KFamilyHandler, MnemonicKind,
+    EffectiveAddressKind, M68010MnemonicKind, M68080MnemonicKind, M68KFamilyHandler, MnemonicKind,
 };
 use crate::m68020::M68020CpuHandler;
 use crate::m68040::M68040CpuHandler;
@@ -497,151 +496,6 @@ impl M68080CpuHandler {
         deferred_fpu_message_for_cpu(display_name, target_name, "m68080")
     }
 
-    fn banked_fpu_register_descriptor(name: &str) -> Option<(u16, u16)> {
-        if let Some(reg) = super::extended_fp_index(name) {
-            return Some((u16::from(reg / 8), u16::from(reg % 8)));
-        }
-        if let Some(reg) = M68KFamilyHandler::fpu_data_register_number(name) {
-            return Some((0, u16::from(reg)));
-        }
-        Self::e_register_descriptor(name)
-    }
-
-    fn banked_xor_bits(base: (u16, u16), destination: (u16, u16)) -> (u16, u16) {
-        let base_bits = ((base.0 & 0x3) << 3) | (base.1 & 0x7);
-        let destination_bits = ((destination.0 & 0x3) << 3) | (destination.1 & 0x7);
-        let xor_bits = base_bits ^ destination_bits;
-        (((xor_bits >> 3) & 0x3), xor_bits & 0x7)
-    }
-
-    fn remap_banked_fpu_source_operand(
-        operand: &Operand,
-        has_scalar_size: bool,
-    ) -> Option<(u16, Operand)> {
-        match operand {
-            Operand::FpuDataRegister { register, span } => {
-                if let Some((bank_bits, register_bits)) = Self::e_register_descriptor(register) {
-                    if has_scalar_size {
-                        return Some((
-                            bank_bits,
-                            Operand::DataRegister {
-                                register: format!("D{register_bits}"),
-                                span: *span,
-                            },
-                        ));
-                    }
-
-                    return Some((
-                        bank_bits,
-                        Operand::FpuDataRegister {
-                            register: format!("FP{register_bits}"),
-                            span: *span,
-                        },
-                    ));
-                }
-
-                if !has_scalar_size {
-                    let register_bits = M68KFamilyHandler::fpu_data_register_number(register)?;
-                    return Some((
-                        0,
-                        Operand::FpuDataRegister {
-                            register: format!("FP{register_bits}"),
-                            span: *span,
-                        },
-                    ));
-                }
-
-                None
-            }
-            _ => Some((0, operand.clone())),
-        }
-    }
-
-    fn encode_68080_banked_fpu_three_operand(
-        &self,
-        mnemonic: &str,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-        display_name: &str,
-        target_name: &str,
-    ) -> Option<EncodeResult<Vec<u8>>> {
-        let parsed = parse_fpu_mnemonic(mnemonic)?;
-        if !matches!(
-            parsed.kind,
-            FpuMnemonicKind::Fadd
-                | FpuMnemonicKind::Fcmp
-                | FpuMnemonicKind::Fdiv
-                | FpuMnemonicKind::Fmul
-                | FpuMnemonicKind::Frem
-                | FpuMnemonicKind::Fscale
-                | FpuMnemonicKind::Fsub
-        ) {
-            return None;
-        }
-
-        let [src, middle, dst] = operands else {
-            return None;
-        };
-
-        let Operand::FpuDataRegister {
-            register: middle_register,
-            span: middle_span,
-        } = middle
-        else {
-            return None;
-        };
-        let Operand::FpuDataRegister {
-            register: dst_register,
-            ..
-        } = dst
-        else {
-            return None;
-        };
-
-        let source_is_banked = matches!(
-            src,
-            Operand::FpuDataRegister { register, .. }
-                if M68KFamilyHandler::fpu_banked_data_register_number(register).is_some()
-        );
-        let middle_is_banked =
-            M68KFamilyHandler::fpu_banked_data_register_number(middle_register).is_some();
-        let dst_is_banked =
-            M68KFamilyHandler::fpu_banked_data_register_number(dst_register).is_some();
-        if !source_is_banked && !middle_is_banked && !dst_is_banked {
-            return None;
-        }
-
-        let middle_descriptor = Self::banked_fpu_register_descriptor(middle_register)?;
-        let dst_descriptor = Self::banked_fpu_register_descriptor(dst_register)?;
-        let (aa_bits, remapped_src) =
-            Self::remap_banked_fpu_source_operand(src, parsed.size.is_some())?;
-        let remapped_middle = Operand::FpuDataRegister {
-            register: format!("FP{}", middle_descriptor.1),
-            span: *middle_span,
-        };
-        let base_operands = [remapped_src, remapped_middle];
-        let (cc_bits, ccc_bits) = Self::banked_xor_bits(middle_descriptor, dst_descriptor);
-
-        Some(
-            match self
-                .fpu_core
-                .encode_supported_fpu_core_mnemonic(mnemonic, &base_operands, ctx)
-            {
-                Some(EncodeResult::Ok(bytes)) => {
-                    Self::with_bank_prefix(bytes, aa_bits, middle_descriptor.0, cc_bits, ccc_bits)
-                }
-                Some(EncodeResult::NotFound) => {
-                    self.deferred_fpu_message(display_name, target_name)
-                }
-                Some(EncodeResult::Error(message, span)) => EncodeResult::Error(
-                    Self::normalize_fpu_error_message(display_name, message),
-                    span,
-                ),
-                None => self.deferred_fpu_message(display_name, target_name),
-            },
-        )
-    }
-
     fn current_fpu_register_code(operand: &Operand) -> Option<u16> {
         let Operand::FpuDataRegister { register, .. } = operand else {
             return None;
@@ -649,8 +503,12 @@ impl M68080CpuHandler {
         if !register.to_ascii_uppercase().starts_with("FP") {
             return None;
         }
-        let (bank, low) = Self::banked_fpu_register_descriptor(register)?;
-        Some((bank << 3) | low)
+        let code = register
+            .to_ascii_uppercase()
+            .strip_prefix("FP")?
+            .parse::<u16>()
+            .ok()?;
+        (code < 32).then_some(code)
     }
 
     fn encode_current_fpu_ea(
@@ -898,112 +756,39 @@ impl M68080CpuHandler {
             return None;
         };
 
-        let fp_code = |operand: &Operand| match operand {
-            Operand::FpuDataRegister { register, .. } => {
-                let (bank, low) = Self::banked_fpu_register_descriptor(register)?;
-                Some((bank << 3) | low)
-            }
-            _ => None,
-        };
-        let middle_code = fp_code(middle)?;
-        let destination_code = fp_code(destination)?;
-        let banked_address = match source {
-            Operand::AddressIndirect { register, .. }
-            | Operand::AddressPostincrement { register, .. }
-            | Operand::AddressPredecrement { register, .. }
-            | Operand::AddressDisplacement { base: register, .. }
-            | Operand::AddressIndexed { base: register, .. } => {
-                matches!(Self::ammx_address_register_number(register), Some((1, _)))
-            }
-            _ => false,
-        };
-        // Preserve the BANK-prefixed spelling where it already uses E registers.
-        // FSQRT and B-based sources have no competing BANK form.
-        let legacy_e = operands.iter().any(|operand| matches!(operand, Operand::FpuDataRegister { register, .. } if register.starts_with('E')));
-        let canonical_high = operands.iter().any(|operand| matches!(operand, Operand::FpuDataRegister { register, .. } if super::extended_fp_index(register).is_some()));
-        if canonical_high && (legacy_e || banked_address) {
+        let Some(middle_code) = Self::current_fpu_register_code(middle) else {
             return Some(EncodeResult::error(
-                "high FP registers require the direct unbanked FPU format",
+                "current FPU arithmetic requires FP0-FP31",
             ));
-        }
-        if base != "FSQRT" && !banked_address && legacy_e {
-            return None;
-        }
-
+        };
+        let Some(destination_code) = Self::current_fpu_register_code(destination) else {
+            return Some(EncodeResult::error(
+                "current FPU arithmetic requires FP0-FP31",
+            ));
+        };
         let (register_flag, size, vea) = if suffix.is_empty() {
+            let Some(code) = Self::current_fpu_register_code(source) else {
+                return Some(EncodeResult::error(
+                    "unsized FPU arithmetic requires FP0-FP31",
+                ));
+            };
             (
                 1,
                 3,
                 EncodedAmmxVea {
-                    a_bit: if canonical_high {
-                        fp_code(source)? >> 4
-                    } else {
-                        0
-                    },
-                    ea_bits: if canonical_high {
-                        fp_code(source)? & 15
-                    } else {
-                        fp_code(source)?
-                    },
+                    a_bit: code >> 4,
+                    ea_bits: code & 15,
                     extension: Vec::new(),
                 },
             )
         } else {
             let &(_, size) = DIRECT_FPU_SIZES.iter().find(|&&(name, _)| name == suffix)?;
-            if canonical_high && size == 2 && matches!(source, Operand::DataRegister { .. }) {
-                return Some(EncodeResult::error(
-                    "double FPU operands require a memory or immediate source",
-                ));
-            }
-            let vea = match source {
-                Operand::Immediate { expr, .. } => {
-                    let value = match M68KFamilyHandler::eval_expr(expr, ctx) {
-                        Ok(value) => value,
-                        Err(err) => return Some(EncodeResult::error_with_span(err, source.span())),
-                    };
-                    let extension = match size {
-                        0 => match u32::try_from(value)
-                            .or_else(|_| i32::try_from(value).map(|v| v as u32))
-                        {
-                            Ok(value) => value.to_be_bytes().to_vec(),
-                            Err(_) => {
-                                return Some(EncodeResult::error_with_span(
-                                    "FPU long immediate out of 32-bit range",
-                                    source.span(),
-                                ))
-                            }
-                        },
-                        1 => (value as f32).to_be_bytes().to_vec(),
-                        2 => (value as f64).to_be_bytes().to_vec(),
-                        _ => unreachable!("the direct FPU size field has three valid values"),
-                    };
-                    EncodedAmmxVea {
-                        a_bit: 0,
-                        ea_bits: 0x3c,
-                        extension,
-                    }
-                }
-                Operand::FpuDataRegister { register, span }
-                    if legacy_e && fp_code(source)? >= 8 =>
-                {
-                    let data = Operand::DataRegister {
-                        register: register.clone(),
-                        span: *span,
-                    };
-                    match self.encode_ammx_vea(&data, "FPU source", ctx) {
-                        Ok(vea) => vea,
-                        Err(err) => return Some(err),
-                    }
-                }
-                _ => match self.encode_ammx_vea(source, "FPU source", ctx) {
-                    Ok(vea) => vea,
-                    Err(err) => return Some(err),
-                },
+            let vea = match self.encode_current_fpu_ea(source, size, false, ctx) {
+                Ok(vea) => vea,
+                Err(err) => return Some(err),
             };
             (0, size, vea)
         };
-
-        let middle_code = if base == "FSQRT" { 0 } else { middle_code };
         let mut bytes = Vec::with_capacity(4 + vea.extension.len());
         let second = ((middle_code & 15) << 12)
             | ((destination_code & 15) << 8)
@@ -1047,19 +832,15 @@ impl M68080CpuHandler {
             return result;
         }
 
-        if let Some(result) = self.encode_68080_banked_fpu_three_operand(
-            mnemonic,
-            operands,
-            ctx,
-            display_name,
-            target_name,
-        ) {
-            return result;
+        if super::superseded_fpu_form(display_name) {
+            return EncodeResult::error(
+                "superseded FPU form is not supported on the current m68080 target",
+            );
         }
-
         if operands.iter().any(|operand| {
             matches!(operand, Operand::FpuDataRegister { register, .. }
-                if M68KFamilyHandler::fpu_banked_data_register_number(register).is_some())
+            if M68KFamilyHandler::fpu_banked_data_register_number(register).is_some()
+                || super::extended_fp_index(register).is_some())
         }) {
             return self.deferred_fpu_message(display_name, target_name);
         }

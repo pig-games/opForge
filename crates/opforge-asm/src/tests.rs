@@ -5586,18 +5586,18 @@ fn m68k_fpu_mnemonics_fail_explicitly_when_fpu_is_disabled() {
 }
 
 #[test]
-fn m68080_fpu_defaults_to_integrated_target_and_encodes_legacy_surface() {
+fn m68080_fpu_defaults_to_integrated_target_and_encodes_current_surface_and_retained_operations() {
     let enabled_source = [
         ".cpu 68080",
         "    FNOP",
-        "    FMOVE FP0,FP1",
+        "    FLOAD.L D0,FP1",
         "    FMOVECR #11,FP0",
         "    FSIN FP0,FP1",
         "    FSINCOS FP0,.pair(FP1,FP2)",
         "    FETOX FP0,FP1",
     ];
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
-        .expect("68080 FPU legacy surface should assemble under plain .cpu 68080");
+        .expect("68080 FPU current surface should assemble under plain .cpu 68080");
     assert!(
         diagnostics.is_empty(),
         "unexpected diagnostics for 68080 FPU slice: {diagnostics:?}"
@@ -5606,7 +5606,7 @@ fn m68080_fpu_defaults_to_integrated_target_and_encodes_legacy_surface() {
     assert_eq!(
         bytes,
         vec![
-            0xF2, 0x80, 0x00, 0x00, 0xF2, 0x00, 0x00, 0x80, 0xF2, 0x00, 0x5C, 0x0B, 0xF2, 0x00,
+            0xF2, 0x80, 0x00, 0x00, 0xFC, 0x00, 0x10, 0x01, 0xF2, 0x00, 0x5C, 0x0B, 0xF2, 0x00,
             0x00, 0x8E, 0xF2, 0x00, 0x01, 0x31, 0xF2, 0x00, 0x00, 0x90,
         ]
     );
@@ -5641,21 +5641,16 @@ fn m68080_fpu_immediate_integer_literals_encode() {
     let source = [
         ".cpu 68080",
         ".fpu 68080",
-        "    FADD.D #1,FP0",
-        "    FMOVE.X #1,FP0",
+        "    FADD.D #1,FP0,FP0",
+        "    FLOAD.S #1,FP0",
     ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 FPU immediate literals should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 FPU immediate literals: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false).unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
-        bytes,
-        vec![
-            0xF2, 0x3C, 0x44, 0x22, 0x3F, 0x80, 0x00, 0x00, 0xF2, 0x3C, 0x44, 0x00, 0x3F, 0x80,
-            0x00, 0x00,
+        entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        [
+            0xfc, 0x3c, 0x00, 0x48, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0xfc, 0x3c, 0, 0x21, 0x3f, 0x80,
+            0, 0
         ]
     );
 }
@@ -5704,45 +5699,20 @@ fn m68080_fdbcc_long_counter_slice() {
 }
 
 #[test]
-fn m68080_fpu_explicit_immediate_literal_suffixes_encode() {
-    let source = [
-        ".cpu 68080",
-        ".fpu 68080",
+fn m68080_fpu_superseded_literal_forms_are_rejected() {
+    for line in [
         "    FADD.D #1.d,FP0",
         "    FMOVE.S #1.s,FP0",
-    ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 explicit FPU literal suffixes should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for explicit 68080 FPU literal suffixes: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xF2, 0x3C, 0x54, 0x22, 0x3F, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF2, 0x3C,
-            0x44, 0x00, 0x3F, 0x80, 0x00, 0x00,
-        ]
-    );
-}
-
-#[test]
-fn m68080_fpu_extended_immediate_literal_suffix_is_still_documented_gap() {
-    let source = [".cpu 68080", ".fpu 68080", "    FMOVE.X #1.x,FP0"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("assembly should complete with extended FPU literal diagnostics");
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diag| {
-            diag.contains(
-                "extended floating-point immediate literals are not yet implemented on m68080",
-            )
-        })
-        .unwrap_or_else(|| {
-            panic!("missing explicit m68080 .X literal gap diagnostic: {diagnostics:?}")
-        });
-    assert!(diagnostic.contains("m68080"), "{diagnostic}");
+        "    FMOVE.X #1.x,FP0",
+    ] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", ".fpu 68080", line], false)
+                .unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
+        );
+    }
 }
 
 #[test]
@@ -5794,7 +5764,7 @@ fn m68080_ammx_generic_immediate_vea_encodes() {
 }
 
 #[test]
-fn m68080_floadi_and_fstorei_encode_with_68080_only_gating() {
+fn m68080_floadi_and_fstorei_are_retired_with_classic_gating() {
     let enabled_source = [
         ".cpu 68080",
         ".fpu 68080",
@@ -5804,11 +5774,9 @@ fn m68080_floadi_and_fstorei_encode_with_68080_only_gating() {
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
         .expect("68080 FLOADI/FSTOREI should assemble");
     assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 FLOADI/FSTOREI: {diagnostics:?}"
+        entries.is_empty() && !diagnostics.is_empty(),
+        "{diagnostics:?}"
     );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xF2, 0x00, 0x54, 0x00, 0xF2, 0x01, 0x68, 0x80]);
 
     for source in [
         [".cpu 68020", ".fpu 68881", "    FLOADI.D D0,FP0"],
@@ -5833,24 +5801,24 @@ fn m68080_prm_direct_fpu_forms_encode() {
         ("    FSUB FP7,FP6,FP5", &[0xFC, 0x07, 0x65, 0xE9]),
         ("    FMUL.L D3,FP4,FP5", &[0xFC, 0x03, 0x45, 0x0B]),
         ("    FADD.S (A0),FP1,FP2", &[0xFC, 0x10, 0x12, 0x28]),
-        ("    FDIV.D (B3),FP6,E23", &[0xFD, 0x53, 0x6F, 0x4C]),
-        ("    FSQRT E23,E15,E16", &[0xFC, 0x5F, 0x08, 0xED]),
-        ("    FSQRT.L E7,FP2,FP3", &[0xFC, 0x0F, 0x03, 0x0D]),
-        ("    FSQRT.S E8,FP2,FP3", &[0xFD, 0x00, 0x03, 0x2D]),
-        ("    FSQRT.D E16,FP2,FP3", &[0xFD, 0x08, 0x03, 0x4D]),
+        ("    FDIV.D (A3),FP6,FP31", &[0xFC, 0x53, 0x6F, 0x4C]),
+        ("    FSQRT FP31,FP24", &[0xFD, 0x4F, 0x08, 0xED]),
+        ("    FSQRT.L D7,FP3", &[0xFC, 0x07, 0x03, 0x0D]),
+        ("    FSQRT.S D0,FP3", &[0xFC, 0x00, 0x03, 0x2D]),
+        ("    FSQRT.D (A0),FP3", &[0xFC, 0x10, 0x03, 0x4D]),
         (
-            "    FADD.L 16(B2),E8,E9",
-            &[0xFD, 0xEA, 0x01, 0x08, 0x00, 0x10],
+            "    FADD.L 16(A2),FP16,FP17",
+            &[0xFC, 0xEA, 0x01, 0x08, 0x00, 0x10],
         ),
         ("    FMUL.S (A4)+,FP3,FP2", &[0xFC, 0x1C, 0x32, 0x2B]),
-        ("    FSUB.D -(B4),FP7,FP0", &[0xFD, 0x24, 0x70, 0x49]),
+        ("    FSUB.D -(A4),FP7,FP0", &[0xFC, 0x24, 0x70, 0x49]),
         (
             "    FDIV.L 6(A3,D2.W),FP4,FP5",
             &[0xFC, 0x33, 0x45, 0x0C, 0x20, 0x06],
         ),
         (
-            "    FMUL.L -4(B4,A2.L),FP4,FP5",
-            &[0xFD, 0x34, 0x45, 0x0B, 0xA8, 0xFC],
+            "    FMUL.L -4(A4,A2.L),FP4,FP5",
+            &[0xFC, 0x34, 0x45, 0x0B, 0xA8, 0xFC],
         ),
         (
             "    FADD.S $1234.W,FP1,FP2",
@@ -5921,35 +5889,30 @@ fn m68080_prm_direct_fpu_forms_encode() {
 }
 
 #[test]
-fn m68080_banked_fpu_three_operand_forms_encode() {
-    let source = [
-        ".cpu 68080",
-        ".fpu 68080",
+fn m68080_banked_fpu_three_operand_forms_are_retired() {
+    for line in [
         "    FMUL.W E4,FP3,E5",
         "    FADD.W D0,E1,E2",
         "    FCMP.W E4,FP3,E5",
         "    FSCALE E4,FP3,E5",
         "    FREM E4,FP3,E5",
-    ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 banked three-operand FPU forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 banked three-operand FPU forms: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0x7D, 0x54, 0xF2, 0x04, 0x51, 0xA3, 0x77, 0x41, 0xF2, 0x00, 0x50, 0xA2, 0x7D, 0x54,
-            0xF2, 0x04, 0x51, 0xB8, 0x7D, 0x54, 0xF2, 0x00, 0x11, 0xA6, 0x7D, 0x54, 0xF2, 0x00,
-            0x11, 0xA5,
-        ]
-    );
+        "    FADD FP0,FP1",
+        "    FMOVE FP0,FP1",
+        "    FSQRT FP0,FP1,FP2",
+    ] {
+        for lockstep in [false, true] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
 }
 
 #[test]
-fn m68080_fmove_double_data_register_forms_encode_with_68080_only_gating() {
+fn m68080_fmove_double_data_register_forms_are_retired_with_classic_gating() {
     let enabled_source = [
         ".cpu 68080",
         ".fpu 68080",
@@ -5959,11 +5922,9 @@ fn m68080_fmove_double_data_register_forms_encode_with_68080_only_gating() {
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
         .expect("68080 FMOVE.D data-register forms should assemble");
     assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 FMOVE.D data-register forms: {diagnostics:?}"
+        entries.is_empty() && !diagnostics.is_empty(),
+        "{diagnostics:?}"
     );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xF2, 0x00, 0x54, 0x00, 0xF2, 0x01, 0x74, 0x80]);
 
     for source in [
         [".cpu 68020", ".fpu 68881", "    FMOVE.D D0,FP0"],
@@ -5984,21 +5945,15 @@ fn m68080_fmove_double_data_register_forms_encode_with_68080_only_gating() {
 }
 
 #[test]
-fn m68080_fmovem_surface_keeps_existing_encoding() {
-    let source = [
-        ".cpu 68080",
-        ".fpu 68080",
-        "    FMOVEM FP0/FP2,(A0)",
-        "    FMOVEM (A0)+,FP1/FP3",
-    ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 FMOVEM surface should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 FMOVEM surface: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xF2, 0x10, 0xF0, 0x05, 0xF2, 0x18, 0xD0, 0x0A]);
+fn m68080_fmovem_surface_is_retired() {
+    for line in ["    FMOVEM FP0/FP2,(A0)", "    FMOVEM (A0)+,FP1/FP3"] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], false).unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
+        );
+    }
 }
 
 #[test]
@@ -6040,7 +5995,7 @@ fn m68080_regression_slice_normalizes_new_diagnostics() {
 }
 
 #[test]
-fn m68080_fmoverz_and_fmoveurz_encode_with_68080_only_gating() {
+fn m68080_fmoverz_and_fmoveurz_are_retired_with_classic_gating() {
     let enabled_source = [
         ".cpu 68080",
         ".fpu 68080",
@@ -6050,11 +6005,9 @@ fn m68080_fmoverz_and_fmoveurz_encode_with_68080_only_gating() {
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
         .expect("68080 round-zero FPU moves should assemble");
     assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 round-zero FPU moves: {diagnostics:?}"
+        entries.is_empty() && !diagnostics.is_empty(),
+        "{diagnostics:?}"
     );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xF2, 0x00, 0x60, 0x01, 0xF2, 0x01, 0x70, 0x83]);
 
     for source in [
         [".cpu 68020", ".fpu 68881", "    FMOVERZ.L FP0,D0"],
@@ -8658,76 +8611,23 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 .insert("m68k.fpu_target".to_string(), 4);
             for (line_number, line, expected) in [
                 (291, "    FNOP", vec![0xF2, 0x80, 0x00, 0x00]),
-                (292, "    FMOVE FP0,FP1", vec![0xF2, 0x00, 0x00, 0x80]),
-                (293, "    FSIN FP0,FP1", vec![0xF2, 0x00, 0x00, 0x8E]),
-                (294, "    FMOVE.D D0,FP0", vec![0xF2, 0x00, 0x54, 0x00]),
-                (295, "    FMOVE.D FP1,D1", vec![0xF2, 0x01, 0x74, 0x80]),
-                (296, "    FLOADI.D D0,FP0", vec![0xF2, 0x00, 0x54, 0x00]),
-                (297, "    FSTOREI.X FP1,D1", vec![0xF2, 0x01, 0x68, 0x80]),
-                (298, "    FMOVERZ.L FP0,D0", vec![0xF2, 0x00, 0x60, 0x01]),
-                (351, "    FMOVECR #11,FP0", vec![0xF2, 0x00, 0x5C, 0x0B]),
+                (292, "    FLOAD.L D0,FP1", vec![0xfc, 0x00, 0x10, 0x01]),
+                (293, "    FSIN FP0,FP1", vec![0xf2, 0x00, 0x00, 0x8e]),
+                (294, "    FLOAD.D (A2)+,FP18", vec![0xfc, 0x9a, 0x20, 0x41]),
+                (295, "    FSTORE.D FP20,(A2)", vec![0xfc, 0x92, 0x40, 0x42]),
                 (
-                    352,
-                    "    FDBNE.L D0,$+6",
-                    vec![0xF2, 0x48, 0x00, 0x0E, 0x00, 0x03],
+                    296,
+                    "    FLOADM.D (A2)+,FP0,#31",
+                    vec![0xfc, 0x5a, 0x0f, 0x45],
                 ),
                 (
-                    390,
-                    "    FMUL.W E4,FP3,E5",
-                    vec![0x7D, 0x54, 0xF2, 0x04, 0x51, 0xA3],
+                    297,
+                    "    FSTOREM.D FP18,#2,(A2)+",
+                    vec![0xfc, 0x9a, 0x22, 0x46],
                 ),
-                (
-                    391,
-                    "    FADD.W D0,E1,E2",
-                    vec![0x77, 0x41, 0xF2, 0x00, 0x50, 0xA2],
-                ),
-                (
-                    392,
-                    "    FSCALE E4,FP3,E5",
-                    vec![0x7D, 0x54, 0xF2, 0x00, 0x11, 0xA6],
-                ),
-                (299, "    FMOVEURZ.B FP2,(A3)", vec![0xF2, 0x13, 0x79, 0x03]),
-                (
-                    300,
-                    "    FMOVEURZ.W FP1,(A2)+",
-                    vec![0xF2, 0x1A, 0x70, 0x83],
-                ),
-                (301, "    FMOVERZ.L FP7,-(A7)", vec![0xF2, 0x27, 0x63, 0x81]),
-                (
-                    302,
-                    "    FMOVERZ.L FP3,4(A4)",
-                    vec![0xF2, 0x2C, 0x61, 0x81, 0x00, 0x04],
-                ),
-                (
-                    303,
-                    "    FMOVEURZ.W FP1,4(A0,D1.W)",
-                    vec![0xF2, 0x30, 0x70, 0x83, 0x10, 0x04],
-                ),
-                (
-                    304,
-                    "    FMOVERZ.B FP2,4(A3,A1.L)",
-                    vec![0xF2, 0x33, 0x79, 0x01, 0x98, 0x04],
-                ),
-                (
-                    305,
-                    "    FMOVERZ.W FP4,($1234).W",
-                    vec![0xF2, 0x38, 0x72, 0x01, 0x12, 0x34],
-                ),
-                (
-                    306,
-                    "    FMOVEURZ.L FP5,($123456).L",
-                    vec![0xF2, 0x39, 0x62, 0x83, 0x00, 0x12, 0x34, 0x56],
-                ),
-                (
-                    307,
-                    "    FMOVERZ.L FP0,4.W(A0,D1.L*4)",
-                    vec![0xF2, 0x30, 0x60, 0x01, 0x1D, 0x20, 0x00, 0x04],
-                ),
-                (
-                    308,
-                    "    FMOVEURZ.W FP1,([A0,D1.L*4],8.W)",
-                    vec![0xF2, 0x30, 0x70, 0x83, 0x1D, 0x12, 0x00, 0x08],
-                ),
+                (298, "    FMUL FP8,FP16,FP24", vec![0xfc, 0xc8, 0x08, 0xeb]),
+                (351, "    FMOVECR #11,FP0", vec![0xf2, 0x00, 0x5c, 0x0b]),
+                (352, "    FDBNE.L D0,$+6", vec![0xf2, 0x48, 0, 0x0e, 0, 3]),
             ] {
                 assert_eq!(
                     asm.process(line, line_number, 0, 2),
@@ -8739,6 +8639,33 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     asm.bytes(),
                     expected.as_slice(),
                     "{name} package-only {line} bytes"
+                );
+            }
+            for (line_number, line) in [
+                (292, "    FMOVE FP0,FP1"),
+                (294, "    FMOVE.D D0,FP0"),
+                (295, "    FMOVE.D FP1,D1"),
+                (296, "    FLOADI.D D0,FP0"),
+                (297, "    FSTOREI.X FP1,D1"),
+                (298, "    FMOVERZ.L FP0,D0"),
+                (390, "    FMUL.W E4,FP3,E5"),
+                (391, "    FADD.W D0,E1,E2"),
+                (392, "    FSCALE E4,FP3,E5"),
+                (299, "    FMOVEURZ.B FP2,(A3)"),
+                (300, "    FMOVEURZ.W FP1,(A2)+"),
+                (301, "    FMOVERZ.L FP7,-(A7)"),
+                (302, "    FMOVERZ.L FP3,4(A4)"),
+                (303, "    FMOVEURZ.W FP1,4(A0,D1.W)"),
+                (304, "    FMOVERZ.B FP2,4(A3,A1.L)"),
+                (305, "    FMOVERZ.W FP4,($1234).W"),
+                (306, "    FMOVEURZ.L FP5,($123456).L"),
+                (307, "    FMOVERZ.L FP0,4.W(A0,D1.L*4)"),
+                (308, "    FMOVEURZ.W FP1,([A0,D1.L*4],8.W)"),
+            ] {
+                assert_eq!(
+                    asm.process(line, line_number, 0, 2),
+                    LineStatus::Error,
+                    "{name} retired current FPU form {line}"
                 );
             }
         } else {

@@ -4016,7 +4016,7 @@ fn m68080_integer_slice() {
         bytes,
         vec![
             0x70, 0x01, 0x06, 0xC0, 0x12, 0x34, 0x4E, 0x01, 0x01, 0x02, 0x0E, 0x80, 0x10, 0x10,
-            0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x20, 0xD1, 0x0E, 0x50, 0x41, 0x52, 0xF6, 0x11,
+            0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x24, 0x03, 0x0E, 0x50, 0x41, 0x52, 0xF6, 0x11,
             0x34, 0x3D, 0x11, 0x22, 0xAE, 0x43, 0xA3, 0x00, 0xA5, 0xD0,
         ]
     );
@@ -5120,6 +5120,33 @@ fn m68080_branch_extension_slice() {
         assert!(
             message.contains("extended-short displacement out of range"),
             "{message}"
+        );
+    }
+}
+
+#[test]
+fn m68080_current_move2_register_types_and_updates() {
+    // Current extension: B type/index, direction, fixed bit 10, banks, C type/index.
+    let cases: &[(&str, &[u8])] = &[
+        ("    MOVE2.W (A1),.pair(D2,D3)", &[0x0e, 0x51, 0x24, 0x03]),
+        ("    MOVE2.L (A2)+,.pair(A2,D1)", &[0x0e, 0x9a, 0xa4, 0x01]),
+        ("    MOVE2.W .pair(D3,A4),(A5)+", &[0x0e, 0x5d, 0x3c, 0x0c]),
+        // Predecrement encoding is defined; hardware behavior is undefined.
+        ("    MOVE2.L -(A1),.pair(A0,A7)", &[0x0e, 0xa1, 0x84, 0x0f]),
+    ];
+    let mut source = vec![".cpu 68080"];
+    source.extend(cases.iter().map(|(line, _)| *line));
+    let expected = cases
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
         );
     }
 }
@@ -8166,32 +8193,32 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (
                     415,
                     "    MOVE2.B (A1),.pair(D2,D3)",
-                    vec![0x0E, 0x11, 0x20, 0xD1],
+                    vec![0x0E, 0x11, 0x24, 0x03],
                 ),
                 (
                     416,
                     "    MOVE2.W (A1),.pair(D2,D3)",
-                    vec![0x0E, 0x51, 0x20, 0xD1],
+                    vec![0x0E, 0x51, 0x24, 0x03],
                 ),
                 (
                     417,
                     "    MOVE2.L (A1),.pair(D2,D3)",
-                    vec![0x0E, 0x91, 0x20, 0xD1],
+                    vec![0x0E, 0x91, 0x24, 0x03],
                 ),
                 (
                     418,
                     "    MOVE2.B .pair(D2,D3),(A1)",
-                    vec![0x0E, 0x11, 0x28, 0xD1],
+                    vec![0x0E, 0x11, 0x2C, 0x03],
                 ),
                 (
                     419,
                     "    MOVE2.W .pair(D2,D3),(A1)",
-                    vec![0x0E, 0x51, 0x28, 0xD1],
+                    vec![0x0E, 0x51, 0x2C, 0x03],
                 ),
                 (
                     420,
                     "    MOVE2.L .pair(D2,D3),(A1)",
-                    vec![0x0E, 0x91, 0x28, 0xD1],
+                    vec![0x0E, 0x91, 0x2C, 0x03],
                 ),
                 (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x07]),
                 (280, "    BRA.S+ $+130", vec![0x60, 0x01]),

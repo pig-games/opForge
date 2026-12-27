@@ -1993,7 +1993,7 @@ impl M68080CpuHandler {
         } else {
             (left_bits << 12)
                 | (u16::from(pair_to_ea) * MOVE2_STORE_BIT)
-                | (right_bits << 6)
+                | right_bits
                 | MOVE2_EXTENSION_OPCODE
         };
         Self::emit_word(&mut bytes, second_word);

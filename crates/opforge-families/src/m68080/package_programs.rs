@@ -2005,30 +2005,44 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     }
 
     for (mnemonic, opcode) in [
-        ("MOVE2.B", 0x0e10),
-        ("MOVE2.W", 0x0e50),
-        ("MOVE2.L", 0x0e90),
+        ("MOVE2.B", 0x0e00),
+        ("MOVE2.W", 0x0e40),
+        ("MOVE2.L", 0x0e80),
     ] {
         for (ea_operand, pair_operand, direction) in [(0, 1, 0), (1, 0, MOVE2_STORE_BIT)] {
-            let ea = format!("{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}{ea_operand}.class1");
-            let left =
-                format!("{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg0.class0");
-            let right =
-                format!("{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg1.class0");
-            let extension_base = (MOVE2_EXTENSION_OPCODE & !7) | direction;
-            let extension_low = MOVE2_EXTENSION_OPCODE & 7;
-            selectors.push(ModeSelectorDescriptor {
-                owner: owner.clone(),
-                mnemonic: mnemonic.to_string(),
-                shape_key: "direct_direct".to_string(),
-                mode_key: "semantic".to_string(),
-                operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{ea},{left},{right};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{opcode},{ea};encode:{PARAM_FIELDS_12_6_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{left},{right},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_low}"
+            for (prefix, mode) in [
+                (MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX, 0x10),
+                (MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX, 0x18),
+                (
+                    MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
+                    0x20,
                 ),
-                priority: 0,
-                unstable_widen: false,
-                width_rank: 0,
-            });
+            ] {
+                let ea = format!("{prefix}{ea_operand}.class1");
+                for left_class in [0_u16, 1] {
+                    for right_class in [0_u16, 1] {
+                        let left = format!("{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg0.class{left_class}");
+                        let right = format!("{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg1.class{right_class}");
+                        let extension_base = MOVE2_EXTENSION_OPCODE
+                            | direction
+                            | (left_class << 15)
+                            | (right_class << 3);
+                        let first = opcode | mode;
+                        selectors.push(ModeSelectorDescriptor {
+                            owner: owner.clone(),
+                            mnemonic: mnemonic.to_string(),
+                            shape_key: "direct_direct".to_string(),
+                            mode_key: "semantic".to_string(),
+                            operand_plan: format!(
+                                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{ea},{left},{right};encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first},{ea};encode:{PARAM_FIELDS_12_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{left},{right}"
+                            ),
+                            priority: 0,
+                            unstable_widen: false,
+                            width_rank: 0,
+                        });
+                    }
+                }
+            }
         }
     }
 

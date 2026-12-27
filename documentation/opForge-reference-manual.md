@@ -4167,9 +4167,9 @@ full-profile build.
 #### 68080 instruction forms
 
 For 68080 `MOVE2.B`, `MOVE2.W`, and `MOVE2.L` address-indirect transfers,
-use `(An)` and a data-register pair. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
-and emits `0E 51 20 D1`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits
-`0E 51 28 D1`. The two encodings follow the November 2026 PRM.
+use `(An)` and a pair of data or address registers. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
+and emits `0E 51 24 03`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits
+`0E 51 2C 03`. The extension word uses the current 68080 decoder. Predecrement behavior is undefined.
 
 The Core 12895 development decoder gives separate AMMX encodings for
 16-byte memory operations. **opForge** accepts the following spellings

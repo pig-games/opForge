@@ -278,15 +278,17 @@ const FPU_CONDITIONS: &[(&str, u32)] = &[
 ];
 
 pub const M68080_REGISTER_IDS: &[&str] = &[
-    "FP8", "FP9", "FP10", "FP11", "FP12", "FP13", "FP14", "FP15", "FP16", "FP17", "FP18", "FP19",
-    "FP20", "FP21", "FP22", "FP23", "FP24", "FP25", "FP26", "FP27", "FP28", "FP29", "FP30", "FP31",
-    "V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V13", "V14",
-    "V15", "V16", "V17", "V18", "V19", "V20", "V21", "V22", "V23", "V24", "V25", "V26", "V27",
-    "V28", "V29", "V30", "V31", "E0", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10",
-    "E11", "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23",
-    "B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "SFC", "DFC", "VBR", "CACR", "MSP", "ISP",
-    "TC", "ITT0", "ITT1", "DTT0", "DTT1", "MMUSR", "URP", "SRP", "PCR", "CCC", "IEP1", "IEP2",
-    "BPC", "BPW", "DCH", "DCM", "STR", "STC", "IEP3", "STH", "STB", "MWR",
+    "D8", "D9", "D10", "D11", "D12", "D13", "D14", "D15", "D16", "D17", "D18", "D19", "D20", "D21",
+    "D22", "D23", "D24", "D25", "D26", "D27", "D28", "D29", "D30", "D31", "FP8", "FP9", "FP10",
+    "FP11", "FP12", "FP13", "FP14", "FP15", "FP16", "FP17", "FP18", "FP19", "FP20", "FP21", "FP22",
+    "FP23", "FP24", "FP25", "FP26", "FP27", "FP28", "FP29", "FP30", "FP31", "V0", "V1", "V2", "V3",
+    "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V13", "V14", "V15", "V16", "V17",
+    "V18", "V19", "V20", "V21", "V22", "V23", "V24", "V25", "V26", "V27", "V28", "V29", "V30",
+    "V31", "E0", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13",
+    "E14", "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23", "B0", "B1", "B2", "B3",
+    "B4", "B5", "B6", "B7", "SFC", "DFC", "VBR", "CACR", "MSP", "ISP", "TC", "ITT0", "ITT1",
+    "DTT0", "DTT1", "MMUSR", "URP", "SRP", "PCR", "CCC", "IEP1", "IEP2", "BPC", "BPW", "DCH",
+    "DCM", "STR", "STC", "IEP3", "STH", "STB", "MWR",
 ];
 
 /// Convert CPU-owned AMMX register spelling to an opaque class/index pair.
@@ -301,6 +303,7 @@ pub fn compile_register_input(register: &str) -> Option<(u16, u16)> {
     let index = suffix.parse::<u16>().ok()?;
     match prefix.to_ascii_uppercase().as_str() {
         "D" if index <= 7 => Some((0, index)),
+        "D" if index < 32 => Some((4, index)),
         "A" if index <= 7 => Some((1, index)),
         "V" if index < 32 => Some((super::CURRENT_VECTOR_CLASS, index)),
         "E" if index <= 23 => Some((4, index + 8)),
@@ -325,6 +328,12 @@ pub fn register_encodings() -> Vec<RegisterEncodingDescriptor> {
             index,
         }))
         .collect::<Vec<_>>();
+    encodings.extend((8_u16..32).map(|index| RegisterEncodingDescriptor {
+        owner: owner.clone(),
+        id: format!("D{index}"),
+        class: 4,
+        index,
+    }));
     encodings.extend((8_u16..32).map(|index| RegisterEncodingDescriptor {
         owner: owner.clone(),
         id: format!("FP{index}"),
@@ -1113,6 +1122,11 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .iter()
             .flat_map(|mnemonic| [format!("{mnemonic}.B"), format!("{mnemonic}.W")]),
     );
+    mnemonics.extend(
+        super::CURRENT_MULTIPLE_OPCODES
+            .iter()
+            .map(|(name, _, _, _)| name.to_string()),
+    );
     mnemonics.extend(["FLOADM.D", "FSTOREM.D"].map(str::to_string));
     for base in ["FLOAD", "FSTORE"] {
         mnemonics.extend(
@@ -1240,6 +1254,11 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
             "TEX.B",
         ]
         .map(str::to_string),
+    );
+    forms.extend(
+        super::CURRENT_MULTIPLE_OPCODES
+            .iter()
+            .map(|(name, _, _, _)| name.to_string()),
     );
     forms.extend(["FLOADM.D", "FSTOREM.D"].map(str::to_string));
     for base in ["FLOAD", "FSTORE"] {
@@ -1632,6 +1651,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut selectors = brief_index::selectors(&owner);
     selectors.extend(current_vector::selectors(&owner));
+    selectors.extend(current_vector::multiple_selectors(&owner));
     selectors.extend(branches::selectors(&owner));
     selectors.extend(immediate_alu::selectors(&owner));
     selectors.extend(pc_relative::selectors());

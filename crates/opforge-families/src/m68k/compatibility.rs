@@ -9,7 +9,10 @@ use registry::family::AssemblerContext;
 use std::collections::HashSet;
 
 fn collect_name(name: &str, out: &mut HashSet<String>) {
-    if is_68080_data_bank_register(name) || is_68080_address_bank_register(name) {
+    if is_68080_data_bank_register(name)
+        || is_68080_address_bank_register(name)
+        || crate::m68080::extended_data_index(name).is_some()
+    {
         out.insert(name.to_ascii_uppercase());
     }
 }

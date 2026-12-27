@@ -5125,6 +5125,50 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_vector_and_data_multiple_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    VLOADM (A0)+,V0,#31", &[0xfe, 0x58, 0x0f, 0x03]),
+        ("    VSTOREM V31,#1,(A2)+", &[0xfe, 0x9a, 0xf1, 0x05]),
+        ("    DATALDM (A3)+,D16,#0", &[0xfe, 0x9b, 0x00, 0x02]),
+        ("    DATASTM D31,#31,(A1)+", &[0xfe, 0xd9, 0xff, 0x00]),
+        ("    DATASTM D8,#0,(A0)", &[0xfe, 0x10, 0x80, 0x00]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    VLOADM (A0)+,D0,#1",
+            "    DATASTM V0,#1,(A0)",
+            "    VSTOREM V1,#32,(A0)",
+            "    DATALDM (A0),D32,#0",
+            "    VLOADM (A0),V0,#-1",
+            "    DATASTM D0,D1,(A0)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+        let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+            &[".cpu 68020", "    DATASTM D8,#0,(A0)"],
+            lockstep,
+        )
+        .unwrap();
+        assert!(entries.is_empty() && !diagnostics.is_empty());
+    }
+}
+
+#[test]
 fn m68080_current_fpu_unary_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    FSQRT FP31,FP16", &[0xfd, 0x4f, 0x00, 0xed]),
@@ -5166,7 +5210,13 @@ fn m68080_current_fpu_unary_words() {
 
 #[test]
 fn m68080_current_behavioral_probes_build_hunk() {
-    for name in ["fp_transfer_roundtrip", "fp_mul_high", "fp_storem_wrap"] {
+    for name in [
+        "fp_transfer_roundtrip",
+        "fp_mul_high",
+        "fp_storem_wrap",
+        "vector_storem_wrap",
+        "data_stm_wrap",
+    ] {
         let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));
         let content = fs::read_to_string(&source).expect("behavioral source");
         let lines: Vec<_> = content.lines().collect();

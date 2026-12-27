@@ -14,6 +14,8 @@ result, launch, or timeout as a hardware pass.
 | `fp_transfer_roundtrip` | FP15/FP31 isolation; exact 64-bit bits; +8 postincrement; surrounding canaries |
 | `fp_mul_high` | FP8 × FP16 → FP24, 2 × 3 = 6; expected nonzero FPU flags; output and canaries |
 | `fp_storem_wrap` | Two 64-bit registers FP31 and FP0, in that order; pointer advance +16; surrounding canaries |
+| `vector_storem_wrap` | V31 and V0, independent values in both halves, +32 and canaries |
+| `data_stm_wrap` | D31 and D0, exact 32-bit values, +8 and canaries |
 
 Assemble each fixture with the exact candidate opForge, then transfer the resulting
 Hunk executable to a unique scratch directory. All fixtures declare their own

@@ -40,6 +40,11 @@ impl M68KFamilyHandler {
     }
 
     pub(super) fn parse_data_register(expr: &Expr) -> Option<(String, opcore::tokenizer::Span)> {
+        if let Expr::Register(name, span) = expr {
+            if crate::m68080::extended_data_index(name).is_some() {
+                return Some((name.to_ascii_uppercase(), *span));
+            }
+        }
         let (name, span) = Self::parse_register_name(expr)?;
         if is_data_register(&name) {
             Some((name, span))

@@ -128,6 +128,9 @@ impl M68080CpuHandler {
 
         if let Some(parsed) = parse_m68080_mnemonic(mnemonic) {
             match parsed.kind {
+                M68080MnemonicKind::CurrentMultiple => {
+                    return self.encode_current_multiple(mnemonic, operands, ctx);
+                }
                 M68080MnemonicKind::CurrentVectorThree => {
                     return self.encode_current_vector_three(mnemonic, operands, ctx)
                 }
@@ -999,13 +1002,7 @@ impl M68080CpuHandler {
     }
 
     fn e_register_descriptor(name: &str) -> Option<(u16, u16)> {
-        let upper = name.to_ascii_uppercase();
-        let suffix = upper.strip_prefix('E')?;
-        let reg = suffix.parse::<u8>().ok()?;
-        if reg > 23 {
-            return None;
-        }
-        Some((u16::from(reg / 8 + 1), u16::from(reg % 8)))
+        crate::m68080::extended_scalar_bank(name)
     }
 
     fn banked_data_register_descriptor(name: &str) -> Option<(u16, u16)> {
@@ -2838,7 +2835,7 @@ impl M68080CpuHandler {
             .or_else(|| register.strip_prefix('d'))
             .and_then(|suffix| suffix.parse::<u8>().ok())
         {
-            if value <= 7 {
+            if value < 32 {
                 return Some(value);
             }
         }
@@ -3480,6 +3477,78 @@ impl M68080CpuHandler {
 
     fn ammx_register_fields(code: u8) -> (u16, u16) {
         (u16::from((code >> 4) & 0x1), u16::from(code & 0x0F))
+    }
+
+    fn encode_current_multiple(
+        &self,
+        mnemonic: &str,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> EncodeResult<Vec<u8>> {
+        let Some(&(_, opcode, vector, store)) = super::CURRENT_MULTIPLE_OPCODES
+            .iter()
+            .find(|(name, _, _, _)| name.eq_ignore_ascii_case(mnemonic))
+        else {
+            return EncodeResult::error("multiple transfer accepts no size suffix");
+        };
+        let [first, second, third] = operands else {
+            return EncodeResult::error(
+                "multiple transfer requires memory EA, register and immediate repeat",
+            );
+        };
+        let (ea, register, count) = if store {
+            (third, first, second)
+        } else {
+            (first, second, third)
+        };
+        let code = if vector {
+            match register {
+                Operand::VectorRegister { register, .. } => register
+                    .strip_prefix('V')
+                    .and_then(|n| n.parse::<u8>().ok())
+                    .filter(|n| *n < 32),
+                _ => None,
+            }
+        } else {
+            match register {
+                Operand::DataRegister { register, .. } => {
+                    Self::ammx_data_register_name_code(register)
+                }
+                _ => None,
+            }
+        };
+        let Some(code) = code else {
+            return EncodeResult::error("multiple transfer has wrong register file");
+        };
+        let Operand::Immediate { expr, .. } = count else {
+            return EncodeResult::error("multiple transfer requires immediate repeat 0–31");
+        };
+        let count = match M68KFamilyHandler::eval_expr(expr, ctx) {
+            Ok(value) if (0..=31).contains(&value) => value as u16,
+            _ => return EncodeResult::error("repeat field must be 0–31 (1–32 registers)"),
+        };
+        if !matches!(ea,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if M68KFamilyHandler::address_register_number(register).is_some())
+        {
+            return EncodeResult::error(
+                "multiple transfer currently supports ordinary indirect memory operands",
+            );
+        }
+        let vea = match self.encode_ammx_vea(ea, "multiple transfer", ctx) {
+            Ok(vea) => vea,
+            Err(err) => return err,
+        };
+        let mut bytes = Vec::new();
+        Self::emit_apollo_two_word_instruction(
+            &mut bytes,
+            Self::APOLLO_AMMX_SELECTOR,
+            vea.a_bit,
+            u16::from(code >> 4),
+            count >> 4,
+            vea.ea_bits,
+            (u16::from(code & 15) << 12) | ((count & 15) << 8) | opcode,
+            &vea.extension,
+        );
+        EncodeResult::ok(bytes)
     }
 
     fn encode_current_vector_three(

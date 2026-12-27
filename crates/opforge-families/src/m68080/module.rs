@@ -30,7 +30,7 @@ fn ammx_data_register_name_code(register: &str) -> Option<u8> {
         .or_else(|| register.strip_prefix('d'))
         .and_then(|suffix| suffix.parse::<u8>().ok())
     {
-        if value <= 7 {
+        if value < 32 {
             return Some(value);
         }
     }
@@ -60,11 +60,7 @@ fn address_register_number(register: &str) -> Option<u8> {
 }
 
 fn e_register_descriptor(register: &str) -> Option<(u16, u16)> {
-    let value = register
-        .strip_prefix('E')
-        .or_else(|| register.strip_prefix('e'))
-        .and_then(|suffix| suffix.parse::<u8>().ok())?;
-    (value <= 23).then_some((u16::from(value / 8 + 1), u16::from(value % 8)))
+    crate::m68080::extended_scalar_bank(register)
 }
 
 fn banked_data_register_descriptor(register: &str) -> Option<(u16, u16)> {

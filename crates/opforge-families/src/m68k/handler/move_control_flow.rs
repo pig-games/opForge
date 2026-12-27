@@ -1240,13 +1240,7 @@ impl M68KFamilyHandler {
     }
 
     fn e_register_descriptor(name: &str) -> Option<(u16, u16)> {
-        let upper = name.to_ascii_uppercase();
-        let suffix = upper.strip_prefix('E')?;
-        let reg = suffix.parse::<u8>().ok()?;
-        if reg > 23 {
-            return None;
-        }
-        Some((u16::from(reg / 8 + 1), u16::from(reg % 8)))
+        crate::m68080::extended_scalar_bank(name)
     }
 
     fn move_sr_bank_prefix_size_bits(body_len: usize) -> Option<u16> {

@@ -36,6 +36,37 @@ pub(crate) fn extended_fp_index(name: &str) -> Option<u8> {
         .ok()?;
     (8..32).contains(&index).then_some(index)
 }
+pub(crate) fn extended_data_index(name: &str) -> Option<u8> {
+    let index = name
+        .to_ascii_uppercase()
+        .strip_prefix('D')?
+        .parse::<u8>()
+        .ok()?;
+    (8..32).contains(&index).then_some(index)
+}
+/// The extended scalar register bank shares E0–E23's historical identity.
+pub(crate) fn extended_scalar_bank(name: &str) -> Option<(u16, u16)> {
+    let index = if let Some(index) = extended_data_index(name) {
+        index
+    } else {
+        let index = name
+            .to_ascii_uppercase()
+            .strip_prefix('E')?
+            .parse::<u8>()
+            .ok()?;
+        if index > 23 {
+            return None;
+        }
+        index + 8
+    };
+    Some((u16::from(index / 8), u16::from(index % 8)))
+}
+const CURRENT_MULTIPLE_OPCODES: &[(&str, u16, bool, bool)] = &[
+    ("DATASTM", 0, false, true),
+    ("DATALDM", 2, false, false),
+    ("VLOADM", 3, true, false),
+    ("VSTOREM", 5, true, true),
+];
 pub(crate) const CURRENT_VECTOR_THREE_OPCODES: &[(&str, u16)] = &[
     ("VAND", 0x08),
     ("VOR", 0x09),

@@ -471,8 +471,8 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     selectors
 }
 
-const REPEAT_HIGH: &str = "value.m68080.fpu-repeat-high";
-const REPEAT_LOW: &str = "value.m68080.fpu-repeat-low";
+pub(super) const REPEAT_HIGH: &str = "value.m68080.repeat-high";
+pub(super) const REPEAT_LOW: &str = "value.m68080.repeat-low";
 
 pub(super) fn repeat_value_programs(
     owner: &ScopedOwner,

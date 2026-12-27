@@ -99,6 +99,20 @@ byte order, addend, symbol identity and PC bias, translated to GAS fixups
 and validated against the linker. Larger blocks also need a compiler
 length contract, clobber rules and relaxation tests before enabling them.
 
+### Apollo A6000 hardware check
+
+On 2026-12-27, four C probes built with Apollo GCC 6.5.0b, opForge-backed
+GAS and the original Apollo linker ran on a physical A6000. At both `-O0`
+and `-O2`, the scalar and combined probes stored 32 and returned 33. The
+combined probes also executed `PADD.B D0,D1,D2` and verified independent
+byte wraparound in the low 32 bits. All four exited with code 0 and
+returned the expected bytes. The exact FPGA build was not recorded.
+
+See “A6000 hardware results” in `gas/README.opforge` in the companion
+binutils checkout for the AmigaCtl job IDs and output words. These runs
+exercise the instruction fragment API separately from the desktop
+[Hunk link test](../crates/opforge-ffi/tests/fixtures/desktop/caller.c).
+
 ## Feature-parity checklist
 
 The baseline is the public [Rust facade](../crates/opforge-lib/src/lib.rs)

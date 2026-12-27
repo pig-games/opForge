@@ -1476,6 +1476,9 @@ impl M68080CpuHandler {
                     extension: Vec::new(),
                 });
             }
+            if !destination {
+                return self.current_memory_ea(operand, false, ctx);
+            }
             if !matches!(operand,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if M68KFamilyHandler::address_register_number(register).is_some())
             {
                 return Err(EncodeResult::error(if destination {
@@ -2535,13 +2538,7 @@ impl M68080CpuHandler {
             Ok(value) if (0..=31).contains(&value) => value as u16,
             _ => return EncodeResult::error("repeat field must be 0–31 (1–32 registers)"),
         };
-        if !matches!(ea,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if M68KFamilyHandler::address_register_number(register).is_some())
-        {
-            return EncodeResult::error(
-                "multiple transfer currently supports ordinary indirect memory operands",
-            );
-        }
-        let vea = match self.encode_ammx_vea(ea, "multiple transfer", ctx) {
+        let vea = match self.current_memory_ea(ea, store, ctx) {
             Ok(vea) => vea,
             Err(err) => return err,
         };
@@ -2570,6 +2567,33 @@ impl M68080CpuHandler {
         }
     }
 
+    fn current_memory_ea(
+        &self,
+        operand: &Operand,
+        store: bool,
+        ctx: &dyn AssemblerContext,
+    ) -> Result<EncodedAmmxVea, EncodeResult<Vec<u8>>> {
+        let allowed = match operand {
+            Operand::AddressIndirect { register, .. }
+            | Operand::AddressPostincrement { register, .. }
+            | Operand::AddressPredecrement { register, .. } => {
+                M68KFamilyHandler::address_register_number(register).is_some()
+            }
+            Operand::AddressDisplacement { base, .. } | Operand::AddressIndexed { base, .. } => {
+                M68KFamilyHandler::address_register_number(base).is_some()
+            }
+            Operand::PcDisplacement { .. } | Operand::PcIndexed { .. } => !store,
+            Operand::Absolute { .. } => true,
+            _ => false,
+        };
+        if !allowed {
+            return Err(EncodeResult::error(
+                "current instruction requires a supported memory effective address",
+            ));
+        }
+        self.encode_ammx_vea(operand, "current memory", ctx)
+    }
+
     fn current_vector_source(
         &self,
         source: &Operand,
@@ -2588,13 +2612,7 @@ impl M68080CpuHandler {
         } else if matches!(source, Operand::DataRegister { .. }) {
             return self.encode_ammx_vea(source, "scalar source", ctx);
         }
-        if matches!(source,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if M68KFamilyHandler::address_register_number(register).is_some())
-        {
-            return self.encode_ammx_vea(source, "source", ctx);
-        }
-        Err(EncodeResult::error(
-            "current instruction requires a correctly typed register or supported memory EA",
-        ))
+        self.current_memory_ea(source, false, ctx)
     }
 
     fn encode_current_vector_unary(
@@ -2615,9 +2633,32 @@ impl M68080CpuHandler {
         let Some(d) = Self::current_vector_code(dest) else {
             return EncodeResult::error("destination requires V0-V31");
         };
-        let vea = match self.current_vector_source(source, scalar, ctx) {
-            Ok(vea) => vea,
-            Err(err) => return err,
+        let vea = if scalar && matches!(source, Operand::Immediate { .. }) {
+            use crate::families::m68k::OperationSize;
+            let size = match subop {
+                4 => OperationSize::Byte,
+                12 => OperationSize::Word,
+                8 => OperationSize::Long,
+                _ => unreachable!(),
+            };
+            let ea = match self
+                .base
+                .family()
+                .encode_effective_address(source, Some(size), ctx)
+            {
+                Ok(ea) => ea,
+                Err(err) => return err,
+            };
+            EncodedAmmxVea {
+                a_bit: 0,
+                ea_bits: ea.bits,
+                extension: ea.extension,
+            }
+        } else {
+            match self.current_vector_source(source, scalar, ctx) {
+                Ok(vea) => vea,
+                Err(err) => return err,
+            }
         };
         let (d_high, d_low) = Self::ammx_register_fields(d);
         let mut bytes = Vec::new();
@@ -2665,13 +2706,7 @@ impl M68080CpuHandler {
         let Some(d) = d else {
             return EncodeResult::error("wrong register file for store operand");
         };
-        if !matches!(dest,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if M68KFamilyHandler::address_register_number(register).is_some())
-        {
-            return EncodeResult::error(
-                "current vector store requires a supported memory destination",
-            );
-        }
-        let vea = match self.encode_ammx_vea(dest, "destination", ctx) {
+        let vea = match self.current_memory_ea(dest, true, ctx) {
             Ok(vea) => vea,
             Err(err) => return err,
         };

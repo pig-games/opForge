@@ -36,8 +36,8 @@ use crate::families::m68k::package_programs::{FIXUP_PC_BYTE, FIXUP_PC_WORD};
 const PARAM_DIRECT_FPU_REGISTER_FIRST: &str = "enc.m68080.direct-fpu-register-first";
 const PARAM_DIRECT_FPU_FIRST: &str = "enc.m68080.direct-fpu-first";
 const PARAM_DIRECT_FPU_SECOND: &str = "enc.m68080.direct-fpu-second";
-const PARAM_DIRECT_FPU_PC_INDEX: &str = "enc.m68080.direct-fpu-pc-index";
-const FIXUP_DIRECT_FPU_DISPLACEMENT: &str = "fix.m68080.direct-fpu-displacement";
+pub(super) const PARAM_DIRECT_FPU_PC_INDEX: &str = "enc.m68080.direct-fpu-pc-index";
+pub(super) const FIXUP_DIRECT_FPU_DISPLACEMENT: &str = "fix.m68080.direct-fpu-displacement";
 
 pub(super) fn semantic_programs(
     owner: &ScopedOwner,
@@ -327,7 +327,8 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 format!(",{register}")
             };
             if unary {
-                for source_class in [crate::m68080::CURRENT_FP_CLASS] {
+                {
+                    let source_class = crate::m68080::CURRENT_FP_CLASS;
                     let source = format!("reg0.class{source_class}");
                     let source_low =
                         format!("{source}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
@@ -505,7 +506,8 @@ fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         ("FLOADM.D", 0x45, "direct_register_immediate", 0, 1, 2),
         ("FSTOREM.D", 0x46, "register_immediate_direct", 2, 0, 1),
     ] {
-        for class in [crate::m68080::CURRENT_FP_CLASS] {
+        {
+            let class = crate::m68080::CURRENT_FP_CLASS;
             let register = format!("reg{fp}.class{class}");
             let high = format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
             let low = format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");

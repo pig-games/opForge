@@ -4784,6 +4784,64 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
+    let cases: &[(&str, &[u8])] = &[
+        (
+            "    VMOVE16 $1234.W,V17",
+            &[0x0e, 0xf8, 0x54, 0x81, 0x12, 0x34],
+        ),
+        ("    VMOVE16 4(A2),(A3)+", &[0x0e, 0xea, 0x54, 0x1b, 0, 4]),
+        (
+            "    VMOVE16C 6(A0,D1.W),V31,D16",
+            &[0x04, 0xf0, 0x84, 0xc7, 0x10, 6],
+        ),
+        ("    VAND 4(A2),V1,V2", &[0xfe, 0x2a, 0x12, 0x08, 0, 4]),
+        (
+            "    STOREMASK V3,D17,4(A2)",
+            &[0xfe, 0x6a, 0x31, 0x04, 0, 4],
+        ),
+        (
+            "    VLOADM $1234.W,V16,#31",
+            &[0xfe, 0xf8, 0x0f, 0x03, 0x12, 0x34],
+        ),
+        ("    DATALDM 4(A2),D31,#2", &[0xfe, 0xaa, 0xf2, 0x02, 0, 4]),
+        ("    SPLATB #$ff,V31", &[0xfe, 0x7c, 0x4f, 0x01, 0, 0xff]),
+        ("    SPLATB #-1,V0", &[0xfe, 0x3c, 0x40, 0x01, 0, 0xff]),
+        ("    SPLATW #-1,V0", &[0xfe, 0x3c, 0xc0, 0x01, 0xff, 0xff]),
+        (
+            "    SPLATL #$12345678,V0",
+            &[0xfe, 0x3c, 0x80, 0x01, 0x12, 0x34, 0x56, 0x78],
+        ),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    SPLATB #256,V0",
+            "    SPLATW #65536,V0",
+            "    VAND #1,V0,V1",
+            "    VMOVE16 V1,4(A0)",
+            "    VSTOREM V0,#0,4(PC)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn m68080_current_vector_pair_mask_splat_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    BSEL V31,V16,V8", &[0xff, 0x8f, 0x08, 0x0d]),

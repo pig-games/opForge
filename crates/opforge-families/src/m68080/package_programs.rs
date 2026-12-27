@@ -1641,6 +1641,7 @@ pub fn legacy_rejection_mode_selectors(cpu_id: &str) -> Vec<ModeSelectorDescript
 pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::repeat_value_programs(&owner)?;
+    programs.push(current_vector::splat_byte_value(&owner)?);
     programs.extend([
         branches::alignment(&owner)?,
         ValueProgramDescriptor {

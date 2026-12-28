@@ -17,7 +17,7 @@ PROBES = (
     "vector_storem_wrap", "data_stm_wrap", "move2_banked",
     "long_arithmetic_single", "long_arithmetic_pairs",
     "texture_banked", "clear_blocks", "mac_accumulators",
-    "vmove_masks", "vector_pair_lanes", "fp_data_banks",
+    "vmove_masks", "vector_pair_lanes", "fp_data_banks", "fp_pc_base",
 )
 
 

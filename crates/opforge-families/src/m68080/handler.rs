@@ -4,10 +4,11 @@
 //! Motorola 68080 CPU handler implementation.
 
 use crate::families::m68k::{
-    deferred_fpu_message_for_cpu, operand::ControlRegisterKind, parse_fpu_mnemonic,
-    parse_m68010_mnemonic, parse_m68080_mnemonic, parse_mnemonic, validate_fpu_target_for_cpu,
-    EffectiveAddressKind, M68010MnemonicKind, M68080MnemonicKind, M68KFamilyHandler, MnemonicKind,
-    OperationSize,
+    deferred_fpu_message_for_cpu,
+    operand::{ControlRegisterKind, FullExtensionBase},
+    parse_fpu_mnemonic, parse_m68010_mnemonic, parse_m68080_mnemonic, parse_mnemonic,
+    validate_fpu_target_for_cpu, EffectiveAddressKind, M68010MnemonicKind, M68080MnemonicKind,
+    M68KFamilyHandler, MnemonicKind, OperationSize,
 };
 use crate::m68020::M68020CpuHandler;
 use crate::m68040::M68040CpuHandler;
@@ -433,6 +434,10 @@ impl M68080CpuHandler {
                 Operand::Immediate { .. }
                     | Operand::PcDisplacement { .. }
                     | Operand::PcIndexed { .. }
+                    | Operand::FullExtension {
+                        base: FullExtensionBase::Pc,
+                        ..
+                    }
             )
         {
             return Err(EncodeResult::error(
@@ -864,6 +869,17 @@ impl M68080CpuHandler {
                 )
             }
         };
+        if matches!(
+            source,
+            Operand::FullExtension {
+                memory_indirection: Some(_),
+                ..
+            }
+        ) {
+            return EncodeResult::error(
+                "current instruction does not support memory-indirect effective addresses",
+            );
+        }
         let accumulator = |operand: &Operand| match operand {
             Operand::ControlRegister {
                 register: ControlRegisterKind::Acc0,
@@ -961,6 +977,17 @@ impl M68080CpuHandler {
         let [destination] = operands else {
             return EncodeResult::error("CLR8/CLR16 require one memory destination");
         };
+        if matches!(
+            destination,
+            Operand::FullExtension {
+                memory_indirection: Some(_),
+                ..
+            }
+        ) {
+            return EncodeResult::error(
+                "current instruction does not support memory-indirect effective addresses",
+            );
+        }
         let ea = match self
             .base
             .family()
@@ -1562,6 +1589,17 @@ impl M68080CpuHandler {
             selector,
             memory_only,
         } = form;
+        if matches!(
+            ea_operand,
+            Operand::FullExtension {
+                memory_indirection: Some(_),
+                ..
+            }
+        ) {
+            return EncodeResult::error(
+                "current instruction does not support memory-indirect effective addresses",
+            );
+        }
         let (ea_bank, ea_bits, extension) = if let Some((bank, low)) =
             Self::current_scalar_fields(ea_operand)
         {
@@ -2237,6 +2275,11 @@ impl M68080CpuHandler {
                 M68KFamilyHandler::address_register_number(base).is_some()
             }
             Operand::PcDisplacement { .. } | Operand::PcIndexed { .. } => !store,
+            Operand::FullExtension {
+                base,
+                memory_indirection: None,
+                ..
+            } => !store || !matches!(base, FullExtensionBase::Pc),
             Operand::Absolute { .. } => true,
             _ => false,
         };
@@ -2499,6 +2542,7 @@ impl M68080CpuHandler {
             }
             Operand::PcDisplacement { .. }
             | Operand::PcIndexed { .. }
+            | Operand::FullExtension { memory_indirection: None, .. }
             | Operand::Absolute { .. } => {
                 self.encode_ammx_m68k_vea_operand(operand, 0, context, ctx)
             }

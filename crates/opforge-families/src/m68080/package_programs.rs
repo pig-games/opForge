@@ -436,6 +436,7 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
     programs.push(current_mac::program(&owner)?);
     programs.push(current_fpu_control::program(&owner)?);
     programs.extend(current_vector::vector_word_programs(&owner)?);
+    programs.extend(current_vector::full_extension_programs(&owner)?);
     programs.push(branches::program(&owner)?);
     programs.extend(pc_relative::programs(&owner)?);
     for bits in [0, 0x800, 0x8000, 0x8800] {

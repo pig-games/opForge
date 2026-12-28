@@ -2334,6 +2334,8 @@ recordReady
 	beq.w callRegisterChoice
 	cmpi.b #package.PROJECTION_CALL_VALUE, d0
 	beq.w callScalarValue
+	cmpi.b #package.PROJECTION_TUPLE_MEMBER, d0
+	beq.w tupleMemberShape
 	bra.w bad
 expressionValue
 	move.w package.ScalarProjection.Flags(a4), d0
@@ -2395,6 +2397,12 @@ memberShape
 	bra.w valueReady
 wrappedRegister
 	bsr.w projectionWrappedRegister
+	bra.w valueReady
+tupleMemberShape
+	bsr.w tupleProjectionSpan
+	bne.w valueReady
+	bsr.w memberBase
+	moveq #0, d3
 	bra.w valueReady
 tupleItem
 	bsr.w projectionTupleItem
@@ -2691,6 +2699,8 @@ inputReady
 	beq.w scalarTarget
 	cmpi.b #PROJECTION_TARGET_MEMBER, package.Projection.Kind(a4)
 	beq.w memberTarget
+	cmpi.b #package.PROJECTION_TUPLE_MEMBER, package.Projection.Kind(a4)
+	beq.w tupleMemberTarget
 	cmpi.b #12, package.Projection.Kind(a4)
 	bne.w bad
 	bsr.w operandSpan
@@ -2698,6 +2708,12 @@ inputReady
 	bne.w bad
 	bsr.w tupleProjectionSpan
 	tst.l d0
+	bne.w bad
+	bra.w targetSpanReady
+tupleMemberTarget
+	bsr.w tupleProjectionSpan
+	bne.w bad
+	bsr.w memberBase
 	bne.w bad
 	bra.w targetSpanReady
 memberTarget
@@ -2725,6 +2741,23 @@ targetSpanReady
 	bsr.w projectionTupleItem
 	bra.w valueProjected
 scalarValue
+	cmpi.b #package.PROJECTION_TUPLE_MEMBER, package.Projection.Kind(a4)
+	bne.w ordinaryScalar
+	bsr.w evaluateScalar
+	tst.l d0
+	bne.w valueProjected
+	cmpa.l a1, a0
+	bne.w badTupleMember
+	move.l d1, d3
+	tst.l d2
+	beq.w valueProjected
+	move.w #1, Unresolved
+	moveq #0, d0
+	bra.w valueProjected
+badTupleMember
+	moveq #1, d0
+	bra.w valueProjected
+ordinaryScalar
 	cmpi.b #PROJECTION_TARGET_MEMBER, package.Projection.Kind(a4)
 	bne.w expressionValue
 	bsr.w projectionMember

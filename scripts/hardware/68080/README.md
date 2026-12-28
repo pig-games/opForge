@@ -25,6 +25,7 @@ result, launch, or timeout as a hardware pass.
 | `vmove_masks` | COUNT=0 and saturation at 16, distinct low/high count register selectors, unaligned accesses, full postincrement, preserved CCR, byte/word transparency, independent MSB-first store mask, scaled source with omitted zero displacement and canaries |
 | `vector_pair_lanes` | MERGEB/W/L interleave B before EA, V30:V31 output, UNPACKBUSW unsigned widening, PACKUSWB signed-word saturation and D-before-B byte order |
 | `fp_data_banks` | Diagnostic raw-word probe: distinguish D1, D9, D17 and D25 inputs to FLOAD.L and a banked FMUL.L; five independent IEEE-754 results |
+| `fp_pc_base` | Diagnostic raw-word probe: paired brief/full FLOAD.L PC-indexed instructions, format-word-relative base, guard values and single-word LEA control |
 
 The VMOVE16C probe deliberately uses distinct D3/D17 and D16/D8 counts.
 The current decoder labels a five-bit count-register field, whereas a
@@ -32,7 +33,7 @@ generated PRM description places the high register bit below the low four.
 The D0-only example cannot distinguish these interpretations; this probe
 can, and the encoding remains subject to real-core validation.
 
-The last probe, fp_data_banks, explicitly tests whether the candidate high-D
+The fp_data_banks probe explicitly tests whether the candidate high-D
 EA fields select their intended data registers. The public Core 12991 FPU
 format documentation reports D0-D7 only. The decoder field pattern does not
 by itself settle this difference. The raw words are intentional: the
@@ -41,6 +42,13 @@ evidence for the encodings tested; a failure is a characterization result,
 not evidence of an assembler defect. A mismatch receipt includes the five
 raw 64-bit results in hexadecimal. Do not enable these source forms from
 this probe alone without verifying the actual hardware result.
+
+The fp_pc_base raw words independently select the PC-relative EA format
+word, after both current FPU opcode words. The adjacent word canaries mean
+a PC bias of two bytes reads a different 32-bit value. The receipt exposes
+both raw results even on mismatch. This is a core characterization probe,
+not yet a claim about latest-core behavior or the assembler's symbolic
+PC-relative fixup. The ordinary LEA control is not proof of the FPU rule.
 
 Assemble each fixture with the exact candidate opForge, then transfer the resulting
 Hunk executable to a unique scratch directory. All fixtures declare their own

@@ -4186,7 +4186,7 @@ The current 68080 provides `VMOVE8` and `VMOVE16`, and the 16-byte
 masked variants `VMOVE16.BM`, `VMOVE16.WM`, `VMOVE16C`,
 `VMOVE16C.BM`, and `VMOVE16C.WM`. Use source, destination, and (for
 counted forms) the final D0–D31 count register. Sources may be V registers, ordinary indirect, postincrement or
-predecrement memory, displacement, scaled brief indexed with an explicit or omitted zero displacement,
+predecrement memory, displacement, scaled brief or full-extension indexed,
 PC-relative or explicit absolute addresses. Destinations are V registers, `(An)`,
 `(An)+`, or `-(An)`. Memory-indirect and 128-bit immediate operands
 are not accepted. Mask suffixes skip zero bytes or transparent
@@ -4202,6 +4202,14 @@ are not accepted. Mask suffixes skip zero bytes or transparent
 
 Classic `MOVE16` remains distinct from the current AMMX operation. The
 current decoder does not require source or destination data alignment.
+
+For indexed memory operands that accept full extensions, use an explicit
+`.W` or `.L` displacement, for example `4.W(A2,D1.W*2)` or
+`6.L(A0,D1.W*4)`. Three-slot syntax allows omitted components:
+`(,A2,D1.W*2)` omits the displacement, `(4.W,,D1.L*2)` suppresses
+the base, and `(4.W,A2,)` suppresses the index. Do not suppress both
+base and index. These forms do not add memory-indirect addressing or
+relax the VMOVE destination restrictions.
 
 `MOVEH D3,(A1)+` stores the high word of `D3` and emits `0E 59 38 13`.
 `MOVEH` uses word size without a suffix. The package supports both directions
@@ -4281,8 +4289,8 @@ Use `FLOAD.S (A0)+,FP16` or `FSTORE.D FP20,(A2)` for transfers.
 and register numbering wraps modulo 32. Each register transfers eight
 bytes. Current scalar EA encoding accepts ordinary address modes and
 D0–D7 for `.L` or `.S`. Round-zero store modes and extended data-register EA operands are not
-accepted. Ordinary displacement and scaled brief indexed address forms
-are supported.
+accepted. Ordinary displacement, scaled brief indexed, and non-indirect
+full-extension indexed address forms are supported for scalar memory operands.
 
 Use `FMOVE.L` with `FPCR`, `FPSR` or `FPIAR` for control-register
 transfers, for example `FMOVE.L FPSR,D0`. These control registers are

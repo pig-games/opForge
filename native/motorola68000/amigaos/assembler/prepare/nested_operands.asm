@@ -21,6 +21,7 @@ RAW_NUMBER = 2
 RAW_STRING = 3
 RAW_COMMA = 4
 RAW_MEMBER = 7
+RAW_PLACEHOLDER = abi.PRVM_TOKEN_KIND_OPERATOR; lexical question mark
 RAW_BRACKET_OPEN = 10
 RAW_BRACKET_CLOSE = 11
 RAW_BRACE_OPEN = 12
@@ -391,7 +392,18 @@ next
 	bsr.w rawSpan
 	bne.w bad
 	cmpa.l a0, a6
-	beq.w bad
+	bne.w slotReady
+	; Only raw three-slot tuples can carry omitted placeholders. A
+	; call or ordinary two-element tuple still requires real children.
+	tst.l d7
+	bne.w bad
+	tst.l d2
+	beq.w omittedSlot
+	cmpi.l #3, d2
+	bne.w bad
+omittedSlot
+	movea.w #-1, a4
+slotReady
 	cmp.l d6, d4
 	bne.w childReady
 	movea.l a0, a3
@@ -414,6 +426,11 @@ childReady
 	blo.w bad
 	cmpi.l #3, d4
 	bhi.w bad
+	move.l a4, d0
+	beq.w requiredArity
+	cmpi.l #3, d4
+	bne.w bad
+requiredArity
 	tst.l d2
 	beq.w selected
 	cmp.l d2, d4
@@ -494,6 +511,16 @@ node	.block
 	bhi.w bad
 	cmpa.l a1, a0
 	bhs.w bad
+	cmpi.b #RAW_PLACEHOLDER, (a0)
+	bne.w maybeTuple
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #1, d0
+	bne.w maybeTuple
+	moveq #1, d6
+	bsr.w copy
+	bra.w done
+maybeTuple
 	cmpi.b #RAW_PAREN_OPEN, (a0)
 	bne.w suffixes
 	bsr.w tupleProduct
@@ -667,24 +694,45 @@ done
 ; A0=first child,A1=exact wrapper end. Match the opening's close token D2.
 children	.block
 	movem.l d2-d4/d7/a1/a5-a6, -(sp)
+	moveq #0, d4  ; number of already admitted tuple children
 	moveq #RAW_PAREN_CLOSE, d3
 	cmpi.b #RAW_BRACKET_OPEN, d2
 	bne.w next
 	moveq #RAW_BRACKET_CLOSE, d3
 next
-	move.l d7, -(sp)
+	movem.l d4/d7, -(sp)
 	moveq #0, d7
 	bsr.w span
-	move.l (sp)+, d7
+	movem.l (sp)+, d4/d7
 	tst.l d0
 	bne.w bad
 	cmpa.l a0, a6
-	beq.w bad
+	beq.w emptyChild
 	movea.l a1, a5
 	movea.l a6, a1
 	bsr.w node
 	movea.l a5, a1
 	bne.w done
+	bra.w childReady
+emptyChild
+	; Omitted slots are explicit placeholder leaves in prepared tuples.
+	; A completely empty wrapper is not a tuple.
+	cmpi.b #RAW_PAREN_CLOSE, d3
+	bne.w bad
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #RAW_COMMA, (a0)
+	beq.w emitPlaceholder
+	cmp.b (a0), d3
+	bne.w bad
+	tst.l d4
+	beq.w bad
+emitPlaceholder
+	moveq #RAW_PLACEHOLDER, d2
+	bsr.w put
+	bne.w done
+childReady
+	addq.l #1, d4
 	cmpa.l a1, a0
 	bhs.w bad
 	moveq #0, d2

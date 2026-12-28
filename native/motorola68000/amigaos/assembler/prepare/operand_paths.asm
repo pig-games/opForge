@@ -28,6 +28,7 @@ ADDITIVE_LEFT = package.PATH_ADDITIVE_LEFT
 ADDITIVE_RIGHT = package.PATH_ADDITIVE_RIGHT
 SIGNED_WORD = package.PATH_SIGNED_WORD
 TUPLE_ARITY = package.PATH_TUPLE_ARITY
+PLACEHOLDER = package.PATH_PLACEHOLDER
 	.priv
 ProductView	.struct
 LeftStart	.long ?
@@ -189,6 +190,8 @@ productFailed
 	movea.l (sp)+, a5
 	bra.w done
 terminal
+	cmpi.b #PLACEHOLDER, d6
+	beq.w placeholderReady
 	cmpi.b #TUPLE_ARITY, d6
 	beq.w tupleArity
 	cmpi.b #SIGNED_WORD, d6
@@ -204,6 +207,21 @@ terminal
 	cmpi.b #NAMED_REGISTER, d6
 	beq.w plainRegister
 	bra.w bad
+placeholderReady
+	tst.l d7
+	bne.w bad
+	tst.l d5
+	bne.w bad
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #1, d0
+	bne.w bad
+	cmpi.b #nested.RAW_PLACEHOLDER, (a0)
+	bne.w bad
+	moveq #0, d3
+	moveq #0, d2
+	moveq #0, d0
+	bra.w done
 tupleArity
 	tst.l d7
 	bne.w bad

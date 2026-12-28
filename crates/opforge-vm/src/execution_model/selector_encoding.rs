@@ -861,6 +861,9 @@ fn project_expr_path(
         };
     }
 
+    if *terminal == "p" {
+        return Ok(matches!(current, Expr::Placeholder(_)).then_some(0));
+    }
     if let Some((negate, width)) = terminal
         .strip_prefix('w')
         .map(|width| (false, width))
@@ -1395,6 +1398,31 @@ fn project_runtime_input(
             return Ok(None);
         }
         return Ok(Some(0));
+    }
+    if let Some(rest) = source.strip_prefix("indirect_tuple_member") {
+        let Some((index, rest)) = rest.split_once(".item") else {
+            return Ok(None);
+        };
+        let Some((item, field)) = rest.split_once(".field") else {
+            return Ok(None);
+        };
+        let (Ok(index), Ok(item)) = (index.parse::<usize>(), item.parse::<usize>()) else {
+            return Ok(None);
+        };
+        let Some(expr) = input
+            .indirect_tuple(index)
+            .and_then(|items| items.get(item))
+        else {
+            return Ok(None);
+        };
+        let matched = match expr {
+            Expr::Member { field: actual, .. } => actual.eq_ignore_ascii_case(field),
+            Expr::Identifier(name, _) => name
+                .rsplit_once('.')
+                .is_some_and(|(_, actual)| actual.eq_ignore_ascii_case(field)),
+            _ => false,
+        };
+        return Ok(matched.then_some(0));
     }
     if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX) {
         let scalar = if signed_source.is_some() {
@@ -2751,6 +2779,39 @@ fn semantic_fixup_plan_inputs(
                 return Ok(None);
             }
             Some(Cow::Borrowed(base.as_ref()))
+        } else if let Some(rest) = source.strip_prefix("indirect_tuple_member") {
+            let Some((index, rest)) = rest.split_once(".item") else {
+                return Ok(None);
+            };
+            let Some((item, field)) = rest.split_once(".field") else {
+                return Ok(None);
+            };
+            let (Ok(index), Ok(item)) = (index.parse::<usize>(), item.parse::<usize>()) else {
+                return Ok(None);
+            };
+            let Some(expr) = input
+                .indirect_tuple(index)
+                .and_then(|items| items.get(item))
+            else {
+                return Ok(None);
+            };
+            match expr {
+                Expr::Member {
+                    base,
+                    field: actual,
+                    ..
+                } if actual.eq_ignore_ascii_case(field) => Some(Cow::Borrowed(base.as_ref())),
+                Expr::Identifier(name, span) => {
+                    let Some((base, actual)) = name.rsplit_once('.') else {
+                        return Ok(None);
+                    };
+                    if !actual.eq_ignore_ascii_case(field) {
+                        return Ok(None);
+                    }
+                    Some(Cow::Owned(Expr::Identifier(base.to_string(), *span)))
+                }
+                _ => return Ok(None),
+            }
         } else if let Some(tuple_spec) =
             source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX)
         {

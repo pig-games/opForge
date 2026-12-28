@@ -28,6 +28,65 @@ const REGISTER_PAIR_WORDS: &str = "enc.m68080.current-vector-register-pair-words
 const MEMORY_WORDS: &str = "enc.m68080.current-vector-memory-words";
 const MEMORY_PAIR_WORDS: &str = "enc.m68080.current-vector-memory-pair-words";
 
+const FULL_EXTENSION: &str = "enc.m68080.full-extension";
+const FIXUP_FULL_WORD: &str = "fix.m68080.full-word";
+const FIXUP_FULL_LONG: &str = "fix.m68080.full-long";
+const FIXUP_FULL_PC_WORD: &str = "fix.m68080.full-pc-word";
+const FIXUP_FULL_PC_LONG: &str = "fix.m68080.full-pc-long";
+
+pub(super) fn full_extension_programs(
+    owner: &ScopedOwner,
+) -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
+    let field = |input, shift, bits| EncodingFieldSpec {
+        input,
+        shift,
+        bits,
+        min: 0,
+        max: (1 << bits) - 1,
+    };
+    let mut result = vec![SemanticProgramDescriptor {
+        owner: owner.clone(),
+        id: FULL_EXTENSION.into(),
+        kind: SemanticProgramKind::Encoding,
+        program: compile_encoding_program(&[EncodingStep::InputFields {
+            base_input: 0,
+            width: 2,
+            endian: EncodingEndian::Big,
+            fields: vec![field(1, 12, 3), field(2, 9, 2)],
+        }])?,
+    }];
+    for (id, width, pc) in [
+        (FIXUP_FULL_WORD, 2, false),
+        (FIXUP_FULL_LONG, 4, false),
+        (FIXUP_FULL_PC_WORD, 2, true),
+        (FIXUP_FULL_PC_LONG, 4, true),
+    ] {
+        result.push(SemanticProgramDescriptor {
+            owner: owner.clone(),
+            id: id.into(),
+            kind: SemanticProgramKind::Fixup,
+            program: compile_fixup_program(&[FixupEncodingStep {
+                input: 0,
+                width,
+                endian: EncodingEndian::Big,
+                base: if pc {
+                    FixupBase::Position {
+                        adjustment: 2,
+                        target_references_only: true,
+                    }
+                } else {
+                    FixupBase::Value
+                },
+                range: FixupRange::Signed,
+                unresolved: UnresolvedValuePolicy::Placeholder(0),
+                relocation: PortableRelocationKind::None,
+                transform: None,
+            }])?,
+        });
+    }
+    Ok(result)
+}
+
 pub(super) fn vector_word_programs(
     owner: &ScopedOwner,
 ) -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
@@ -180,6 +239,7 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
             forms.extend(brief_index_forms(ea, class, index_class, long, qualifier));
         }
     }
+    forms.extend(full_memory_forms(ea, store));
     forms
 }
 
@@ -219,6 +279,105 @@ pub(super) fn brief_index_forms(
         };
         MemoryForm { matches, mode, low, extension }
     })
+}
+
+/// A full extension uses a three-item tuple with explicit W/L displacement
+/// or a placeholder. Base and index suppression are independent; both may
+/// not be suppressed together. No memory-indirect selector is emitted.
+pub(super) fn full_memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
+    let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
+    let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
+    let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
+    let path = MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX;
+    let mut forms = Vec::new();
+    for class in [Some(1u16), Some(8), None] {
+        if store && class == Some(8) {
+            continue;
+        }
+        let base = class.map_or_else(
+            || format!("{path}{ea}/i/t1/p"),
+            |class| {
+                format!(
+                    "{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}{ea}{item}1.class{class}"
+                )
+            },
+        );
+        let (mode, low) = match class {
+            Some(8) => (0x38, format!("{literal}3")),
+            Some(_) => (0x30, base.clone()),
+            None => (0x30, format!("{literal}0")),
+        };
+        for index_spec in [
+            Some((0u16, 0u16, "W")),
+            Some((0, 1, "L")),
+            Some((1, 0, "W")),
+            Some((1, 1, "L")),
+            None,
+        ] {
+            if class.is_none() && index_spec.is_none() {
+                continue;
+            }
+            let (index_match, index_value, scale, index_bits) = match index_spec {
+                Some((index_class, long, qualifier)) => {
+                    let index = format!("{path}{ea}/i/t2/q{qualifier}.c{index_class}");
+                    let scale = format!("{path}{ea}/i/t2/si");
+                    (
+                        format!("{index},{scale}"),
+                        index,
+                        scale,
+                        (long * 0x800) | (index_class * 0x8000),
+                    )
+                }
+                None => (
+                    format!("{path}{ea}/i/t2/p"),
+                    format!("{literal}0"),
+                    format!("{literal}0"),
+                    0x40,
+                ),
+            };
+            for (width, displacement_bits, fixup) in [
+                (None, 0x10, None),
+                (
+                    Some("W"),
+                    0x20,
+                    Some(if class == Some(8) {
+                        FIXUP_FULL_PC_WORD
+                    } else {
+                        FIXUP_FULL_WORD
+                    }),
+                ),
+                (
+                    Some("L"),
+                    0x30,
+                    Some(if class == Some(8) {
+                        FIXUP_FULL_PC_LONG
+                    } else {
+                        FIXUP_FULL_LONG
+                    }),
+                ),
+            ] {
+                let displacement = width.map_or_else(
+                    || format!("{path}{ea}/i/t0/p"),
+                    |width| format!("indirect_tuple_member{ea}.item0.field{width}"),
+                );
+                let matches = format!("{base},{displacement},{index_match},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value3");
+                let bits =
+                    0x100 | displacement_bits | index_bits | if class.is_none() { 0x80 } else { 0 };
+                let mut extension =
+                    format!(";encode:{FULL_EXTENSION}{sep}{literal}{bits},{index_value},{scale}");
+                if let Some(fixup) = fixup {
+                    extension.push_str(&format!(";fixup:{fixup}{sep}{displacement}"));
+                }
+                forms.push(MemoryForm {
+                    matches,
+                    mode,
+                    low: low.clone(),
+                    extension,
+                });
+            }
+        }
+    }
+    forms
 }
 
 pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
@@ -307,7 +466,9 @@ pub(super) fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescrip
             for address in memory_forms(ea, store) {
                 selectors.push(ModeSelectorDescriptor {
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:shape.into(),mode_key:"semantic".into(),
-                    operand_plan:format!("{}{MEMORY_WORDS}{sep}{reg_high},{high_count},{literal}{},{},{literal}{opcode},{reg_low},{low_count}{}",address.prefix(),address.mode>>3,address.low,address.extension),
+                    // Prove the complete three-operand envelope before evaluation:
+                    // the memory shape, independent register class and immediate repeat field.
+                    operand_plan:format!("{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{},{register},{high_count};encode:{MEMORY_WORDS}{sep}{reg_high},{high_count},{literal}{},{},{literal}{opcode},{reg_low},{low_count}{}",address.matches,address.mode>>3,address.low,address.extension),
                     priority:0,unstable_widen:false,width_rank:0,
                 });
             }

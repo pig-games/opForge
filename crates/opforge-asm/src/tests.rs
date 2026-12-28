@@ -2323,7 +2323,7 @@ fn assemble_example_with_base_and_defines_in_mode(
 
     if let Err(err) = &result {
         if !allow_error_outputs {
-            return Err(err.to_string());
+            return Err(format!("{err}: {:?}", err.diagnostics()));
         }
     }
     if let Ok(report) = &result {
@@ -5141,6 +5141,140 @@ fn m68080_current_banked_move2_and_texture_words() {
 }
 
 #[test]
+fn m68080_current_full_indexed_words() {
+    let labeled = run_passes(&[
+        ".cpu 68080",
+        ".org $1000",
+        "    VAND target.W(PC,D1.W*2),V1,V2",
+        "target:",
+        "    NOP",
+    ]);
+    assert_eq!(labeled.symbols().lookup("target"), Some(0x1008));
+    // Motorola PC-index addressing uses the format word, which follows
+    // both opcode words here. A real-core canary must establish the Apollo rule.
+    let bytes = labeled.image().entries().unwrap();
+    assert_eq!(
+        bytes.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        [0xfe, 0x3b, 0x12, 0x08, 0x13, 0x20, 0, 4, 0x4e, 0x71]
+    );
+    let cases: &[(&str, &[u8])] = &[
+        (
+            "    VAND (,A2,D1.W*2),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x13, 0x10],
+        ),
+        (
+            "    VAND (4.W,,D1.L*2),V1,V2",
+            &[0xfe, 0x30, 0x12, 0x08, 0x1b, 0xa0, 0, 4],
+        ),
+        (
+            "    VAND (4.W,A2,),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x01, 0x60, 0, 4],
+        ),
+        (
+            "    VAND (,A2,),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x01, 0x50],
+        ),
+        (
+            "    VAND 4.W(A2,D1.W*2),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    VAND 4.W(PC,D1.W*2),V1,V2",
+            &[0xfe, 0x3b, 0x12, 0x08, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    VMOVE16C 6.L(A0,D1.W*4),V31,D16",
+            &[0x04, 0xf0, 0x84, 0xc7, 0x15, 0x30, 0, 0, 0, 6],
+        ),
+        (
+            "    FADD.L 6.W(A3,D2.L*4),FP4,FP5",
+            &[0xfc, 0x33, 0x45, 0x08, 0x2d, 0x20, 0, 6],
+        ),
+        (
+            "    FSTORE.S FP15,4.L(A2,A1.L*8)",
+            &[0xfc, 0x32, 0xf0, 0x22, 0x9f, 0x30, 0, 0, 0, 4],
+        ),
+        (
+            "    MOVE2.W .pair(D17,A4),6.W(A3,D2.L*4)",
+            &[0x0e, 0x73, 0x1c, 0x8c, 0x2d, 0x20, 0, 6],
+        ),
+        (
+            "    MULU.L 6.W(A3,D2.L*4),D27",
+            &[0x4c, 0x33, 0x30, 0xc0, 0x2d, 0x20, 0, 6],
+        ),
+        (
+            "    CLR16 (-4).W(A3,D2.L)",
+            &[0x0e, 0x73, 0x08, 0x1e, 0x29, 0x20, 0xff, 0xfc],
+        ),
+        (
+            "    VLOADM 4.W(A2,D1.W*2),V16,#31",
+            &[0xfe, 0xf2, 0x0f, 0x03, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    DATASTM D31,#31,4.W(A2,D1.W*2)",
+            &[0xfe, 0xf2, 0xff, 0x00, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    DATALDM 4.W(A2,D1.W*2),D31,#2",
+            &[0xfe, 0xb2, 0xf2, 0x02, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    VSTOREM V31,#1,(,A2,)",
+            &[0xfe, 0xb2, 0xf1, 0x05, 0x01, 0x50],
+        ),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{line} lockstep={lockstep}: {diagnostics:?}"
+            );
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+            &[
+                ".cpu 68080",
+                ".org $1000",
+                "    VAND target.W(PC,D1.W*2),V1,V2",
+                "target:",
+                "    NOP",
+            ],
+            lockstep,
+        )
+        .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            [0xfe, 0x3b, 0x12, 0x08, 0x13, 0x20, 0, 4, 0x4e, 0x71],
+            "PC-relative at {entries:?}, lockstep={lockstep}"
+        );
+        for line in [
+            "    VAND 32768.W(A2,D1.W*2),V1,V2",
+            "    VAND (4.W,,),V1,V2",
+            "    VAND ([4.W,A0,D1.L],8.W),V1,V2",
+            "    FSTORE.S FP15,4.L(PC,A1.L*8)",
+            "    VMOVE16 V1,4.W(A0,D1.L)",
+            "    MAAC ([4.W,A0,D1.L],8.W),D1,ACC0",
+            "    MOVEX.L ([4.W,A0,D1.L],8.W),D1",
+            "    CLR16 ([4.W,A0,D1.L],8.W)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
     let cases: &[(&str, &[u8])] = &[
         (
@@ -5504,6 +5638,7 @@ fn m68080_current_behavioral_probes_build_hunk() {
         "vmove_masks",
         "vector_pair_lanes",
         "fp_data_banks",
+        "fp_pc_base",
         "long_arithmetic_single",
         "long_arithmetic_pairs",
     ] {
@@ -8936,7 +9071,32 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     "    MOVE2.W .pair(D17,A4),(A3,D2.L*4)",
                     vec![0x0e, 0x73, 0x1c, 0x8c, 0x2c, 0],
                 ),
+                (
+                    548,
+                    "    VAND 4.W(PC,D1.W*2),V1,V2",
+                    vec![0xfe, 0x3b, 0x12, 0x08, 0x13, 0x20, 0, 4],
+                ),
+                (
+                    549,
+                    "    VAND (4.W,,D1.L*2),V1,V2",
+                    vec![0xfe, 0x30, 0x12, 0x08, 0x1b, 0xa0, 0, 4],
+                ),
+                (
+                    550,
+                    "    VAND (,A2,),V1,V2",
+                    vec![0xfe, 0x32, 0x12, 0x08, 0x01, 0x50],
+                ),
                 (500, "    VAND V0,V1,V2", vec![0xfe, 0x00, 0x12, 0x08]),
+                (
+                    552,
+                    "    VLOADM 4.W(A2,D1.W*2),V16,#31",
+                    vec![0xfe, 0xf2, 0x0f, 0x03, 0x13, 0x20, 0, 4],
+                ),
+                (
+                    553,
+                    "    DATASTM D31,#31,4.W(A2,D1.W*2)",
+                    vec![0xfe, 0xf2, 0xff, 0x00, 0x13, 0x20, 0, 4],
+                ),
                 (501, "    VLOADM (A0)+,V0,#31", vec![0xfe, 0x58, 0x0f, 0x03]),
                 (
                     502,
@@ -9043,6 +9203,11 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     547,
                     "    FSTORE.S FP15,(A2,A1.L*8)",
                     vec![0xfc, 0x32, 0xf0, 0x22, 0x9e, 0],
+                ),
+                (
+                    551,
+                    "    FADD.L 6.W(A3,D2.L*4),FP4,FP5",
+                    vec![0xfc, 0x33, 0x45, 0x08, 0x2d, 0x20, 0, 6],
                 ),
                 (292, "    FLOAD.L D0,FP1", vec![0xfc, 0x00, 0x10, 0x01]),
                 (293, "    FSIN FP0,FP1", vec![0xf2, 0x00, 0x00, 0x8e]),

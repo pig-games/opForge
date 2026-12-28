@@ -1035,6 +1035,8 @@ projectedSpan
 	beq.w tupleRegister
 	cmpi.b #package.PROJECTION_TUPLE_VALUE, d0
 	beq.w tupleValue
+	cmpi.b #package.PROJECTION_TUPLE_MEMBER, d0
+	beq.w tupleMember
 	cmpi.b #package.PROJECTION_TUPLE_ARITY, d0
 	beq.w tupleArity
 	cmpi.b #package.PROJECTION_MASK, d0
@@ -1171,6 +1173,10 @@ promote
 return
 	tst.l d0
 	rts
+tupleMember
+	bsr.w tupleLeaf
+	bne.w return
+	bra.w member
 tupleValue
 	bsr.w tupleLeaf
 	bne.w return
@@ -1353,6 +1359,8 @@ pathBytes
 	bne.w conservative
 	cmpi.w #2*package.PATH_STEP_BYTES, package.Projection.Class(a4)
 	beq.w wrappedLeaf
+	cmpi.b #package.PATH_TUPLE_CHILD, package.PATH_STEP_BYTES(a3)
+	beq.w tuplePath
 	moveq #0, d5
 	move.b package.PATH_STEP_BYTES+1(a3), d5
 	cmpi.b #products.ADD, d5
@@ -1404,6 +1412,30 @@ right
 	move.w Work.TrialAdditive(a6), d0
 	btst d3, d0
 	beq.w mismatch
+	bra.w success
+tuplePath
+	; Placeholder path is shape-only, never promotes a name.
+	cmpi.w #package.PATH_PLACEHOLDER<<8, 2*package.PATH_STEP_BYTES(a3)
+	bne.w conservative
+	tst.w 2*package.PATH_STEP_BYTES+2(a3)
+	bne.w conservative
+	tst.w package.PATH_STEP_BYTES+2(a3)
+	bne.w conservative
+	moveq #0, d1
+	move.b package.PATH_STEP_BYTES+1(a3), d1
+	cmpi.w #2, d1
+	bhi.w conservative
+	moveq #3, d0
+	jsr nested.rawTuple
+	bne.w mismatch
+	cmpa.l a0, a1
+	beq.w success
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #1, d0
+	bne.w mismatch
+	cmpi.b #nested.RAW_PLACEHOLDER, (a0)
+	bne.w mismatch
 	bra.w success
 wrappedLeaf
 	tst.w package.Projection.Reserved(a4)

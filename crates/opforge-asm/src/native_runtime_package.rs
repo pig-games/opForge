@@ -77,6 +77,7 @@ const PROJECTION_CALL_INDEX: u8 = 33;
 const PROJECTION_BOUNDED_REGISTER: u8 = 34;
 const PROJECTION_CALL_REGISTER_CHOICE: u8 = 35;
 const PROJECTION_CALL_VALUE: u8 = 36;
+const PROJECTION_TUPLE_MEMBER: u8 = 37;
 const SCALAR_EXACT_SIGNED: u16 = 2;
 const ROLE_COUNT: usize = 36;
 const ROLE_RESERVED: usize = 38;
@@ -1742,7 +1743,10 @@ fn value_triple_immediate(shape: &str, recipe: &CandidateRecipe) -> Option<u8> {
                 matches!(
                     input,
                     Projection::IndirectRegister { operand, .. }
-                        | Projection::UpdatedIndirectRegister { operand, .. } if *operand == ea
+                        | Projection::UpdatedIndirectRegister { operand, .. }
+                        | Projection::MemberShape { operand, .. }
+                        | Projection::TupleArity { operand }
+                        | Projection::TupleArityThree { operand } if *operand == ea
                 )
             })
     };
@@ -2233,6 +2237,7 @@ fn write_bound_projection(
     let tuple = match source {
         Projection::TupleRegister { operand, item, .. }
         | Projection::TupleValue { operand, item }
+        | Projection::TupleMember { operand, item, .. }
         | Projection::TupleIdentityScale { operand, item }
         | Projection::TupleQualifiedRegister { operand, item, .. } => Some((*operand, *item)),
         _ => None,
@@ -2385,6 +2390,7 @@ fn encode_path(
             ExpressionPathOperation::TupleArity(arity) if (2..=3).contains(arity) => {
                 (14, 0, u16::from(*arity), true)
             }
+            ExpressionPathOperation::Placeholder => (15, 0, 0, true),
             _ => return Err("invalid expression path operation".into()),
         };
         if terminal != is_terminal {
@@ -2673,6 +2679,9 @@ fn write_projection(
         // remains the qualified-register dictionary id (zero when absent).
         Projection::TupleRegister { operand, class, .. } => (11, *operand, *class, 1 << 16),
         Projection::TupleValue { operand, .. } => (12, *operand, 0, 0),
+        Projection::TupleMember {
+            operand, qualifier, ..
+        } => (PROJECTION_TUPLE_MEMBER, *operand, *qualifier, 0),
         Projection::TupleIdentityScale { operand, .. } => (23, *operand, 1, 0),
         Projection::TupleArity { operand } => (14, *operand, 2, 0),
         Projection::TupleArityThree { operand } => (14, *operand, 3, 0),
@@ -2832,6 +2841,7 @@ fn bind_member(
         Projection::Member { qualifier, .. }
         | Projection::MemberShape { qualifier, .. }
         | Projection::TargetMember { qualifier, .. }
+        | Projection::TupleMember { qualifier, .. }
         | Projection::TupleQualifiedRegister { qualifier, .. } => bind(
             dictionary,
             name(names, *qualifier)?.into(),
@@ -4287,6 +4297,36 @@ mod sequence_wire_tests {
         )
         .unwrap());
         assert!(wire.is_empty());
+    }
+
+    #[test]
+    fn tuple_member_wire_preserves_qualifier_and_bounds() {
+        let programs = Programs::default();
+        let arities = tuple_arities([&Projection::TupleArityThree { operand: 1 }].into_iter());
+        let mut wire = Vec::new();
+        assert!(write_bound_projection(
+            &mut wire,
+            &Projection::TupleMember {
+                operand: 1,
+                item: 0,
+                qualifier: 0x1234,
+            },
+            &programs,
+            &arities
+        )
+        .unwrap());
+        assert_eq!(wire, [37, 1, 0x12, 0x34, 0, 0, 0, 0, 255, 255, 3, 0]);
+        assert!(!write_bound_projection(
+            &mut wire,
+            &Projection::TupleMember {
+                operand: 1,
+                item: 3,
+                qualifier: 0x1234,
+            },
+            &programs,
+            &arities
+        )
+        .unwrap());
     }
 
     #[test]

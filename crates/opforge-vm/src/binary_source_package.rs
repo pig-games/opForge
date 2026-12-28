@@ -245,6 +245,11 @@ pub enum Projection {
         operand: u8,
         item: u8,
     },
+    TupleMember {
+        operand: u8,
+        item: u8,
+        qualifier: u16,
+    },
     TupleIdentityScale {
         operand: u8,
         item: u8,
@@ -1150,6 +1155,7 @@ fn pure_structure(input: &Projection) -> bool {
             | Projection::TupleNamedRegister { .. }
             | Projection::TupleArity { .. }
             | Projection::TupleArityThree { .. }
+            | Projection::TupleMember { .. }
     )
 }
 
@@ -1261,6 +1267,10 @@ fn parse_sequence(plan: &str, names: &mut NameTable) -> CandidateRecipe {
                             | Projection::TargetExpression(_)
                             | Projection::TargetMember { .. }
                     ) || matches!(input, Projection::TupleValue { operand, item: 0 } if has_bounded_tuple_match(&stages, *operand))
+                    || matches!(input, Projection::TupleMember { operand, item: 0, .. }
+                        if stages.iter().any(|stage| !stage.fixup && stage.program.is_none()
+                            && stage.inputs.contains(input)
+                            && stage.inputs.contains(&Projection::TupleArityThree { operand: *operand })))
                 })
             {
                 return None;
@@ -1305,7 +1315,7 @@ fn has_bounded_tuple_match(stages: &[SemanticStage], operand: u8) -> bool {
                         if *other == operand && *item != 0
                 ) || matches!(
                     input,
-                    Projection::TupleNamedRegister { operand: other, .. } if *other == operand
+                    Projection::TupleNamedRegister { operand: other, .. } | Projection::TupleMember { operand: other, item: 0, .. } if *other == operand
                 )
             })
     })
@@ -1733,6 +1743,23 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
             class: tail.parse().ok()?,
         });
     }
+    if let Some(rest) = value.strip_prefix("indirect_tuple_member") {
+        let (operand, rest) = rest.split_once(".item")?;
+        let (item, qualifier) = rest.split_once(".field")?;
+        if qualifier.is_empty()
+            || !qualifier
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return None;
+        }
+        let operand = operand.parse::<u8>().ok().filter(|n| *n <= 2)?;
+        return Some(Projection::TupleMember {
+            operand,
+            item: bounded_tuple_item(item)?,
+            qualifier: names.id(qualifier),
+        });
+    }
     if let Some(rest) = value.strip_prefix("indirect_tuple_value") {
         let (operand, item) = rest.split_once(".item")?;
         let item = bounded_tuple_item(item)?;
@@ -1873,6 +1900,11 @@ fn member_binding_fields(plan: &str) -> BTreeSet<(u8, &str)> {
 }
 
 fn member_binding_field(source: &str) -> Option<(u8, &str)> {
+    if let Some(rest) = source.strip_prefix("indirect_tuple_member") {
+        let (operand, rest) = rest.split_once(".item")?;
+        let (_, qualifier) = rest.split_once(".field")?;
+        return Some((operand.parse().ok()?, qualifier));
+    }
     if let Some(spec) = source.strip_prefix("xp1:") {
         let mut names = NameTable::default();
         path::parse(source, &mut names)?;
@@ -2890,6 +2922,44 @@ mod tests {
                 item: 0
             }]
         );
+    }
+
+    #[test]
+    fn tuple_member_fixup_requires_matching_qualified_shape_and_arity() {
+        let mut names = NameTable::default();
+        for (shape, fixup, valid) in [
+            (
+                "indirect_tuple_member0.item0.fieldW,indirect_tuple_arity0.value3",
+                "indirect_tuple_member0.item0.fieldW",
+                true,
+            ),
+            (
+                "indirect_tuple_member0.item0.fieldL,indirect_tuple_arity0.value3",
+                "indirect_tuple_member0.item0.fieldW",
+                false,
+            ),
+            (
+                "indirect_tuple_member0.item0.fieldW,indirect_tuple_arity0.value2",
+                "indirect_tuple_member0.item0.fieldW",
+                false,
+            ),
+            (
+                "indirect_tuple_member0.item1.fieldW,indirect_tuple_arity0.value3",
+                "indirect_tuple_member0.item1.fieldW",
+                false,
+            ),
+        ] {
+            let plan =
+                format!("semv.sequence.v1:match:_@{shape};encode:x@literal:0;fixup:y@{fixup}");
+            assert_eq!(
+                matches!(
+                    super::parse_recipe(&plan, &mut names),
+                    CandidateRecipe::SemanticSequence { .. }
+                ),
+                valid,
+                "{plan}"
+            );
+        }
     }
 
     #[test]

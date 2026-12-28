@@ -271,6 +271,17 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                     }
                 }
             }
+            for ea in super::current_vector::full_memory_forms(0, false) {
+                add_form(
+                    &mnemonic,
+                    direct,
+                    &ea.matches,
+                    first | ea.mode,
+                    &ea.low,
+                    second,
+                    &ea.extension,
+                );
+            }
         }
     }
     selectors.extend(transfer_selectors(owner));
@@ -477,6 +488,9 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                             add(direct, &form.matches, form.mode, &form.low, &form.extension);
                         }
                     }
+                }
+                for form in super::current_vector::full_memory_forms(ea, store) {
+                    add(direct, &form.matches, form.mode, &form.low, &form.extension);
                 }
             }
         }

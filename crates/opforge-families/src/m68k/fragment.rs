@@ -3,8 +3,8 @@
 //! The package still decides operand legality, sizes and encoding.
 
 use super::{parse_mnemonic, MnemonicKind as Kind};
-use opcore::expression::{expr_span, expression_contains};
-use opcore::parser::{Expr, UnaryOp};
+use opcore::expression::{expr_span, expression_contains, parse_number_text};
+use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::tokenizer::Span;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,24 +44,61 @@ fn immediate(expr: &Expr) -> bool {
     }
 }
 
-/// A bare symbolic long immediate has a fixed extension field. Keep register
-/// spellings and opForge expressions out of the host symbol namespace.
-pub fn external_immediate<'a>(mnemonic: &str, operands: &'a [Expr]) -> Option<(&'a str, Span)> {
+/// A symbolic long immediate has a fixed extension field. Accept one literal
+/// addend, including GCC's constant-first spelling, but never a second symbol.
+pub fn external_immediate<'a>(
+    mnemonic: &str,
+    operands: &'a [Expr],
+) -> Result<Option<(&'a str, Span, i32)>, Span> {
     let [Expr::Immediate(value, _), dst] = operands else {
-        return None;
+        return Ok(None);
     };
-    let Expr::Identifier(name, span) = value.as_ref() else {
-        return None;
+    if !mnemonic.eq_ignore_ascii_case("move.l") || !register(dst, b'D') {
+        return Ok(None);
+    }
+    let (symbol, offset) = if let Expr::Binary {
+        op, left, right, ..
+    } = value.as_ref()
+    {
+        match (op, left.as_ref(), right.as_ref()) {
+            (BinaryOp::Add, name, n @ Expr::Number(..))
+            | (BinaryOp::Add, n @ Expr::Number(..), name) => (name, Some((n, 1))),
+            (BinaryOp::Subtract, name, n @ Expr::Number(..)) => (name, Some((n, -1))),
+            (
+                BinaryOp::Add,
+                Expr::Unary {
+                    op: UnaryOp::Minus,
+                    expr,
+                    ..
+                },
+                name,
+            ) => (name, Some((expr.as_ref(), -1))),
+            _ => return Ok(None),
+        }
+    } else {
+        (value.as_ref(), None)
     };
-    (mnemonic.eq_ignore_ascii_case("move.l")
-        && register(dst, b'D')
-        && !super::is_register(name)
-        && matches!(
+    let Expr::Identifier(name, span) = symbol else {
+        return Ok(None);
+    };
+    if super::is_register(name)
+        || !matches!(
             name.as_bytes().first(),
             Some(b'a'..=b'z' | b'A'..=b'Z' | b'_')
         )
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-    .then_some((name, *span))
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Ok(None);
+    }
+    let addend = match offset {
+        None => 0,
+        Some((Expr::Number(text, at), sign)) => {
+            let magnitude = parse_number_text(text, *at).map_err(|_| *at)?;
+            i32::try_from(sign * i64::from(magnitude)).map_err(|_| *at)?
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some((name, *span, addend)))
 }
 
 pub fn validate(mnemonic: &str, operands: &[Expr]) -> Result<(), (Rejection, Option<Span>)> {

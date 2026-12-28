@@ -334,7 +334,9 @@ typedef struct opforge_fragment_view {
     uint32_t state;
 } opforge_fragment_view;
 
-/* Opt in to one symbolic MOVE.L #name,Dn. Same input and ownership rules
+/* Opt in to one symbolic MOVE.L #name,Dn. The immediate can also be
+ * #name+N, #name-N, #N+name or #-N+name for a single numeric literal N
+ * and a signed 32-bit byte offset. Same input and ownership rules
  * as opforge_asm_encode_68080_instruction, which still rejects symbols.
  * On success inspect the fragment state before using its bytes. */
 opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t len);
@@ -355,7 +357,9 @@ typedef struct opforge_fragment_fixup_view {
 
 /* RELOCATABLE has exactly one ABS32_BE field. Replace four zero bytes at
  * the instruction-relative byte offset with the absolute symbol address
- * plus addend (currently zero), big endian, with no PC adjustment. The
+ * plus addend modulo 2^32, big endian, with no PC adjustment. The addend
+ * contains the two's-complement bits of the offset (-4 is 0xfffffffc).
+ * A host recording a relocation passes this offset exactly once. The
  * case-sensitive ASCII symbol is NUL-terminated and borrowed until report
  * destruction. Do not free views or race their use with report destruction.
  * All other reports, including NULL, yield NONE with NULL symbol and zeros. */

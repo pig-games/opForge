@@ -72,16 +72,27 @@ fn fragment_rejects_references_layout_and_non_instructions() {
 #[test]
 fn external_long_immediate_is_an_explicit_host_fixup() {
     use libopforge::asm::{encode_68080_fragment, FragmentFixup};
-    for (name, register, opcode) in [("_External", "d0", 0x20), ("MixedCase_2", "D7", 0x2e)] {
-        let source = format!("MOVE.L #{name},{register}");
-        let fragment = encode_68080_fragment(&source).unwrap();
+    for (expr, name, register, opcode, addend) in [
+        ("_External", "_External", "d0", 0x20, 0),
+        ("MixedCase_2", "MixedCase_2", "D7", 0x2e, 0),
+        ("4+_External", "_External", "d0", 0x20, 4),
+        ("MixedCase_2 + $10", "MixedCase_2", "D7", 0x2e, 16),
+        ("_External-4", "_External", "d0", 0x20, 0xffff_fffc),
+        ("-4+_External", "_External", "d0", 0x20, 0xffff_fffc),
+        ("foo+0", "foo", "d0", 0x20, 0),
+        ("foo+2147483647", "foo", "d0", 0x20, 0x7fff_ffff),
+        ("foo-2147483648", "foo", "d0", 0x20, 0x8000_0000),
+        ("-2147483648+foo", "foo", "d0", 0x20, 0x8000_0000),
+    ] {
+        let source = format!("MOVE.L #{expr},{register}");
+        let fragment = encode_68080_fragment(&source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
         assert_eq!(fragment.bytes, [opcode, 0x3c, 0, 0, 0, 0]);
         assert_eq!(
             fragment.fixup,
             Some(FragmentFixup::Absolute32Be {
                 offset: 2,
                 symbol: name.into(),
-                addend: 0,
+                addend,
             })
         );
         assert_eq!(
@@ -92,8 +103,32 @@ fn external_long_immediate_is_an_explicit_host_fixup() {
         assert_eq!(fixed.bytes, [0x4e, 0x71]);
         assert_eq!(fixed.fixup, None);
     }
+}
+
+#[test]
+fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
+    use libopforge::asm::encode_68080_fragment;
     for source in [
-        "move.l #foo+4,d0",
+        "move.l #foo+2147483648,d0",
+        "move.l #foo-2147483649,d0",
+        "move.l #4294967296+foo,d0",
+        "move.l #-2147483649+foo,d0",
+    ] {
+        let err = encode_68080_fragment(source).unwrap_err();
+        assert_eq!(err.requirement, FragmentRequirement::None, "{source}");
+        let first_digit = source.find(|c: char| c.is_ascii_digit()).unwrap();
+        assert_eq!(err.diagnostic.column, Some(first_digit + 1), "{source}");
+    }
+    for source in [
+        "move.l #foo+bar,d0",
+        "move.l #4-foo,d0",
+        "move.l #foo+1+2,d0",
+        "move.l #foo+,d0",
+        "move.l #-foo+1,d0",
+        "move.l #foo+4-4,d0",
+        "move.l #foo+$,d0",
+        "move.l #foo+4,a0",
+        "move.l #d1+4,d0",
         "move.l #foo-bar,d0",
         "move.l #foo.w,d0",
         "move.l #foo,a0",

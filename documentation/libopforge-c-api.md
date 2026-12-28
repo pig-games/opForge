@@ -97,8 +97,12 @@ Use `libopforge::asm::encode_68080_fragment` or
 `opforge_asm_encode_68080_fragment` when the host can record a fixup.
 These accept the self-contained forms above plus `move.l #name,Dn` for
 D0–D7. Use a single case-sensitive ASCII symbol matching
-`[A-Za-z_][A-Za-z0-9_]*` and avoid register names. Explicit addends, symbol
-differences, PC-relative operands and branches remain unsupported.
+`[A-Za-z_][A-Za-z0-9_]*` and avoid register names. One literal byte offset
+is allowed as `#name+N`, `#name-N`, `#N+name` or `#-N+name`. The resulting
+addend must fit in the signed 32-bit range (−2147483648 to 2147483647).
+For example, Apollo GCC emits `#4+_Table` for `&Table[1]` when each
+element is four bytes. Symbol differences, chained arithmetic, PC-relative
+operands and branches remain unsupported.
 The original `encode_68080_instruction` functions still reject symbols.
 
 The Rust result is an `InstructionFragment` with unpadded `bytes` and an
@@ -109,22 +113,25 @@ the report. The host must keep both the bytes and the symbol if it defers
 relocation. The following check illustrates the field for one instruction.
 
 ```c
-const char text[] = "move.l #_External,d0";
+const char text[] = "move.l #4+_Table,d0";
 opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, sizeof text - 1);
 opforge_fragment_view v = opforge_asm_report_fragment(r);
 opforge_fragment_fixup_view f = opforge_asm_report_fragment_fixup(r);
 int ok = opforge_asm_report_status(r) == OPFORGE_STATUS_OK
       && v.state == OPFORGE_FRAGMENT_RELOCATABLE && v.len == 6
-      && f.kind == OPFORGE_FIXUP_ABS32_BE && f.offset == 2 && f.addend == 0
-      && f.symbol && strcmp(f.symbol, "_External") == 0;
+      && f.kind == OPFORGE_FIXUP_ABS32_BE && f.offset == 2 && f.addend == 4
+      && f.symbol && strcmp(f.symbol, "_Table") == 0;
 opforge_asm_report_free(r);
 return ok ? 0 : 1;
 ```
 
-The example encodes as `20 3c 00 00 00 00`. The last four bytes hold a
-placeholder for the absolute address in big-endian order. The offset is
-in bytes from the instruction start. There is no PC adjustment. The VM
-must supply exactly one matching field or the call fails without bytes.
+The example returns `20 3c 00 00 00 00`. The fixup's `offset` locates the
+four zero bytes relative to the instruction start. Its `addend` holds
+the two's-complement bits of the byte offset from the symbol (`0xfffffffc`
+for −4). The VM must supply exactly one matching field or the call fails
+without bytes. Pass the addend once to the host relocation mechanism.
+For a resolved address, write the sum of address and addend modulo 2³²
+in big-endian order with no PC adjustment.
 
 Apollo GAS interns the symbol and records a normal fixup relative to its
 current fragment. GAS owns the section, pending code labels, debug records,

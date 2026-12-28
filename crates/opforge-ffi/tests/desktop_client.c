@@ -26,10 +26,12 @@ static int check_fragment(const char *text, size_t len, uint32_t state) {
     return ok;
 }
 
-static int check_symbolic_fragment(void) {
-    char text[] = "move.l #_External,d0";
-    const char invalid[] = "move.l #_External+4,d0";
-    opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, sizeof text - 1);
+static int check_fixup(const char *source, uint32_t addend) {
+    char text[257];
+    size_t len = strlen(source);
+    if (len >= sizeof text) return 0;
+    memcpy(text, source, len);
+    opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, len);
     opforge_fragment_view view = opforge_asm_report_fragment(r);
     opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
     int ok;
@@ -37,16 +39,25 @@ static int check_symbolic_fragment(void) {
     ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
         && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == 6
         && view.data && !memcmp(view.data, "\x20\x3c\0\0\0\0", 6)
-        && field.kind == OPFORGE_FIXUP_ABS32_BE && field.offset == 2 && field.addend == 0
+        && field.kind == OPFORGE_FIXUP_ABS32_BE && field.offset == 2 && field.addend == addend
         && field.symbol && !strcmp(field.symbol, "_External");
     opforge_asm_report_free(r);
-    r = opforge_asm_encode_68080_fragment(invalid, sizeof invalid - 1);
-    view = opforge_asm_report_fragment(r);
-    field = opforge_asm_report_fragment_fixup(r);
-    ok = ok && r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
+    return ok;
+}
+
+static int check_symbolic_fragment(void) {
+    const char invalid[] = "move.l #_External+2147483648,d0";
+    opforge_asm_report *r = opforge_asm_encode_68080_fragment(invalid, sizeof invalid - 1);
+    opforge_fragment_view view = opforge_asm_report_fragment(r);
+    opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
+    int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
         && !view.data && !view.len && !field.symbol && field.kind == OPFORGE_FIXUP_NONE;
     opforge_asm_report_free(r);
-    return ok;
+    return ok && check_fixup("move.l #_External,d0", 0)
+        && check_fixup("move.l #_External+4,d0", 4)
+        && check_fixup("move.l #4+_External,d0", 4)
+        && check_fixup("move.l #_External-4,d0", 0xfffffffcU)
+        && check_fixup("move.l #-4+_External,d0", 0xfffffffcU);
 }
 
 int main(int argc, char **argv) {

@@ -33,7 +33,8 @@ pub struct InstructionFragment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FragmentFixup {
     /// Replace the four big-endian bytes at this instruction-relative byte
-    /// offset with the absolute symbol address plus the addend. No PC bias.
+    /// offset with the absolute symbol address plus the two's-complement
+    /// addend modulo 2^32. No PC bias.
     Absolute32Be {
         offset: u32,
         symbol: String,
@@ -150,8 +151,16 @@ fn encode(
         .ok_or_else(|| error(Need::None, "expected an instruction without a label", None))?;
     let external = allow_fixup
         .then(|| external_immediate(mnemonic, &stmt.operands))
+        .transpose()
+        .map_err(|span| {
+            error(
+                Need::None,
+                "expected a signed 32-bit relocation addend",
+                Some(span),
+            )
+        })?
         .flatten();
-    if let Some((name, span)) = external {
+    if let Some((name, span, _)) = external {
         // Use the same external binding as XREF, so the package and VM
         // supply the bytes, field location and symbol provenance together.
         line.bind_external_symbol(name.to_owned(), name, span)
@@ -180,7 +189,7 @@ fn encode(
     let model = line
         .current_runtime_model()
         .ok_or_else(|| error(Need::None, "instruction package unavailable", None))?;
-    let (bytes, effects) = model
+    let (mut bytes, effects) = model
         .encode_source_instruction_from_exprs_with_effects(
             line.cpu.as_str(),
             None,
@@ -211,14 +220,18 @@ fn encode(
     }
     let fixup = match (external, effects.output_fixups.as_slice()) {
         (None, []) => None,
-        (Some((symbol, _)), [field])
+        (Some((symbol, _, addend)), [field])
             if field.kind == vm::fixup_vm::PortableOutputFixupKind::Absolute
                 && field.width == 4
                 && field.endian == EncodingEndian::Big
-                && field.encoded_addend == 0
+                && field.encoded_addend == addend as u32
                 && vm::output_model::external_relocation_symbol(&field.target) == Some(symbol)
-                && bytes.get(field.offset as usize..) == Some(&[0; 4]) =>
+                && bytes.get(field.offset as usize..)
+                    == Some(&field.encoded_addend.to_be_bytes()) =>
         {
+            // The VM writes the addend in-place. The fragment contract carries
+            // it separately so the host applies it exactly once.
+            bytes[field.offset as usize..].fill(0);
             Some(FragmentFixup::Absolute32Be {
                 offset: field.offset,
                 symbol: symbol.to_owned(),

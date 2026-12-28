@@ -110,33 +110,26 @@ fn parse_postfix_tuple_operand(
     parse_expr: &mut ExprSliceParser<'_>,
     parse_wrapped_or_expr: &mut ExprSliceParser<'_>,
 ) -> Option<Expr> {
-    if matches!(
-        tokens.first().map(|token| &token.kind),
-        Some(TokenKind::Dot)
-    ) {
-        return None;
-    }
     let close = tokens.last()?;
     if !matches!(close.kind, TokenKind::CloseParen) {
         return None;
     }
-    let open_index = find_adjacent_top_level_open_paren(tokens)?;
-    if open_index == 0 || open_index + 1 >= tokens.len().saturating_sub(1) {
+    let open_index = terminal_postfix_group(tokens)?;
+    if open_index + 1 >= tokens.len().saturating_sub(1) {
         return None;
     }
     if matches!(tokens[open_index - 1].kind, TokenKind::Colon) {
         return None;
     }
-    if !top_level_group_closes_at_end(tokens, open_index) {
-        return None;
-    }
-
-    let base = parse_inner_or_error(
-        parse_expr,
+    // A call can be part of a displacement, as in -.len(Frame)(sp).
+    // If the prefix is incomplete (e.g. .len), leave the entire call
+    // to the expression parser instead of constructing a broken tuple.
+    let base = parse_expr(
         &tokens[..open_index],
         tokens[open_index].span,
         Some("(".to_string()),
-    );
+    )
+    .ok()?;
     let mut elements = vec![base];
     elements.extend(parse_tuple_elements(
         tokens,
@@ -410,7 +403,7 @@ fn find_top_level_multiply(tokens: &[Token]) -> Option<usize> {
     None
 }
 
-fn find_adjacent_top_level_open_paren(tokens: &[Token]) -> Option<usize> {
+fn terminal_postfix_group(tokens: &[Token]) -> Option<usize> {
     let mut depth_paren = 0i32;
     let mut depth_bracket = 0i32;
     let mut depth_brace = 0i32;
@@ -422,6 +415,7 @@ fn find_adjacent_top_level_open_paren(tokens: &[Token]) -> Option<usize> {
             && matches!(token.kind, TokenKind::OpenParen)
             && index > 0
             && token.span.col_start == tokens[index - 1].span.col_end
+            && top_level_group_closes_at_end(tokens, index)
         {
             return Some(index);
         }

@@ -167,9 +167,9 @@ DosName
 OutputName	.byte "output.bin", 0
 	.align 4
 Result	.long $50544831, 0  ; PTH1 plus number of independently checked cases
-UNARY_COUNT = 12
+UNARY_COUNT = 15
 COMPARE_COUNT = 4
-RESOLVE_COUNT = 7
+RESOLVE_COUNT = 11
 UnaryCases
 ; normalize dots and repeated slash
 	.long paths.normalize, String0, String1, 0
@@ -185,6 +185,10 @@ UnaryCases
 	.long paths.normalize, String8, String9, 0
 ; bare filename has no parent
 	.long paths.parent, String10, 0, 1
+; Its author directory is the current drawer, unlike an invalid empty name.
+	.long paths.directory, String10, CurrentDrawer, 0
+	.long paths.directory, CurrentDrawer, 0, 1
+	.long paths.base, CurrentDrawer, CurrentDrawer, 0
 ; directory parent
 	.long paths.parent, String11, String12, 0
 ; volume parent
@@ -219,6 +223,12 @@ ResolveCases
 	.long String21, String33, String27, RootPair, 2, String34, 0
 ; authorizing directory folds case
 	.long String21, String35, String23, 0, 0, String36, 0
+; A bare author can include a sibling, but cannot authorize a parent or volume.
+	.long String21, CurrentDrawer, String10, 0, 0, String21, 0
+	.long String29, CurrentDrawer, String10, 0, 0, 0, -1
+	.long String21, String22, String10, 0, 0, String24, 1
+	.long String21, String22, String10, RootProject, 1, String24, 0
+CurrentDrawer	.byte 0
 String0	.byte "Work:project/./src//file", 0
 String1	.byte "Work:project/src/file", 0
 String2	.byte "Work:project/tmp/../file", 0

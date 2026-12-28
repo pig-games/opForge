@@ -68,21 +68,55 @@ fn cases() -> Vec<Case> {
             expected: None,
         });
     }
-    for (name, exported, expected) in [
-        ("alias-and-compound", "FRAME_BYTES=84", Some(vec![84])),
-        ("alias-missing-compound-present", "OTHER=84", Some(vec![3])),
+    let record = "arguments=app.Point{FRAME_BYTES:3}\n";
+    let dotted = "arguments.FRAME_BYTES .const 7\n";
+    let private = ".priv\nFRAME_BYTES=84";
+    for (name, exported, before, after, byte) in [
+        ("alias-and-compound", "FRAME_BYTES=84", record, "", Some(84)),
         (
-            "alias-private-compound-present",
-            ".priv\nFRAME_BYTES=84",
-            None,
+            "alias-missing-compound-present",
+            "OTHER=84",
+            record,
+            "",
+            Some(3),
         ),
+        ("alias-private-compound-present", private, record, "", None),
+        ("forward-compound", "OTHER=84", "", record, Some(3)),
+        (
+            "forward-with-export",
+            "FRAME_BYTES=84",
+            "",
+            record,
+            Some(84),
+        ),
+        ("forward-with-private", private, "", record, None),
+        (
+            "nested-compound",
+            "OTHER=84",
+            ".namespace inner\narguments=app.Point{FRAME_BYTES:3}\n",
+            ".endnamespace\n",
+            Some(3),
+        ),
+        ("local-dotted-declaration", "OTHER=84", dotted, "", None),
+        ("private-dotted-declaration", private, dotted, "", None),
+        ("missing-both", "OTHER=84", "", "", None),
     ] {
-        cases.push(Case {
-            name: format!("struct-extent-{name}"),
-            cpu: "68020".into(),
-            files: vec![("entry.asm", format!(".module layout_defs\n.cpu 68020\n.pub\n{exported}\n.endmodule\n.module app\n.cpu 68020\n.use layout_defs as arguments\nPoint .struct\nFRAME_BYTES .byte ?\n.endstruct\narguments=app.Point{{FRAME_BYTES:3}}\n.org $1000\n.byte arguments.FRAME_BYTES\n.endmodule\n"))],
-            expected,
-        });
+        for cpu in ["68020", "6502"] {
+            cases.push(Case {
+                name: format!("struct-extent-{name}"),
+                cpu: cpu.into(),
+                files: vec![(
+                    "entry.asm",
+                    format!(
+                        ".module layout_defs\n.cpu {cpu}\n.pub\n{exported}\n.endmodule\n\
+                         .module app\n.cpu {cpu}\n.use layout_defs as arguments\n\
+                         Point .struct\nFRAME_BYTES .byte ?\n.endstruct\n\
+                         {before}.org $1000\n.byte arguments.FRAME_BYTES\n{after}.endmodule\n"
+                    ),
+                )],
+                expected: byte.map(|value| vec![value]),
+            });
+        }
     }
     cases.push(Case {
         name: "qualified-module-compound-control".into(),
@@ -129,5 +163,5 @@ fn struct_field_name_extent_fs_uae() {
         .unwrap();
     let dir = scratch();
     let image = build_image(&root, &dir.0);
-    native_source_cases::run_source_language_batch(&root, &image, &cases(), 17);
+    native_source_cases::run_source_language_batch(&root, &image, &cases(), 34);
 }

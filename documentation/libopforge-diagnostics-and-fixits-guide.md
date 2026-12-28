@@ -116,6 +116,13 @@ That keeps the host behavior explainable and avoids discarding structured remedi
 
 Prepared sessions expose `SourceMap` plus dependency-file metadata gathered during expansion and module loading.
 
+Treat `SourceOrigin.file` as a host path when matching an editor buffer.
+It preserves the spelling supplied or constructed by the source provider.
+For example, resolving a module under `/virtual` can produce
+`/virtual\modules\dep.asm` on Windows and `/virtual/modules/dep.asm` on
+macOS. Compare paths using the host's path rules. If your application
+requires slash-only identifiers, convert them at that boundary.
+
 Use `SourceMap` when the host needs to:
 
 - display diagnostics against original files instead of expanded source

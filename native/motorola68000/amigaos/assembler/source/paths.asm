@@ -28,6 +28,19 @@ REQUEST_BYTES = Request.Count+4
 ; 1 invalid or no separator. Other registers preserved. No filesystem access.
 
 parent	.block
+	bsr.w directory
+	bne.w done
+	tst.b (a1)
+	seq d0
+	andi.l #1, d0
+done
+	rts
+	.bend  ; parent
+
+; A0=NUL source path,A1=CAPACITY-byte destination. D0/CCR=0 for a valid
+; source directory, 1 for an empty or overlong source. Other registers kept.
+; A bare filename belongs to the current AmigaDOS drawer (empty prefix).
+directory	.block
 	movem.l d1-d3/a0-a2, -(sp)
 	movea.l a0, a2
 	moveq #0, d2
@@ -47,14 +60,16 @@ nextSeparator
 	addq.l #1, d2
 	bra.w findSeparator
 foundSeparator
-	tst.l d3
-	bmi.w pathBad
+	tst.l d2
+	beq.w pathBad
 	move.l d3, d2
 	addq.l #1, d2
+	beq.w terminate
 copyParent
 	move.b (a0)+, (a1)+
 	subq.l #1, d2
 	bne.w copyParent
+terminate
 	clr.b (a1)
 	moveq #0, d0
 	bra.w parentDone
@@ -64,7 +79,7 @@ parentDone
 	movem.l (sp)+, d1-d3/a0-a2
 	tst.l d0
 	rts
-	.bend  ; parent
+	.bend  ; directory
 
 ; A0=NUL base,A1=CAPACITY-byte destination. Copy base with a final separator.
 ; D0/CCR=0 success,1 invalid/too long; other registers preserved.
@@ -81,6 +96,8 @@ baseByte
 	addq.l #1, d1
 	bra.w baseByte
 baseEnd
+	tst.l d1
+	beq.w baseReady
 	cmpi.b #'/', -1(a1)
 	beq.w baseReady
 	cmpi.b #':', -1(a1)
@@ -129,7 +146,7 @@ prefixNext
 appendName
 	suba.l #1, a0
 	tst.l d7
-	beq.w invalidPath
+	beq.w baseReady
 	cmpi.b #':', -1(a0)
 	beq.w baseReady
 	cmpi.l #CAPACITY-2, d7
@@ -384,7 +401,7 @@ distinct
 authorize	.block
 	movem.l d1-d5/a0-a2, -(sp)
 	lea State.Scratch(a5), a1
-	bsr.w parent
+	bsr.w directory
 	bne.w denied
 	bsr.w allowed
 	beq.w permitted
@@ -440,13 +457,21 @@ compareByte
 rootEnd
 	lea State.Scratch+1(a5), a2
 	cmpa.l a2, a1
-	beq.w allowed
+	beq.w current
 	move.b (a0), d0
 	beq.w allowed
 	cmpi.b #'/', d0
 	beq.w allowed
 	cmpi.b #':', -2(a1)
 	beq.w allowed
+	bra.w notAllowed
+	; A normalized relative path cannot escape its floor. A volume or
+	; assign still needs a matching explicit root, even for a bare author.
+current
+	move.b (a0)+, d0
+	beq.w allowed
+	cmpi.b #':', d0
+	bne.w current
 notAllowed
 	moveq #1, d0
 	rts

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fmt;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use api::asm::{Assembler, AssemblerWorkflowError};
 use api::diagnostics::{AsmRunError, AsmRunReport, Severity};
+use api::io::{FsOutputSink, OutputSink};
 
 use crate::{
-    input_base_from_path, validate_cli, Cli, CliConfig, OutputFormat, BUILD_PROFILE_SUMMARY,
-    VERSION,
+    input_base_from_path, validate_cli, Cli, CliConfig, DiagnosticsSinkConfig, OutputFormat,
+    BUILD_PROFILE_SUMMARY, VERSION,
 };
 
 pub struct CliRunReport {
@@ -120,6 +122,26 @@ pub fn has_werror_violations(reports: &[CliRunReport]) -> bool {
     })
 }
 
+struct CliOutputSink(Vec<PathBuf>);
+
+impl OutputSink for CliOutputSink {
+    fn reserved_paths(&self) -> &[PathBuf] {
+        &self.0
+    }
+    fn create_dir_all(&self, path: &Path) -> io::Result<()> {
+        FsOutputSink.create_dir_all(path)
+    }
+    fn create_file(&self, path: &Path) -> io::Result<Box<dyn Write>> {
+        FsOutputSink.create_file(path)
+    }
+    fn write_text(&self, path: &Path, content: &str) -> io::Result<()> {
+        FsOutputSink.write_text(path, content)
+    }
+    fn write_bytes(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        FsOutputSink.write_bytes(path, bytes)
+    }
+}
+
 fn run_one(
     cli: &Cli,
     asm_name: &str,
@@ -132,6 +154,11 @@ fn run_one(
         OutputFormat::Json => api::asm::OutputFormat::Json,
     };
     let header_title = format!("opForge Assembler v{VERSION} | {BUILD_PROFILE_SUMMARY}");
+    let mut sink = CliOutputSink(Vec::new());
+    if let DiagnosticsSinkConfig::File { path, .. } = &config.diagnostics_sink {
+        sink.0.push(path.clone());
+    }
+    sink.0.extend(config.fixits_output.iter().cloned());
     let mut builder = Assembler::builder(root_path)
         .output_base(output_base)
         .defines(&config.defines)
@@ -192,6 +219,9 @@ fn run_one(
         builder = builder.tab_size(tab_size);
     }
 
+    if !sink.0.is_empty() {
+        builder = builder.output_sink(&sink);
+    }
     builder.assemble()
 }
 
@@ -324,10 +354,16 @@ mod tests {
             let dir = unique_temp_dir("cli-core-source-output");
             let source = dir.join("main.asm");
             let output = dir.join(format!("source-selected.{extension}"));
+            // Both directives read assembly string literals with escape sequences.
+            let path = output
+                .to_str()
+                .unwrap()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
             let directives = if extension == "hex" {
-                format!(".meta.output.hex \"{}\"\n.byte $42\n", output.display())
+                format!(".meta.output.hex \"{path}\"\n.byte $42\n")
             } else {
-                format!(".region rom, $1000, $10ff\n.section code, kind=code\n.byte $42\n.endsection\n.place code in rom\n.output \"{}\", format=bin, sections=code\n", output.display())
+                format!(".region rom, $1000, $10ff\n.section code, kind=code\n.byte $42\n.endsection\n.place code in rom\n.output \"{path}\", format=bin, sections=code\n")
             };
             write_text(&source, &format!(".module main\n{directives}.endmodule\n"));
             let cli = Cli::parse_from(["opforge", "-i", source.to_str().expect("source path")]);

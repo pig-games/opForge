@@ -584,7 +584,7 @@ pub(crate) fn run_compact_cli_files_from_env(
     });
     let quote = |value: &str| format!("\"{}\"", value.replace('*', "**"));
     let mut command = format!(
-        "--runtime-package Work:input.bin -i {} {} Work:output.bin",
+        "--no-env --runtime-package Work:input.bin -i {} {} Work:output.bin",
         quote(&entry_path),
         if hunk_output { "--hunk" } else { "--bin" }
     );
@@ -4356,15 +4356,28 @@ mod native_guarded_iterables;
 #[cfg(test)]
 #[path = "tests/native_hunk_unit.rs"]
 mod native_hunk_unit;
+
+#[cfg(test)]
+#[path = "tests/native_cli_parity.rs"]
+mod native_cli_parity;
+#[cfg(test)]
+#[path = "tests/native_environment_cli.rs"]
+mod native_environment_cli;
 #[cfg(test)]
 #[path = "tests/native_include_collections.rs"]
 mod native_include_collections;
+#[cfg(test)]
+#[path = "tests/native_input_extensions.rs"]
+mod native_input_extensions;
 #[cfg(test)]
 #[path = "tests/native_iterable_loops.rs"]
 mod native_iterable_loops;
 #[cfg(test)]
 #[path = "tests/native_lexical_names.rs"]
 mod native_lexical_names;
+#[cfg(test)]
+#[path = "tests/native_linklib_visibility.rs"]
+mod native_linklib_visibility;
 #[cfg(test)]
 #[path = "tests/native_word_string_data.rs"]
 mod native_word_string_data;
@@ -4425,6 +4438,9 @@ mod native_struct_literal_values;
 #[cfg(test)]
 #[path = "tests/native_struct_name_edges.rs"]
 mod native_struct_name_edges;
+#[cfg(test)]
+#[path = "tests/native_struct_operands.rs"]
+mod native_struct_operands;
 #[path = "tests/native_struct_parameters.rs"]
 mod native_struct_parameters;
 #[path = "tests/native_struct_vm.rs"]

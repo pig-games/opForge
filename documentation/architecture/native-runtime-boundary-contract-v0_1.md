@@ -18,7 +18,7 @@ instruction selection.
 | Owner | Responsibility | Boundary |
 | --- | --- | --- |
 | `main` | Compose the executable entry and embedded/external package catalog. | Delegate Shell behavior to `opforge.cli.entry`. |
-| `opforge.cli.*` | Parse arguments, resolve input/target defaults, present progress and construct the driver request. | Target preamble selection uses shared TKVM/PRVM programs; CLI code does not implement instruction grammar or encoding. |
+| `opforge.cli.*` | Parse arguments, apply Shell defaults in `opforge.cli.environment`, resolve input and target, present progress and construct the driver request. | Target preamble selection uses shared TKVM/PRVM programs. CLI code does not implement instruction grammar or encoding. |
 | `opforge.assembler.driver` and its literal helpers | Construct requests, coordinate publication/admission and sequence root assembly/output phases. Qualification scope is recorded in the review status. | Borrow actual source/module/output owners without substituting their states or frontend frames. Driver facets remain coordinator adapters. |
 | `opforge.assembler.prepare.*`, `source.*`, `language.*` | Token/record binding, source suspension, declarations, templates and execution of shared controls. | Shared EXVM/PRVM/TKVM own grammar; source/session glue supplies bounded requests and declaration context. `source.program` is the sole owner of configured module order before root macro execution; the frontend retains binding/preparation responsibilities. |
 | `opforge.assembler.symbols.*`, `values.*`, `modules.*` | Symbol/value ownership, scope/configuration, demanded exports, identity remapping, pointer-free module objects and stored interfaces. | Consumers borrow bounded views. Producer storage retires only after successful publication; persistent validity metadata is invalidated before object replacement. |
@@ -626,8 +626,14 @@ full imported path, including an undeclared complete member spelling. Scope
 occurrence capture uses that identity before checking local declarations. Its
 imported plans retain the canonical spelling and a global lexical origin, so
 ordinary prefix lookup and later whole-name finalization cannot recapture an
-alias-local declaration. Without a member plan, the original source ID still
-passes through ordinary import resolution and visibility diagnostics. Failed
+alias-local declaration. If the complete imported target is absent and no
+canonical prefix supplies a plan, capture can project fields from a bare
+lexical value whose name matches the first component. Only that base uses
+the original lexical scope. The proxy retains the canonical whole name,
+including for forward completion and visibility checks. A local dotted
+declaration cannot replace a missing export. Without a member plan, the
+original source ID still passes through ordinary import resolution and
+visibility diagnostics. Failed
 routing leaves the original reference deferred without selecting a local fallback;
 inactive occurrences are not rejected prematurely. Sticky provider failures remain
 fatal. Forward completion delegates to this same capture path rather than

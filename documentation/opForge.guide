@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 28fc251ada0c2ee71cb450b4c05a141af8278b641c9ddf93a7942650521d3ec3
+@remark Markdown SHA-256 0c6a3c6ef0d425da0d43fc64b9757f2eaf77ca6a5c7753a9be47275062ed11b0
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -189,25 +189,30 @@ or directive, try the @{"index" link INDEX}.
 @{b}Install the PC edition@{ub}
 @{"Up" link install-and-assemble-one-file}  @{"Contents" link MAIN}
 
-Extract the archive for your platform from GitHub Releases
-(https://github.com/pig-games/opForge/releases). Keep the extracted
-directory together. The standard PC archive contains:
+Extract your platform's archive from GitHub Releases
+(https://github.com/pig-games/opForge/releases). Keep this directory
+together.
 
   opforge-<version>-<platform>/
       opforge                  # opforge.exe on Windows
       opforge-lsp              # opforge-lsp.exe on Windows
       libopforge.so            # shared library; name varies by platform
       opforge.h
+      support/compat/mot.i
+      documentation/           # reference manual and migration guide
       README.md
+      RELEASE_NOTES_<version>.md
       LICENSE
 
-The shared library is libopforge.so on Linux, libopforge.dylib on macOS,
-and opforge.dll on Windows. The Windows archive also contains an import
-library (opforge.dll.lib or opforge.lib). The shared library, header, and
-import library are for embedding. The standard binaries do not require a
-separate CPU support folder. Add the extracted directory to PATH or invoke
-the executable by its full path. To build from a source checkout, follow
-the build instructions (../README.md).
+Add the directory to PATH or invoke the executable by its full path. The
+PC binaries include CPU support. Keep mot.i for the Motorola example
+(motorola-source-migration.md#amigaos-follow-up). See the checkout
+instructions (../README.md#build-and-examples-from-a-source-checkout) to
+build from source.
+
+For the preview C ABI, use the matching header and library. Linux uses
+libopforge.so, macOS uses libopforge.dylib and Windows uses opforge.dll
+with opforge.dll.lib or opforge.lib. Rebuild integrations on upgrade.
 @endnode
 
 @node install-on-amigaos "Install on AmigaOS"
@@ -217,41 +222,30 @@ the build instructions (../README.md).
 @{b}Install on AmigaOS@{ub}
 @{"Up" link install-and-assemble-one-file}  @{"Contents" link MAIN}
 
-Extract the opforge-<ref>-amigaos-m68k.lha release archive with LhA and
-double-click @{b}Install-opForge@{ub} in the extracted drawer. Choose an install
-drawer for the assembler and its CPU support files. The installer copies
-the matching runtime library to LIBS:. Open documentation/opForge.guide in
-MultiView to browse the manual and its alphabetical index.
+Extract opforge-<ref>-amigaos-m68k.lha with LhA. Double-click
+@{b}Install-opForge@{ub} and choose a dedicated drawer. If the selection shows only
+SYS:, use @{b}Make New Drawer...@{ub} to create SYS:opForge. Check the destination
+before choosing @{b}Proceed@{ub}. The installer puts the matching runtime in LIBS:.
+Open documentation/opForge.guide in MultiView for the manual and index.
+Use -M with the installed support/compat drawer for Motorola source
+(motorola-source-migration.md#amigaos-follow-up).
 
-The installer also keeps support/compat/mot.i and the Motorola migration
-guide (motorola-source-migration.md) in the chosen drawer. For a Motorola
-source project outside that drawer, add the installed compatibility
-directory with -M. See @{".syntax" link syntax-experimental}.
-
-For a manual installation, transfer the matching executable, runtime
-library, and @{b}whole@{ub} cpu-support/ tree together. The deployable part of the
-default AmigaOS build (../native/README.md) has this shape:
+For a manual install, copy these files from the same extracted archive.
 
   opforge-amigaos/
       opforge
-      libs/
-          opforge.library
-      cpu-support/
-          <family>/
-              common.opn
-              <cpu>.opn        # one per canonical CPU in that family
-          ...
+      libs/opforge.library
+      cpu-support/             # keep the whole tree beside opforge
+      support/compat/mot.i
 
-Keep cpu-support/ next to opforge. From the transferred directory, install
-the library:
+From that drawer, install the matching runtime library.
 
   Copy libs/opforge.library LIBS:
 
-Then run the assembler from that directory, qualify its path, or add that
-directory to your AmigaDOS command path. Keep each release's library and
-CPU support files with the executable it was built for. The standalone
-builder option changes the library deployment; see the linked @{b}AmigaOS@{ub}
-build instructions if you choose that profile.
+Run opforge from that drawer, give its full path or add the drawer to your
+AmigaDOS command path. Each family under cpu-support/ has a common.opn and
+one <cpu>.opn per canonical CPU. The standalone build embeds the runtime.
+See the build instructions (../native/README.md) for that profile.
 @endnode
 
 @node assemble-and-inspect-one-file "Assemble and inspect one file"
@@ -261,7 +255,8 @@ build instructions if you choose that profile.
 @{b}Assemble and inspect one file@{ub}
 @{"Up" link install-and-assemble-one-file}  @{"Contents" link MAIN}
 
-Save this as hello.asm in your working directory:
+Save this as hello.asm in an empty working directory. The commands below
+skip environment defaults.
 
       .cpu 6502
       .org $1000
@@ -270,14 +265,14 @@ Save this as hello.asm in your working directory:
 
 @{b}PC edition@{ub}:
 
-  opforge --bin hello.bin hello.asm
+  opforge --no-env --bin hello.bin hello.asm
 
 On Windows use opforge.exe (or .\\opforge.exe in PowerShell when it is in
 the current directory and not on PATH).
 
-@{b}AmigaOS@{ub}:
+@{b}AmigaOS@{ub} with opForge installed in SYS:opForge
 
-  opforge -i hello.asm --bin hello.bin
+  SYS:opForge/opforge --no-env -i hello.asm --bin hello.bin
 
 The raw binary contains the three bytes A9 2A 60. It has no load-address
 header; .org $1000 sets the address used during assembly. See
@@ -666,11 +661,12 @@ Inner scope symbols shadow outer symbols with the same name. Forward
 scalar references obey this rule too: a local definition later in the
 block takes precedence over an already-defined outer symbol. Dotted paths
 also search relative to the current and parent scopes before the global
-spelling. Imported aliases and full imported module paths select the
-imported binding first, even if a local scope has the same name. Missing,
-private or ambiguous imported targets do not fall back to a local binding.
-Blocks and namespaces must be closed before .end or the end of the source;
-an unfinished scope is an error.
+spelling. An import alias or full module path takes precedence over a
+local dotted declaration. Private and ambiguous imports remain errors. If
+the imported module has no size, args.size can still read a field of a
+local record named args. A local declaration named args.size cannot supply
+a missing export. Close blocks and namespaces before .end or the end of
+the source.
 
 The @{b}AmigaOS@{ub} assembler limits qualified declaration names to 255 bytes. A
 longer speculative lookup candidate does not prevent a reference from
@@ -1298,13 +1294,15 @@ Struct literal validation rules:
 Field names are case-insensitive; their order in a literal is
 unrestricted. Instances retain their values when copied to another symbol.
 Instances are not implicit numbers and do not support .len. A scalar
-directive can interpret the original struct name as the type's byte size.
-Assignments preserve the type; typed aliases and compound expressions do
-not convert it implicitly. .len explicitly returns the byte size of the
-type or its alias.
+directive or instruction can use the original struct name alone as its
+byte size. For the two-byte Point above, .byte Point emits 02 and move.l
+#Point,d0 loads 2 on 68000-family targets. Assignments preserve the type.
+Use .len(Point) for arithmetic, as in lea -.len(Point)(sp),sp, and
+.len(Alias) for a typed alias.
 
-For example, .byte Point uses the original type's size as the value to
-emit.
+In a Hunk, field offsets and sizes are absolute. For example, in move.l
+buffer+imported.Frame.tail,d3 the linker relocates the address of buffer
+with the field offset added. The field itself needs no relocation.
 
 Member resolution keeps a unified namespace:
 
@@ -3133,7 +3131,9 @@ Notes:
   full: an active missing include in a sibling module is an error, but an
   unselected module file is not opened for its includes.
 - Includes search the including file's directory first, then the entry
-  file's directory, then explicit -I/--include-path roots.
+  file's directory, then OPFORGE_INCLUDE_PATHS and explicit
+  -I/--include-path roots. A bare source filename uses the current
+  directory.
 - Absolute include paths and parent-relative traversals are accepted only
   when they resolve inside those allowed roots.
 
@@ -4387,13 +4387,17 @@ section selection.
 Both editions can generate a relocatable Amiga HUNK_UNIT from a flat
 source with one implicit CODE section. For example:
 
-  opforge --cpu 68020 answer.s --hunk-object answer.o
+  opforge --cpu 68020 answer.s --hunk-object
+  opforge --cpu 68020 -i answer.s --hunk-object
+  opforge --cpu 68020 answer.s --hunk-object custom.obj
 
-Omit the .output line from the source example below when using the CLI
-flag. The @{b}PC edition@{ub} requires the output filename. On @{b}AmigaOS@{ub}, the
-filename may be omitted (opforge --cpu 68020 answer.s --hunk-object), in
-which case the output uses the derived basename and .o extension. Place
-the input before the flag when omitting the filename.
+Omit the .output line from the source example below for these commands.
+The first two forms both write answer.o. Put the input first when omitting
+the filename. A following value is an output name, so a lone source name
+after --hunk-object is ambiguous and rejected. An explicit name is used as
+given, even without an extension. An empty string is invalid. On the @{b}PC
+edition@{ub}, -o build/answer puts the derived answer.o or an explicit relative
+name such as custom.obj under build/.
 
 The object writer supports module-level .export of address labels, local
 32-bit relocations and resolved same-section branches. Use .extern for
@@ -4405,19 +4409,26 @@ Compact guards can still inspect the local address for alignment. See the
 native object limits and example
 (motorola-source-migration.md#standalone-code-objects-on-amigaos).
 
-For explicit sections on AmigaOS, omit --hunk-object and use one .output
-"unit.o", format=hunk-object, sections=code,data,bss with up to 32
-concrete sections in output order. Only format and sections are supported
-on this declaration. Close each dotted .section with .endsection. Specify
-memory=any, memory=chip or memory=fast at most once per .section. Use .res
-byte,n for BSS. See the three-section example
+For explicit dotted sections on either edition, omit --hunk-object and use
+.output "unit.o", format=hunk-object, sections=code,data,bss. On AmigaOS
+select up to 32 concrete sections in output order. Only format and
+sections are supported on this declaration. Close each dotted .section
+with .endsection. Specify memory=any, memory=chip or memory=fast at most
+once per .section. Use .res byte,n for BSS. See the three-section example
 (motorola-source-migration.md#named-sections-on-amigaos). Logical mappings
-and additional output declarations are unsupported on this native object
-path.
+are unsupported on this native object path.
 
-On the @{b}PC edition@{ub}, the explicit CLI output filename retains its extension.
-Use only one of --hunk and --hunk-object on the command line. On the @{b}PC
-edition@{ub}, a separate source output can coexist at a different path.
+Use only one of --hunk and --hunk-object on the command line. A
+source-declared Hunk executable or object can share the implicit CODE
+selection at a different destination. On AmigaOS the two outputs must use
+that same selection. Executables require resolved imports. Give each
+output and listing its own path, separate from inputs including .incbin
+files. On the @{b}PC edition@{ub} this also applies to -E and --fixits-output. When
+a report conflicts with an input or object, the CLI leaves the files alone
+and reports the conflict on standard error. Motorola SECTION switches
+retain the implicit opening CODE hunk and can add named hunks to the CLI
+object. The output basename is the HUNK_UNIT name, so use matching
+basenames for byte comparisons.
 
   .cpu 68000
   .export _Answer
@@ -4558,11 +4569,16 @@ the export name if it contains characters outside @{b}opForge@{ub} identifier
 syntax. Imported addresses can be used in supported 32-bit absolute
 relocation fields.
 
-A module brought in through .use can declare its own .linklib. Each path
-is resolved relative to the declaring file or through an include root such
-as -I. The linker selects members from the declared archives, searching
-for exports in declaration order. The PC CLI's --dependencies option
-includes the archive files in the build rule.
+A module brought in through .use can declare its own .linklib. The binding
+follows the declaring module's @{"visibility" link pub-priv}. To expose bridge.answer to a
+caller, put .pub before the binding in bridge and restore .priv afterward.
+Both jsr bridge.answer and .long bridge.answer require a public binding
+across modules. A private binding is still usable inside bridge.
+
+Each path is resolved relative to the declaring file or through an include
+root such as -I. The linker selects members from the declared archives,
+searching for exports in declaration order. The PC CLI's --dependencies
+option includes the archive files in the build rule.
 
 The optional from clause names a module that can produce a missing
 archive.
@@ -4777,26 +4793,26 @@ Inputs:
   not mix the two forms. Omitted input or . selects the current folder. A
   file input uses its stem as the default output base; a folder input uses
   the folder name.
-  - Both editions accept .s and .asm and select a single main.s or
-    main.asm in a folder. Matching is case-insensitive. Try .s and .i for
-    new projects on systems with short filenames.
-  - On PC, -i is repeatable. A folder also accepts main.i and main.inc.
-    Keep exactly one eligible entry at the top level.
-  - AmigaOS accepts one input.
-- --input-asm-ext <EXT>, --input-inc-ext <EXT> (@{b}PC edition@{ub}): set the
-  accepted assembly and include extension lists, respectively. The options
-  are repeatable. Defaults are s, asm and i, inc when the respective list
-  is not set. A direct file uses the assembly list; folder entry selection
-  accepts either list. These options do not change which extensions are
-  scanned for modules. @{b}AmigaOS@{ub} uses its built-in extension rules and does
-  not accept these options.
+  - Both editions accept .s and .asm files directly. A folder needs
+    exactly one of main.s, main.asm, main.i or main.inc at the top level.
+    Matching is case-insensitive. Try .s and .i for new projects on
+    systems with short filenames.
+  - On PC, -i is repeatable. AmigaOS accepts one input.
+- --input-asm-ext <EXT>, --input-inc-ext <EXT>: replace the assembly and
+  include lists independently. Repeat a flag to allow more extensions, for
+  example --input-asm-ext s --input-asm-ext src. Leading dots are
+  optional. Empty extensions are rejected. A direct file uses the assembly
+  list. A folder accepts a single main.* matching either list. Repeating
+  an extension does not duplicate a match. Module discovery keeps its own
+  rules. AmigaOS allows 512 bytes per list, including one terminator per
+  extension and a final terminator.
 - -I, --include-path <DIR>: adds an include search root (repeatable). See
   @{"textual includes" link 71-textual-includes} for filename lookup.
 - -M, --module-path <DIR>: adds a module search root (repeatable). The
-  entry file's directory comes first; additional roots follow in the order
-  specified. On the @{b}PC edition@{ub}, directories from OPFORGE_MODULE_PATHS
-  precede the command-line roots. On @{b}AmigaOS@{ub}, supply additional module
-  roots with -M. See @{"module search and dependency order" link module-search-and-dependency-o}.
+  entry file's directory comes first. On both editions, directories from
+  OPFORGE_MODULE_PATHS precede the command-line roots. Multiple matching
+  module definitions still cause an ambiguity error. See
+  @{"module search and dependency order" link module-search-and-dependency-o}.
 
 Outputs:
 
@@ -4804,13 +4820,14 @@ Outputs:
 - -x, --hex [FILE]: Intel HEX output (optional filename).
 - -s, --srec [FILE]: Motorola S-record output (optional filename).
 - --hunk [FILE]: @{b}AmigaOS@{ub} Hunk executable output (optional filename).
-- --hunk-object FILE: writes a @{"standalone Hunk object" link standalone-hunk-objects} with an implicit
-  CODE section in both editions. On @{b}AmigaOS@{ub}, the filename is optional and
-  defaults to the derived basename with .o; put the input before the flag
-  when omitting it. Use a source output declaration for an object with
-  named sections.
+- --hunk-object [FILE]: writes a @{"standalone Hunk object" link standalone-hunk-objects} with an implicit
+  CODE section on both editions. Put the input first, as in opforge main.s
+  --hunk-object, to derive main.o. An explicit name is kept exactly. Use a
+  source output declaration to select dotted sections.
 - -b, --bin [FILE:ssss:eeee|ssss:eeee|FILE]: binary image with optional
-  range(s), repeatable (ssss/eeee are 4-8 hex digits).
+  range(s), repeatable (ssss/eeee are 4-8 hex digits). On Windows a full
+  drive path such as C:\\work\\hello.bin works with or without a range
+  suffix.
 - --dependencies <FILE>: write Makefile-compatible dependency rules.
 - --dependencies-append: append dependency rules to an existing dependency
   file.
@@ -4868,10 +4885,14 @@ Other options:
   limits. The option never enables the profile by itself.
 - --no-env skips opForge configuration variables and their validation. It
   leaves explicit options, source directives and the operating system
-  environment intact. @{b}AmigaOS@{ub} reads only OPFORGE_SYNTAX; supply the CPU,
-  definitions and other options explicitly. On the @{b}PC edition@{ub}, --cpu
-  overrides OPFORGE_CPU, and -D overrides matching names in
-  comma-separated OPFORGE_DEFINES.
+  environment intact. On both editions --cpu overrides OPFORGE_CPU. Supply
+  comma-separated definitions in OPFORGE_DEFINES. The last definition
+  wins, with explicit -D options taking precedence regardless of name
+  case. OPFORGE_INCLUDE_PATHS and OPFORGE_MODULE_PATHS add search roots
+  after local lookup and before -I and -M, respectively. Separate roots
+  with : on macOS and Linux, or ; on Windows and @{b}AmigaOS@{ub}. For example, Set
+  OPFORGE_INCLUDE_PATHS "Work:headers;SDK:Include" sets a default for the
+  current Amiga Shell. Device and assign names retain their colons.
 - --cpu <ID>: select the initial CPU before source parsing (.cpu in source
   can still override later). It uses the same case-insensitive canonical
   names and registered aliases as .cpu; for example, 6502 resolves to
@@ -4906,7 +4927,10 @@ invocation:
   output base's directory, normally the working directory for a single
   input with no output path override. A literal path in a source .output
   directive is relative to the process working directory, or to the
-  configured output directory when one is set.
+  configured output directory when one is set. With an output directory,
+  keep .output, .mapfile and .exportsections paths under it. On Windows
+  this excludes both rooted paths like /file.o and drive-relative paths
+  like C:file.o.
 - Formatter mode (--fmt, --fmt-check, --fmt-write, --fmt-stdout) requires
   at least one input and cannot be combined with assembler output flags or
   fixit options.
@@ -4932,8 +4956,12 @@ invocation:
 
 The @{b}AmigaOS@{ub} CLI also accepts --runtime-package FILE for explicit BS54
 input and -d/--dialect NAME to select a package dialect.
---reference-modules preserves the shared preparation path. The incremental
-and scratch options below are specific to @{b}AmigaOS@{ub}. Use the @{b}AmigaOS@{ub}
+--reference-modules preserves the shared preparation path. An explicit
+runtime package bypasses OPFORGE_CPU. Other defaults still apply unless
+you specify --no-env. Environment and command-line options share the
+limits of 8 extra module roots, 15 extra include roots and 4096 bytes of
+definitions (including one terminator per definition). The incremental and
+scratch options below are specific to @{b}AmigaOS@{ub}. Use the @{b}AmigaOS@{ub}
 executable's --help for supported input, output, and diagnostic flags.
 
 The default @{b}AmigaOS@{ub} package includes the opforge executable, its

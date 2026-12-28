@@ -690,7 +690,7 @@ pub fn parse_bin_output_arg(arg: &str) -> Result<BinOutputSpec, &'static str> {
         });
     }
 
-    if !arg.contains(':') {
+    if !arg.contains(':') || is_absolute_drive_name(arg) {
         return Ok(BinOutputSpec {
             name: Some(arg.to_string()),
             range: None,
@@ -702,6 +702,19 @@ pub fn parse_bin_output_arg(arg: &str) -> Result<BinOutputSpec, &'static str> {
     }
 
     Err("Invalid -b/--bin argument; use ssss:eeee, name:ssss:eeee, or name only (4-8 hex digits)")
+}
+
+// A host drive prefix can own one colon. Any additional colon must already
+// have been consumed as part of a complete range suffix above.
+fn is_absolute_drive_name(arg: &str) -> bool {
+    use std::path::Prefix;
+    let path = Path::new(arg);
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        && path.has_root()
+        && arg.matches(':').count() == 1
 }
 
 pub fn parse_bin_range_str(s: &str) -> Option<BinRange> {
@@ -932,6 +945,34 @@ pub fn resolve_output_base(
 mod tests {
     use super::*;
 
+    #[test]
+    fn bin_filename_accepts_only_host_drive_prefixes_outside_ranges() {
+        for name in [
+            r"C:\work\demo.bin",
+            "D:/work/demo.bin",
+            r"\\?\C:\work\demo.bin",
+        ] {
+            let result = parse_bin_output_arg(name);
+            if cfg!(windows) {
+                let spec = result.expect("absolute drive-qualified binary name");
+                assert_eq!(spec.name.as_deref(), Some(name));
+                assert!(spec.range.is_none());
+            } else {
+                assert!(result.is_err(), "{name}");
+            }
+            let ranged = parse_bin_output_arg(&format!("{name}:1000:1002")).unwrap();
+            assert_eq!(ranged.name.as_deref(), Some(name));
+            let range = ranged.range.unwrap();
+            assert_eq!((range.start, range.end), (0x1000, 0x1002));
+            for suffix in [":", ":oops", ":1000", ":1002:1000"] {
+                assert!(parse_bin_output_arg(&format!("{name}{suffix}")).is_err());
+            }
+        }
+        for invalid in ["C:demo.bin", "other:demo.bin", "1000:0001"] {
+            assert!(parse_bin_output_arg(invalid).is_err(), "{invalid}");
+        }
+    }
+
     fn empty_metadata() -> RootMetadata {
         RootMetadata::default()
     }
@@ -963,7 +1004,7 @@ mod tests {
         let meta = empty_metadata();
         let out_dir = PathBuf::from("/output/dir");
         let result = resolve_output_base("myfile", Some(&out_dir), &meta, "8085", None);
-        assert_eq!(result, "/output/dir/myfile");
+        assert_eq!(result, out_dir.join("myfile").to_str().unwrap());
     }
 
     #[test]
@@ -978,7 +1019,7 @@ mod tests {
             "8085",
             None,
         );
-        assert_eq!(result, "/output/dir/myfile");
+        assert_eq!(result, out_dir.join("myfile").to_str().unwrap());
     }
 
     #[test]
@@ -987,7 +1028,7 @@ mod tests {
         let out_dir = PathBuf::from("/out");
         // When out_dir is present, input_base is the selected base (metadata name is not used).
         let result = resolve_output_base("/abs/prog", Some(&out_dir), &meta, "8085", None);
-        assert_eq!(result, "/out/prog");
+        assert_eq!(result, out_dir.join("prog").to_str().unwrap());
     }
 
     #[test]
@@ -1010,7 +1051,7 @@ mod tests {
         let out_dir = PathBuf::from("/out");
         // Only the final component of input_base is kept; the subdirectory is rewritten.
         let result = resolve_output_base("subdir/myfile", Some(&out_dir), &meta, "8085", None);
-        assert_eq!(result, "/out/myfile");
+        assert_eq!(result, out_dir.join("myfile").to_str().unwrap());
     }
 
     #[test]
@@ -1045,7 +1086,11 @@ mod tests {
             resolve_bin_path_checked("/virtual/out/main", Some("build/image"), None, 1, 0)
                 .expect("relative bin path should be anchored");
 
-        assert_eq!(resolved, "/virtual/out/build/image.bin");
+        let expected = Path::new("/virtual")
+            .join("out")
+            .join("build")
+            .join("image.bin");
+        assert_eq!(resolved, expected.to_str().unwrap());
     }
 
     #[test]

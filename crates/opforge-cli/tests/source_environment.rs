@@ -4,11 +4,33 @@ use std::fs;
 use std::process::{Command, Output};
 
 fn assemble(source: &str, args: &[&str], vars: &[(&str, &str)]) -> (Output, Vec<u8>) {
+    assemble_files(source, args, vars, &[])
+}
+
+fn assemble_files(
+    source: &str,
+    args: &[&str],
+    vars: &[(&str, &str)],
+    files: &[(&str, &str)],
+) -> (Output, Vec<u8>) {
     let dir = tempfile::tempdir().expect("temporary project");
-    let input = dir.path().join("main.asm");
+    let source_dir = dir.path().join("src");
+    fs::create_dir(&source_dir).unwrap();
+    let input = source_dir.join("main.asm");
     let output_path = dir.path().join("main.bin");
     fs::write(&input, source).unwrap();
-    fs::write(dir.path().join("leaf.i"), "    .byte $42\n").unwrap();
+    fs::write(source_dir.join("leaf.i"), "    .byte $42\n").unwrap();
+    for (relative, text) in files {
+        let path = dir.path().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let translate = |arg: &str| {
+        arg.strip_prefix("Work:").map_or_else(
+            || arg.to_owned(),
+            |path| dir.path().join(path).to_string_lossy().into_owned(),
+        )
+    };
     let mut command = Command::new(env!("CARGO_BIN_EXE_opforge"));
     // Isolate configuration without removing PATH or instrumentation variables.
     for key in [
@@ -47,10 +69,21 @@ fn assemble(source: &str, args: &[&str], vars: &[(&str, &str)]) -> (Output, Vec<
         .arg(&input)
         .arg("--bin")
         .arg(&output_path)
-        .args(args)
+        .args(args.iter().map(|arg| translate(arg)))
         .env("NO_COLOR", "1");
     for (key, value) in vars {
-        command.env(key, value);
+        if matches!(*key, "OPFORGE_MODULE_PATHS" | "OPFORGE_INCLUDE_PATHS")
+            && value.contains("Work:")
+        {
+            let paths = value
+                .split(';')
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map(&translate);
+            command.env(key, std::env::join_paths(paths).unwrap());
+        } else {
+            command.env(key, value);
+        }
     }
     let output = command.output().expect("run CLI");
     let bytes = fs::read(output_path).unwrap_or_default();
@@ -181,4 +214,106 @@ fn cpu_and_defines_have_explicit_overrides_and_source_cpu_wins() {
     );
     success(&output);
     assert_eq!(bytes, [0xea]);
+}
+
+#[test]
+fn define_csv_trims_blanks_and_last_duplicate_wins() {
+    let (output, bytes) = assemble(
+        " .byte VALUE,OTHER\n",
+        &["--cpu", "68020"],
+        &[("OPFORGE_DEFINES", " , VALUE=1, , VALUE=2, OTHER=4, ")],
+    );
+    success(&output);
+    assert_eq!(bytes, [2, 4]);
+    let (output, bytes) = assemble(
+        " .byte VALUE,OTHER\n",
+        &["--cpu", "68020", "-D", "value=3"],
+        &[("OPFORGE_DEFINES", "VALUE=1,OTHER=4")],
+    );
+    success(&output);
+    assert_eq!(bytes, [3, 4]);
+}
+
+#[test]
+fn environment_include_roots_precede_explicit_but_local_search_stays_first() {
+    let files = [
+        ("env/chosen.i", ".byte 17\n"),
+        ("cli/chosen.i", ".byte 238\n"),
+        ("src/local.i", ".byte 33\n"),
+        ("env/local.i", ".byte 239\n"),
+        ("empty/.keep", ""),
+    ];
+    let (output, bytes) = assemble_files(
+        ".cpu 68020\n.include \"chosen.i\"\n.include \"local.i\"\n",
+        &["-I", "Work:cli"],
+        &[("OPFORGE_INCLUDE_PATHS", "Work:env;Work:empty")],
+        &files,
+    );
+    success(&output);
+    assert_eq!(bytes, [17, 33]);
+}
+
+#[test]
+fn environment_module_roots_are_added_and_duplicates_remain_ambiguous() {
+    let source = ".module main\n.cpu 68020\n.use remote\n.byte remote.VALUE\n.endmodule\n";
+    let mut files = vec![
+        (
+            "env/remote.asm",
+            ".module remote\n.cpu 68020\n.pub\nVALUE=23\n.endmodule\n",
+        ),
+        ("cli/.keep", ""),
+        ("empty/.keep", ""),
+    ];
+    let (missing, bytes) = assemble_files(source, &["--no-env", "-M", "Work:cli"], &[], &files);
+    assert!(!missing.status.success());
+    assert!(bytes.is_empty());
+    let vars = [("OPFORGE_MODULE_PATHS", "Work:env;Work:empty")];
+    let (output, bytes) = assemble_files(source, &["-M", "Work:cli"], &vars, &files);
+    success(&output);
+    assert_eq!(bytes, [23]);
+    files.push((
+        "cli/duplicate.asm",
+        ".module remote\n.cpu 68020\n.pub\nVALUE=99\n.endmodule\n",
+    ));
+    let (output, bytes) = assemble_files(source, &["-M", "Work:cli"], &vars, &files);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .to_ascii_lowercase()
+        .contains("ambiguous"));
+    assert!(bytes.is_empty());
+}
+
+#[test]
+fn malformed_source_defaults_name_the_variable_and_no_env_skips_them() {
+    for (name, value) in [
+        ("OPFORGE_SYNTAX", "invalid"),
+        ("OPFORGE_TAB_SIZE", "invalid"),
+    ] {
+        let (output, _) = assemble(".cpu 68020\n.byte 1\n", &[], &[(name, value)]);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(name),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let (output, bytes) = assemble(".cpu 68020\n.byte 1\n", &["--no-env"], &[(name, value)]);
+        success(&output);
+        assert_eq!(bytes, [1]);
+    }
+}
+
+#[test]
+fn environment_cpu_and_explicit_cpu_allow_source_switch_to_6502() {
+    for args in [&[][..], &["--cpu", "68020"][..]] {
+        let (output, bytes) = assemble(".cpu 6502\n nop\n", args, &[("OPFORGE_CPU", "68020")]);
+        success(&output);
+        assert_eq!(bytes, [0xea]);
+    }
+    let (output, bytes) = assemble(" nop\n", &["--cpu", "68020"], &[("OPFORGE_CPU", "invalid")]);
+    success(&output);
+    assert_eq!(bytes, [0x4e, 0x71]);
+    let (output, bytes) = assemble(" nop\n", &[], &[("OPFORGE_CPU", "invalid")]);
+    assert!(!output.status.success());
+    assert!(bytes.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid"));
 }

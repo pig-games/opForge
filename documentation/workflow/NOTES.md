@@ -60,19 +60,13 @@ then remove notes once incorporated or obsolete. These are observations, not rul
   consider whether checks of responsibility boundaries can retain its value with
   less refresh work. Do not silently raise capacity limits to pass a test.
 
-- **Exercise assembly language features in real output formats.** The first native
-  prepared-table implementation exposed two struct inconsistencies: the documented
-  numeric struct-size expression is rejected by the instruction expression path,
-  and struct-derived constants were treated as relocatable in Hunk output. Keep
-  a small Hunk regression alongside the native use; named fields still express
-  the layout, with frame size derived from the final field until the scalar-size
-  contract is resolved.
-  The binary-source harness exposed a further Hunk relocation gap: an absolute
-  address written as `buffer + imported.Struct.field` was emitted without the
-  buffer relocation. Loading the buffer address with `lea` and using the named
-  field as an address-register displacement avoids that form. The authorized
-  debugger localized the hang; this workaround does not fix the assembler's
-  relocation handling. Cover this expression form in the future Hunk regression.
+- **Exercise assembly language features in real output formats.** The Hunk
+  controls in [native_struct_operands.rs](../../crates/opforge-asm/src/tests/native_struct_operands.rs)
+  check complete executables. At `4ca975ce` both Desktop and the A6000
+  already relocated `buffer + imported.Frame.tail` to BSS and kept a
+  field-only constant absolute. The remaining differences involved a bare
+  declared size and grouping around `.len` in instruction operands. Keep
+  the checks for aliases and two address bases alongside the positive cases.
 
 - **Document checks still depend on magic phrases.** M2's FS-UAE guide update
   exposed a check that rejects an existing valid invocation unless the document
@@ -207,10 +201,9 @@ then remove notes once incorporated or obsolete. These are observations, not rul
   type for procedures and routines. It should allow declarations of call
   signatures that include type information.
 
-- **Comment spacing.** The Desktop beta at `6fdb5953` accepted both `;comment`
-  and `; comment` in 12 cases covering 6502 and 68000 opForge syntax and
-  68000 Motorola syntax. Each case combined a full-line comment (indented or
-  in column one) with trailing comments. Both `.byte "a;b",$42` and its
-  `DC.B` equivalent emitted `61 3B 62 42`, preserving the quoted semicolon.
-  Erik's report that a space was required remains open. Check the original
-  source context and repeat the cases on AmigaOS.
+- **Comment spacing.** At `4ca975ce`, Desktop and the A6000 via AmigaCtl
+  each passed 12 cases covering `;comment` and `; comment` in 6502 and
+  68000 opForge syntax and 68000 Motorola syntax. Column-one and indented
+  comments were paired with trailing comments. Both `.byte "a;b",$42` and
+  its `DC.B` equivalent emitted `61 3B 62 42`. No spacing defect reproduced.
+  Preserve the original source context if another example surfaces.

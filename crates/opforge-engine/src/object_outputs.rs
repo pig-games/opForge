@@ -1,6 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::destination::destination_identity;
+
+pub(super) fn cli_path(base: &str, name: &str, out_dir: Option<&Path>) -> Result<PathBuf, String> {
+    if name.is_empty() {
+        return Ok(PathBuf::from(format!("{base}.o")));
+    }
+    let path = Path::new(name);
+    if name.trim().is_empty() || path.file_name().is_none() {
+        return Err("--hunk-object requires a nonempty filename".to_string());
+    }
+    // Keep an explicit filename verbatim, including an absent extension.
+    if let Some(dir) = out_dir {
+        return anchor_in_output_dir(dir, path);
+    }
+    let root = Path::new(base).parent().unwrap_or(Path::new("."));
+    anchor_relative_output_path(root, path)
+}
 
 // Check before even a listing file is opened. A source .output and a CLI
 // request can coexist, but cannot independently own the same destination.
@@ -10,25 +27,45 @@ pub(super) fn check_destinations(
     assembler: &Assembler,
     dependencies: &[PathBuf],
 ) -> Result<(), AsmError> {
-    let identity = |path: &Path| {
-        archive_build::canonical_destination(path).unwrap_or_else(|_| path.to_path_buf())
-    };
-    let mut reserved: HashSet<_> = dependencies.iter().map(|path| identity(path)).collect();
-    reserved.insert(identity(request.root_path));
+    let mut reserved: HashSet<_> = dependencies
+        .iter()
+        .map(|path| destination_identity(path))
+        .collect();
+    reserved.insert(destination_identity(request.root_path));
     for path in assembler.binary_resource_dependencies() {
-        reserved.insert(identity(&path));
+        reserved.insert(destination_identity(&path));
+    }
+    let mut claim = |path: &Path| {
+        if !reserved.insert(destination_identity(path)) {
+            let message = if request.hunk_object_name_override.is_none() {
+                "Output destination conflicts with an input or another output"
+            } else {
+                "Hunk object destination conflicts with an input or another output"
+            };
+            return Err(AsmError::new(
+                AsmErrorKind::OutputConflict,
+                message,
+                path.to_str(),
+            ));
+        }
+        Ok(())
+    };
+    if let Some(sink) = request.output_sink {
+        for path in sink.reserved_paths() {
+            claim(path)?;
+        }
     }
     if let Some(labels) = request.labels_file {
-        reserved.insert(identity(labels));
+        claim(labels)?;
     }
     if let Some(deps) = request.dependency_output {
-        reserved.insert(identity(&deps.path));
+        claim(&deps.path)?;
     }
     for path in [plan.list_path(), plan.hex_path(), plan.srec_path()]
         .into_iter()
         .flatten()
     {
-        reserved.insert(identity(Path::new(path)));
+        claim(Path::new(path))?;
     }
     let metadata = &assembler.root_metadata;
     let maps = mapfile_targets(&metadata.mapfiles, request.out_dir)?;
@@ -38,7 +75,7 @@ pub(super) fn check_destinations(
         request.out_dir,
     )?;
     for path in maps.iter().chain(&sections) {
-        reserved.insert(identity(Path::new(path)));
+        claim(Path::new(path))?;
     }
     if !plan.effective_bin_specs.is_empty() {
         let range = assembler
@@ -49,34 +86,18 @@ pub(super) fn check_destinations(
             .resolve_bin_outputs(range)
             .map_err(|err| AsmError::new(AsmErrorKind::Cli, &err, None))?
         {
-            reserved.insert(identity(Path::new(&bin.path)));
+            claim(Path::new(&bin.path))?;
         }
     }
 
-    let mut objects = Vec::new();
-    if let Some((path, format)) = &plan.hunk_path {
-        if *format == LinkerOutputFormat::HunkObject {
-            objects.push(PathBuf::from(path));
-        } else {
-            reserved.insert(identity(Path::new(path)));
-        }
+    if let Some((path, _)) = &plan.hunk_path {
+        claim(Path::new(path))?;
     }
     for output in &metadata.linker_outputs {
-        let path = resolve_artifact_output_path(&output.path, request.out_dir)?;
-        if output.format() == Some(LinkerOutputFormat::HunkObject) {
-            objects.push(path);
-        } else {
-            reserved.insert(identity(&path));
-        }
-    }
-    for path in objects {
-        if !reserved.insert(identity(&path)) {
-            return Err(AsmError::new(
-                AsmErrorKind::Directive,
-                "Hunk object destination conflicts with an input or another output",
-                path.to_str(),
-            ));
-        }
+        claim(&resolve_artifact_output_path(
+            &output.path,
+            request.out_dir,
+        )?)?;
     }
     Ok(())
 }

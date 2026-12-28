@@ -621,6 +621,10 @@ impl<'a> AsmLine<'a> {
 
     // One semantic walk; address/data callers narrow through eval_expr_ast.
     fn eval_signed_host_expr(&self, expr: &Expr) -> Result<i64, AstEvalError> {
+        self.eval_signed_host_term(expr, true)
+    }
+
+    fn eval_signed_host_term(&self, expr: &Expr, standalone: bool) -> Result<i64, AstEvalError> {
         if HOST_EXPR_EVAL_FAILPOINT.with(|flag| flag.get()) {
             return Err(AstEvalError::expression(
                 "host expression evaluator failpoint",
@@ -635,7 +639,7 @@ impl<'a> AsmLine<'a> {
                 Err(error) => opcore::expr::parse_number(text).ok_or(error),
             },
             Expr::Identifier(name, span) | Expr::Register(name, span) => self
-                .eval_symbol_leaf_for_vm_bridge(name, *span)
+                .eval_symbol_leaf_for_vm_bridge(name, *span, standalone)
                 .map_err(|message| AstEvalError::expression(message, *span)),
             Expr::List(_, span) => Err(AstEvalError::expression(
                 "List cannot be evaluated as scalar expression",
@@ -678,17 +682,8 @@ impl<'a> AsmLine<'a> {
                 "Placeholder cannot be evaluated as scalar expression",
                 *span,
             )),
-            Expr::Indirect(inner, _span) => {
-                // For 6502-style indirect like ($20), evaluate the inner address expression
-                self.eval_signed_host_expr(inner)
-            }
-            Expr::IndirectLong(inner, _span) => {
-                // For 65816-style bracketed indirect like [$20], evaluate inner expression.
-                self.eval_signed_host_expr(inner)
-            }
-            Expr::Immediate(inner, _span) => {
-                // Immediate expressions like #$FF - evaluate the inner expression
-                self.eval_signed_host_expr(inner)
+            Expr::Indirect(inner, _) | Expr::IndirectLong(inner, _) | Expr::Immediate(inner, _) => {
+                self.eval_signed_host_term(inner, standalone)
             }
             Expr::Tuple(_, span) => Err(AstEvalError::expression(
                 "Tuple cannot be evaluated as expression",
@@ -723,15 +718,15 @@ impl<'a> AsmLine<'a> {
                 else_expr,
                 ..
             } => {
-                let cond_val = self.eval_signed_host_expr(cond)?;
+                let cond_val = self.eval_signed_host_term(cond, false)?;
                 if cond_val != 0 {
-                    self.eval_signed_host_expr(then_expr)
+                    self.eval_signed_host_term(then_expr, false)
                 } else {
-                    self.eval_signed_host_expr(else_expr)
+                    self.eval_signed_host_term(else_expr, false)
                 }
             }
             Expr::Unary { op, expr, span: _ } => {
-                let inner = self.eval_signed_host_expr(expr)?;
+                let inner = self.eval_signed_host_term(expr, false)?;
                 opcore::expr::apply_unary(*op, inner, expr_span(expr))
                     .map_err(|error| AstEvalError::expression(error.message, expr_span(expr)))
             }
@@ -746,8 +741,8 @@ impl<'a> AsmLine<'a> {
                         return Ok(i64::from(equal == (*op == BinaryOp::Eq)));
                     }
                 }
-                let left_val = self.eval_signed_host_expr(left)?;
-                let right_val = self.eval_signed_host_expr(right)?;
+                let left_val = self.eval_signed_host_term(left, false)?;
+                let right_val = self.eval_signed_host_term(right, false)?;
                 self.apply_signed_binary_op(
                     *op,
                     left_val,
@@ -833,7 +828,7 @@ impl<'a> AssemblerContext for AsmLine<'a> {
         }
 
         if let Expr::Identifier(name, span) | Expr::Register(name, span) = expr {
-            return self.eval_symbol_leaf_for_vm_bridge(name, *span);
+            return self.eval_symbol_leaf_for_vm_bridge(name, *span, true);
         }
 
         if let Some(model) = self.current_runtime_model() {
@@ -1010,7 +1005,13 @@ impl<'a> AssemblerContext for AsmLine<'a> {
     fn scalar_value_symbol(&self, name: &str) -> Option<i64> {
         // A forward local binding must not fall through to a parent scalar.
         let entry = self.resolve_scoped_entry(name).ok()??;
-        self.lookup_scalar_value_symbol(&entry.name)
+        // Only a declaration owns a size symbol. A typed alias carries the
+        // schema too, but has no entry under its own name in the struct table.
+        self.lookup_scalar_value_symbol(&entry.name).or_else(|| {
+            self.struct_table
+                .get(&entry.name)
+                .map(|definition| i64::from(definition.size))
+        })
     }
 
     fn value_symbol(&self, name: &str) -> Option<AsmValue> {
@@ -1043,7 +1044,12 @@ impl<'a> AsmLine<'a> {
         }
     }
 
-    fn eval_symbol_leaf_for_vm_bridge(&self, name: &str, span: Span) -> Result<i64, String> {
+    fn eval_symbol_leaf_for_vm_bridge(
+        &self,
+        name: &str,
+        span: Span,
+        standalone: bool,
+    ) -> Result<i64, String> {
         if let Some(value) = self.lookup_loop_var(name) {
             return Ok(value);
         }
@@ -1053,6 +1059,13 @@ impl<'a> AsmLine<'a> {
         if let Ok(Some(entry)) = &binding {
             if let Some(value) = self.lookup_scalar_value_symbol(&entry.name) {
                 return Ok(value);
+            }
+            if !self.struct_table.is_empty() && self.struct_table.contains(&entry.name) {
+                return if standalone {
+                    Ok(i64::from(entry.val))
+                } else {
+                    Err("Struct cannot be evaluated as scalar expression".into())
+                };
             }
         }
 

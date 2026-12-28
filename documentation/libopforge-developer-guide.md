@@ -5,6 +5,12 @@ This guide is for developers who want to embed opForge as a library, build new t
 This guide follows the current beta checkout. Build C and C++ hosts with the
 matching [desktop v1 header and library](libopforge-c-api.md).
 
+## Compatibility
+
+The Rust facade remains a public preview. Pin a tested revision and
+re-test on upgrade. The versioned Desktop C API v1 uses a size-checked
+request; use the header, library and import library from the same package.
+
 ## 1. Integration map
 
 Common integration starting points:
@@ -237,6 +243,12 @@ Use `asm::opasm` when you want CPU-aware statement parsing or processing without
 The `portable` submodule mirrors the pattern from `opcore`, exposing portable token and AST forms plus lockstep reporting.
 
 ## 7. Diagnostics and metadata
+
+If a host writes its own report files, implement `OutputSink::reserved_paths`
+to include their paths in destination checks. The default is an empty
+slice. Treat `AsmErrorKind::OutputConflict` as a reason to leave those files
+untouched. In particular, wait to truncate a report until source loading
+and output planning have checked its path.
 
 High-level assembly returns `AsmRunReport` on success and `AssemblerWorkflowError` on failure.
 When assembly itself fails after request validation, the `AssemblerWorkflowError::Assemble` variant carries the underlying `AsmRunError` payload.

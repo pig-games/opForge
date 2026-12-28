@@ -2,10 +2,13 @@
 
 //! Curated host-facing Rust API for libopforge.
 //!
+//! This public preview makes no source compatibility guarantee across
+//! releases. Pin a tested revision and re-test when upgrading.
+//!
 //! The normal Rust embedding path is [`Assembler`] with [`AssemblerConfig`].
 //! Lower-level free functions remain available where they are part of the
 //! assembler host boundary, and host-facing tooling exports live under
-//! dedicated stable modules.
+//! dedicated modules.
 //!
 //! ```
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -74,7 +77,7 @@ use crate::diagnostics::{AsmRunError, AsmRunReport};
 use crate::io::{OutputSink, SourceProvider};
 use crate::lockstep::ExecutionMode;
 
-/// Concern inventory: stable assembler diagnostics and run-report payloads.
+/// Concern inventory: assembler diagnostics and run-report payloads.
 ///
 /// Owns host-facing access to `Diagnostic`, `AsmRunReport`, `AsmRunError`, and
 /// the assembler diagnostic taxonomy used by high-level assembly results.
@@ -89,7 +92,7 @@ pub mod diagnostics {
 
 /// Concern inventory: host I/O adapters and abstraction traits.
 ///
-/// Owns stable filesystem and memory-backed `SourceProvider` and `OutputSink`
+/// Owns filesystem and memory-backed `SourceProvider` and `OutputSink`
 /// adapters for embedding hosts. It does not own diagnostics, CPU selection,
 /// or assembly execution semantics.
 pub mod io {
@@ -102,7 +105,7 @@ pub mod io {
 
 /// Concern inventory: processor-neutral routing and failure contracts.
 ///
-/// Owns line-routing helpers, processing traces, and the stable neutral
+/// Owns line-routing helpers, processing traces, and the neutral
 /// `ProcessorError` surface used when processor-local failures cross the engine
 /// boundary. It does not own assembler workflow packaging or generic language
 /// parsing APIs.
@@ -296,7 +299,7 @@ pub mod processing {
 
 /// Concern inventory: CPU, family, and capability discovery.
 ///
-/// Owns stable registry lookup, builtin capability snapshots, and CPU
+/// Owns registry lookup, builtin capability snapshots, and CPU
 /// resolution helpers for hosts that need discovery or validation. It does not
 /// own full custom extension authoring workflows beyond that discovery surface.
 pub mod registry {
@@ -332,7 +335,7 @@ pub mod registry {
     }
 }
 
-/// Concern inventory: stable formatter entrypoints and reports.
+/// Concern inventory: formatter entrypoints and reports.
 ///
 /// Owns formatter configuration, run reports, and file-level formatting output.
 /// It does not redefine assembler or language-core diagnostics taxonomies.
@@ -356,7 +359,7 @@ pub mod formatter {
 /// Concern inventory: generic non-assembler language services.
 ///
 /// Owns tokenization, expression parsing, module-item handling, macro and
-/// preprocess concerns, and the stable `CoreError` domain for generic language
+/// preprocess concerns, and the `CoreError` domain for generic language
 /// failures. It does not own assembler statement encoding or artifact output.
 pub mod opcore {
     /// ```
@@ -3232,7 +3235,7 @@ pub struct AssemblerSessionBuilder {
 ///
 /// Use this when configuration must be retained and reused across multiple
 /// prepare, assemble, or check calls without keeping borrowed inputs alive.
-/// This is the stable owned counterpart to [`Assembler`] for long-lived host
+/// This is the owned counterpart to [`Assembler`] for long-lived host
 /// integrations.
 ///
 /// See the developer guide sections `5.2 Owned or non-borrowing host
@@ -3322,7 +3325,7 @@ impl<'a> Assembler<'a> {
     /// Creates a borrowed assembler from an existing grouped config value.
     ///
     /// Use this when the host already has an [`AssemblerConfig`] and wants the
-    /// stable borrowed workflow handle directly.
+    /// borrowed workflow handle directly.
     pub fn with_config<T>(root_path: &'a Path, config: T) -> Self
     where
         T: Into<AssemblerConfig<'a>>,
@@ -3420,7 +3423,7 @@ impl AssemblerSession {
     /// Creates an owned session from an existing grouped config value.
     ///
     /// Use this when the host already has an [`OwnedAssemblerConfig`] and wants
-    /// the stable owned workflow handle directly. See
+    /// the owned workflow handle directly. See
     /// `documentation/libopforge-embedding-cookbook.md`.
     pub fn with_config(root_path: impl Into<PathBuf>, config: OwnedAssemblerConfig) -> Self {
         AssemblerSessionBuilder::with_config(root_path, config).build()
@@ -4907,15 +4910,30 @@ mod tests {
             "dependencies: {:?}",
             prepared.dependency_files()
         );
+        let files = prepared
+            .source_map()
+            .origins()
+            .iter()
+            .filter_map(|origin| origin.file.as_deref())
+            .collect::<Vec<_>>();
         assert!(
-            prepared
-                .source_map()
-                .origins()
+            files.iter().any(|file| Path::new(file) == dependency),
+            "{files:?}"
+        );
+        // Path comparison on Windows accepts both separators. Check the
+        // literal public spelling independently, including the supplied root.
+        let expected = if cfg!(windows) {
+            r"/virtual\modules\dep.asm"
+        } else {
+            "/virtual/modules/dep.asm"
+        };
+        assert!(files.contains(&"/virtual/main.asm"), "{files:?}");
+        assert!(
+            files
                 .iter()
-                .filter_map(|origin| origin.file.as_deref())
-                .any(|file| Path::new(file) == dependency),
-            "source origins: {:?}",
-            prepared.source_map().origins()
+                .filter(|file| Path::new(file) == dependency)
+                .all(|file| *file == expected),
+            "{files:?}"
         );
     }
 

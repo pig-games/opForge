@@ -129,10 +129,11 @@ fn active_include_retains_diagnostic_origin_and_listing_source() {
         )
         .with_file("/virtual/bad.inc", "; first\n.byte missing_symbol\n");
     let (assembler, _, listing) = assemble(&provider, &[]);
+    let bad = Path::new("/virtual").join("bad.inc");
     let diagnostic = assembler
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.file.as_deref() == Some("/virtual/bad.inc"))
+        .find(|diagnostic| diagnostic.file.as_deref() == bad.to_str())
         .expect("included diagnostic origin");
     assert_eq!(diagnostic.line, 2);
     assert_eq!(diagnostic.source.as_deref(), Some(".byte missing_symbol"));
@@ -148,10 +149,11 @@ fn active_include_retains_preprocessor_error_origin() {
         )
         .with_file("/virtual/bad.inc", "; first\n.ifdef\n.endif\n");
     let (assembler, _, _) = assemble(&provider, &[]);
+    let bad = Path::new("/virtual").join("bad.inc");
     let diagnostic = assembler
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.file.as_deref() == Some("/virtual/bad.inc"))
+        .find(|diagnostic| diagnostic.file.as_deref() == bad.to_str())
         .expect("acquired preprocessor error origin");
     assert_eq!(diagnostic.line, 2);
     assert_eq!(diagnostic.source.as_deref(), Some(".ifdef"));
@@ -341,14 +343,13 @@ fn active_include_cannot_call_templates_defined_by_later_source() {
         .with_file("/virtual/early.inc", ".FUTURE\n")
         .with_file("/virtual/future.inc", "FUTURE .macro\n.endmacro\n");
     let (assembler, _, _) = assemble(&provider, &[]);
+    let early = Path::new("/virtual").join("early.inc");
     assert!(
         assembler
             .diagnostics
             .iter()
-            .any(
-                |diagnostic| diagnostic.file.as_deref() == Some("/virtual/early.inc")
-                    && diagnostic.error.message().contains("Unknown directive")
-            ),
+            .any(|diagnostic| diagnostic.file.as_deref() == early.to_str()
+                && diagnostic.error.message().contains("Unknown directive")),
         "{:?}",
         assembler.diagnostics
     );
@@ -425,6 +426,41 @@ fn listing_retains_explicit_scope_and_include_and_macro_physical_origins() {
 }
 
 #[test]
+fn root_diagnostic_uses_full_context_without_changing_the_origin_spelling() {
+    let physical = r"C:\src\main.s";
+    let mut map = SourceMap::new(vec![types::source_map::SourceOrigin::new(
+        Some(physical.into()),
+        3,
+    )]);
+    map.root_file = Some("C:/src/main.s".into());
+    map.source_files = Arc::new(HashMap::from([(
+        physical.into(),
+        vec![
+            "; one".into(),
+            "; two".into(),
+            ".bogus".into(),
+            "; four".into(),
+        ],
+    )]));
+    let mut diagnostics = [Diagnostic::new(
+        1,
+        Severity::Error,
+        AsmError::new(AsmErrorKind::Directive, "unknown directive", None),
+    )];
+    remap_diagnostics_with_source_map(&mut diagnostics, &map);
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic.file(), Some(physical));
+    assert_eq!(diagnostic.line, 3);
+    assert!(
+        diagnostic.source.is_none(),
+        "must not override root context"
+    );
+    let lines = &map.source_files[physical];
+    let rendered = diagnostic.format_with_context(Some(lines), false);
+    assert!(rendered.contains("    4 | ; four"), "{rendered}");
+}
+
+#[test]
 fn active_include_diagnostics_retain_physical_context_from_owned_source() {
     let provider = MemorySourceProvider::default()
         .with_file(
@@ -441,9 +477,10 @@ fn active_include_diagnostics_retain_physical_context_from_owned_source() {
         .expect("acquired include map");
     let mut diagnostics = assembler.take_diagnostics();
     remap_diagnostics_with_source_map(&mut diagnostics, &map);
+    let leaf = Path::new("/virtual").join("leaf.inc");
     let diagnostic = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.file.as_deref() == Some("/virtual/leaf.inc"))
+        .find(|diagnostic| diagnostic.file.as_deref() == leaf.to_str())
         .expect("include diagnostic");
     assert_eq!(diagnostic.line, 3);
     assert_eq!(diagnostic.source.as_deref(), Some(".bogus ; leaf sentinel"));

@@ -195,6 +195,7 @@ version = "0.1.0"
 dependencies = [
  "asm",
  "families",
+ "libc",
  "opcore",
  "package",
  "registry",
@@ -202,6 +203,7 @@ dependencies = [
  "tempfile",
  "types",
  "vm",
+ "windows-sys",
 ]
 
 [[package]]

@@ -4,8 +4,8 @@ This guide explains when to choose `ExecutionMode::Vm`,
 `ExecutionMode::Rust`, or `ExecutionMode::Lockstep { continuation_head: ... }`
 in the published preview `libopforge` facade.
 
-The mode names and defaults below describe `v0.9.7`; they are not yet a
-long-term stable API commitment.
+Mode names and defaults can change during the
+[host API preview](libopforge-developer-guide.md#compatibility).
 
 ## 1. Quick chooser
 

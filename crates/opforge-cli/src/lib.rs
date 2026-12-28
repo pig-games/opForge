@@ -25,6 +25,29 @@ struct DiagnosticsSink {
 }
 
 impl DiagnosticsSink {
+    fn check_path(config: &DiagnosticsSinkConfig) -> io::Result<()> {
+        let DiagnosticsSinkConfig::File { path, append } = config else {
+            return Ok(());
+        };
+        // Check an existing target without truncating it. For a new target
+        // check its parent without creating a file visible to source discovery.
+        match OpenOptions::new().write(true).append(*append).open(path) {
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let parent = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                if parent.is_dir() {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn from_config(config: &DiagnosticsSinkConfig) -> io::Result<Self> {
         match config {
             DiagnosticsSinkConfig::Disabled => Ok(Self { writer: None }),
@@ -1065,6 +1088,19 @@ pub fn run_main() {
         }
     }
 
+    if let Err(err) = DiagnosticsSink::check_path(&cli_config.diagnostics_sink) {
+        eprintln!("Failed to open diagnostics sink: {err}");
+        std::process::exit(1);
+    }
+    // Opening -E truncates its target. Wait until the engine can compare both
+    // report paths with the actual inputs and resolved output names.
+    let result = run_with_validated_cli_with_context(&cli, &cli_config);
+    if let Err(CliRunError::Assembler { error, .. }) = &result {
+        if error.kind() == api::diagnostics::AsmErrorKind::OutputConflict {
+            emit_last_resort_failure(&cli_config, error.summary());
+            std::process::exit(1);
+        }
+    }
     let mut sink = match DiagnosticsSink::from_config(&cli_config.diagnostics_sink) {
         Ok(sink) => sink,
         Err(err) => {
@@ -1074,7 +1110,7 @@ pub fn run_main() {
     };
 
     let use_color = std::env::var("NO_COLOR").is_err();
-    match run_with_validated_cli_with_context(&cli, &cli_config) {
+    match result {
         Ok(reports) => {
             if let Err(message) =
                 process_successful_reports(&mut sink, &cli_config, &reports, use_color)

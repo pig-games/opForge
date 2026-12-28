@@ -48,10 +48,9 @@ fn pc_relative_sources_and_68080_modifying_forms() {
 fn pc_source_keeps_only_the_absolute_destination_relocation() {
     let source = " move.l sample(pc),saved\n move.w sample(pc),-2(a0)\n clr.w sample(pc)\n tst.w sample(pc)\n not.w sample(pc)\n rts\nsaved: dc.l 0\nsample: dc.l $11223344\n";
     let output = assemble(source, "68080", true).unwrap();
-    let words: Vec<_> = output
-        .chunks_exact(4)
-        .map(|w| u32::from_be_bytes(w.try_into().unwrap()))
-        .collect();
+    let (records, tail) = output.as_chunks::<4>();
+    assert!(tail.is_empty(), "partial Hunk word: {tail:02x?}");
+    let words: Vec<_> = records.iter().copied().map(u32::from_be_bytes).collect();
     assert_eq!(&words[6..8], [1001, 9]);
     assert_eq!(
         &output[32..68],

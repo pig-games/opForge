@@ -163,6 +163,7 @@ fn native_package_loading_performance() {
     let cli = Cli::parse_from([
         "opForge",
         input.to_str().unwrap(),
+        "--no-env",
         "--cpu",
         "m68020",
         "--bin",
@@ -326,7 +327,7 @@ fn native_package_loading_performance() {
             round,
             &external_cli,
             &package,
-            "--runtime-package Work:package.bin -i Work:source.asm --bin Work:output.bin",
+            "--no-env --runtime-package Work:package.bin -i Work:source.asm --bin Work:output.bin",
             Some("package.bin"),
             false,
         );
@@ -335,7 +336,7 @@ fn native_package_loading_performance() {
             round,
             &external_cli,
             &archive,
-            "--cpu m68020 -i Work:source.asm --bin Work:output.bin",
+            "--no-env --cpu m68020 -i Work:source.asm --bin Work:output.bin",
             Some(&named_path),
             false,
         );
@@ -344,7 +345,7 @@ fn native_package_loading_performance() {
             round,
             &embedded_cli,
             &archive,
-            "--cpu m68020 -i Work:source.asm --bin Work:output.bin",
+            "--no-env --cpu m68020 -i Work:source.asm --bin Work:output.bin",
             None,
             false,
         );
@@ -356,7 +357,7 @@ fn native_package_loading_performance() {
             1,
             &image,
             &archive,
-            "--cpu m68020 -i Work:source.asm --bin Work:output.bin",
+            "--no-env --cpu m68020 -i Work:source.asm --bin Work:output.bin",
             Some(&named_path),
             true,
         );
@@ -366,7 +367,7 @@ fn native_package_loading_performance() {
             1,
             &image,
             &archive,
-            "--cpu m68020 -i Work:source.asm --bin Work:output.bin",
+            "--no-env --cpu m68020 -i Work:source.asm --bin Work:output.bin",
             None,
             true,
         );

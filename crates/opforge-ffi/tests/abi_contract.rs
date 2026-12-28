@@ -752,12 +752,61 @@ fn exported_grouped_request_session_path_supports_richer_config_surface() {
     let labels_text = fs::read_to_string(&labels_path).expect("read labels");
     assert!(labels_text.contains("main.start"), "labels:\n{labels_text}");
     let deps_text = fs::read_to_string(&deps_path).expect("read deps");
-    assert!(deps_text.contains(source_path.to_string_lossy().as_ref()));
-    assert!(deps_text.contains(include_dir.join("inc.asm").to_string_lossy().as_ref()));
-    assert!(deps_text.contains(module_dir.join("dep.asm").to_string_lossy().as_ref()));
+    // Make dependencies use forward slashes and escaped spaces on every host.
+    for path in [
+        source_path,
+        include_dir.join("inc.asm"),
+        module_dir.join("dep.asm"),
+    ] {
+        let expected = path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace(' ', "\\ ");
+        assert!(
+            deps_text.contains(&expected),
+            "missing {expected} in {deps_text}"
+        );
+    }
 
     unsafe { opforge_asm_report_free(report) };
     unsafe { opforge_asm_session_free(session) };
+}
+
+#[test]
+fn v1_reports_hunk_object_destination_conflicts() {
+    let dir = make_temp_dir("output-conflict");
+    let source = dir.join("main.s");
+    let text = ".cpu 68020\n.export _Answer\n_Answer:\n moveq #42,d0\n rts\n";
+    fs::write(&source, text).unwrap();
+    let path = CString::new(source.to_str().unwrap()).unwrap();
+    let out = CString::new(dir.to_str().unwrap()).unwrap();
+    let mut request = basic_request(
+        path.as_ptr(),
+        std::ptr::null(),
+        out.as_ptr(),
+        OPFORGE_EXECUTION_MODE_VM,
+        1,
+    );
+    request.output.hunk_object_name_override = c"main.s".as_ptr();
+    unsafe {
+        let report = opforge_asm_assemble(&request);
+        assert!(!report.is_null());
+        assert_ne!(opforge_asm_report_status(report), OpforgeStatus::Ok);
+        let kind = ffi::opforge_asm_report_error_kind(report);
+        assert!(!kind.is_null());
+        assert_eq!(CStr::from_ptr(kind), c"output_conflict");
+        let message = ffi::opforge_asm_report_message(report);
+        assert!(!message.is_null());
+        assert!(CStr::from_ptr(message)
+            .to_str()
+            .unwrap()
+            .contains("destination conflicts"));
+        // Destination preflight is a run-level error, not a source diagnostic.
+        assert!(ffi::opforge_diag_kind_from_asm_report(report, 0).is_null());
+        opforge_asm_report_free(report);
+    }
+    assert_eq!(fs::read_to_string(source).unwrap(), text);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

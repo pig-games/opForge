@@ -19,3 +19,9 @@ registry = { path = "../opforge-registry" }
 types = { path = "../opforge-types" }
 serde_json = "1"
 tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_SystemServices"] }

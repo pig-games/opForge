@@ -190,11 +190,14 @@ ready
 	bne.w bad
 	move.l State.OpenHandle(a6), filedata.Frame.Handle(a4)
 	clr.l State.OpenHandle(a6)
-	move.l State.Lookup+Lookup.Owner(a6), d1
 	lea State.Selected(a6), a0
+	bsr.w keepInput
+	bne.w close
+	move.l State.Lookup+Lookup.Owner(a6), d1
 	bsr.w notifyAcquired
 	movea.l a4, a0
 	jsr filedata.stream
+close
 	move.l d0, d7
 	move.l filedata.Frame.Handle(a4), d1
 	clr.l filedata.Frame.Handle(a4)
@@ -217,6 +220,70 @@ done
 	tst.l d0
 	rts
 	.bend  ; binary
+
+; A0=State, A1=live, admitted source journal Block. An incremental hit can
+; bypass binary replay. Keep the approved inputs through object preflight,
+; excluding archive presence probes. D0/CCR=status, other registers kept.
+keepJournalInputs	.block
+	movem.l d1-d2/a0-a2/a6, -(sp)
+	movea.l a0, a6
+	movea.l memory.Block.Pointer(a1), a2
+	move.l memory.Block.Used(a1), d2
+next
+	moveq #OK, d0
+	tst.l d2
+	beq.w done
+	moveq #INVALID, d0
+	subi.l #cfg.SOURCE_BYTES, d2
+	bcs.w done
+	tst.l cfg.Source.Guard(a2)
+	bne.w advance
+	lea cfg.Source.Path(a2), a0
+	bsr.w keepInput
+	bne.w done
+advance
+	adda.w #cfg.SOURCE_BYTES, a2
+	bra.w next
+done
+	movem.l (sp)+, d1-d2/a0-a2/a6
+	tst.l d0
+	rts
+	.bend  ; keepJournalInputs
+
+	.priv
+; A0=resolved path, A6=State. Preserve the name even when caching is
+; disabled. No origin IDs are allocated. D0/CCR=status, other registers kept.
+keepInput	.block
+	movem.l d1/a0-a2, -(sp)
+	movea.l a0, a1
+	lea State.AssetPaths(a6), a0
+	move.l memory.Block.Used(a0), d1
+	move.l d1, d0
+	addi.l #PATH_BYTES, d0
+	jsr memory.reserve
+	bne.w allocation
+	movea.l memory.Block.Pointer(a0), a2
+	adda.l d1, a2
+	move.w #PATH_BYTES-1, d0
+copy
+	move.b (a1)+, (a2)+
+	beq.w saved
+	dbra d0, copy
+	moveq #INVALID, d0
+	bra.w done
+saved
+	move.l a2, d1
+	sub.l memory.Block.Pointer(a0), d1
+	move.l d1, memory.Block.Used(a0)
+	moveq #OK, d0
+	bra.w done
+allocation
+	moveq #ALLOCATION_FAILED, d0
+done
+	movem.l (sp)+, d1/a0-a2
+	tst.l d0
+	rts
+	.bend  ; keepInput
 	.pub
 ; A0=frontend,A1=relative name,A2=result,A3=acquisition,D1=optional producer.
 ; Borrow the author-directory and include-root policy of binary includes.

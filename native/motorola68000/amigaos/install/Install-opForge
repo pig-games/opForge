@@ -1,6 +1,6 @@
 (set install-drawer
   (askdir
-    (prompt "Choose or create a drawer for opForge and its CPU support files.")
+    (prompt "Choose an opForge drawer. Use Make New Drawer to create SYS:opForge.")
     (help @askdir-help)
     (default "SYS:opForge")
   )

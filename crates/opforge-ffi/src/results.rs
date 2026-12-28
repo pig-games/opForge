@@ -234,6 +234,7 @@ fn error_kind(kind: api::diagnostics::AsmErrorKind) -> *const c_char {
         Expression => c"expression",
         Instruction => c"instruction",
         Io => c"io",
+        OutputConflict => c"output_conflict",
         Parser => c"parser",
         Preprocess => c"preprocess",
         Symbol => c"symbol",

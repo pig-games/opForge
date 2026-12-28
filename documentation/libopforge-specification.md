@@ -8,10 +8,9 @@
 
 > **Execution guidance:** The earlier handoff documents are historical records of completed slices. Current follow-on public API work is tracked through the maintained `libopforge` developer guide and the active workflow artifacts, together with `/Users/erik/Code/Retro/opForge/AGENTS.md`.
 
-> **Status note:** The currently published `libopforge` and `opforge-ffi`
-> surfaces are pre-1.0 preview interfaces. References below to an eventual
-> stable API describe the target state, not a claim that `v0.9.7` has already
-> reached it.
+> The Rust [host interface](libopforge-developer-guide.md#compatibility)
+> remains a public preview. The [Desktop C API v1](libopforge-c-api.md)
+> defines its separately versioned interface.
 
 ---
 

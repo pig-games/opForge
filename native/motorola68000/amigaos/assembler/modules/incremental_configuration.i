@@ -237,7 +237,7 @@ _configurationAuthorize	.block
 	movea.l a0, a5
 	movea.l cfg.Lookup.Path(a4), a0
 	lea Session.ImagePath(a6), a1
-	jsr paths.parent
+	jsr paths.directory
 	bne.w bad
 	moveq #-1, d7
 base
@@ -261,7 +261,7 @@ canonical
 	lea Session.MetaPath(a6), a0
 	lea Session.ImagePath(a6), a1
 	tst.b (a1)
-	beq.w next
+	beq.w relative
 prefix
 	move.b (a1)+, d1
 	beq.w boundary

@@ -1,21 +1,31 @@
 # opForge v1.0.0-beta.1
 
-This beta is for testing and migration. The host APIs remain previews.
+This beta is for testing and migration. The Rust host API remains a preview.
 See the [reference manual](documentation/opForge-reference-manual.md) for
 the CLI options by edition and the [migration guide](documentation/motorola-source-migration.md)
 for worked examples and limitations.
 
 ## Installation and compatibility
 
+- Start with the [two installed examples](README.md#quick-start) in an empty
+  project directory. Both packages include `support/compat/mot.i`.
+- Pin the [Rust preview API](documentation/libopforge-developer-guide.md#compatibility)
+  to a tested revision. The [Desktop C API v1](documentation/libopforge-c-api.md)
+  provides a versioned, size-checked request and consistent host operations;
+  use the header and library from one build and re-test on upgrade.
+  [Source paths](documentation/libopforge-diagnostics-and-fixits-guide.md#7-preprocessed-source-navigation)
+  can contain host-specific separators.
 - Use the AmigaOS executable, `libs/opforge.library` and the full
   `cpu-support/` tree from the same build. The current native capsule is
   BS54. Replace older packages and the library together.
 - The Desktop archive contains the assembler, language server, FFI library
   and header. The VS Code client and Python migration tool are available
   separately in the source tree.
-- GitHub release builds package the Native AmigaOS executable with its
-  `cpu-support/` tree and matching `libs/opforge.library`. Verify-only
-  builds provide downloadable Actions artifacts.
+- [Release Binaries](.github/workflows/release-binaries.yml) stages four
+  archive/checksum pairs under their final versioned names. Publication
+  uses the [qualified files](documentation/workflow/beta1-qualification.md#promote-the-qualified-files)
+  without rebuilding. Links in the packaged Markdown open shipped files
+  locally and point to the matching source commit for checkout-only material.
 - Desktop and Native release archives include the reference manual in
   PDF and Markdown under `documentation/`.
 - The AmigaOS installer also includes `documentation/opForge.guide`.
@@ -23,7 +33,9 @@ for worked examples and limitations.
   in MultiView.
 - Native AmigaOS builds ship as an `.lha` archive with a SHA-256 checksum.
   The Workbench installer asks for a destination drawer and installs the
-  matching runtime library in `LIBS:`. Run `make build-amigaos-package` to
+  matching runtime library in `LIBS:`. If only `SYS:` is selected, use
+  **Make New Drawer...** to create `SYS:opForge` before proceeding.
+  Run `make build-amigaos-package` to
   build and verify the same installer package locally in `dist/`.
   See the [Java-free LHa build instructions](documentation/native-lha-packaging.md).
   The installer includes the matching Motorola compatibility module in
@@ -32,18 +44,42 @@ for worked examples and limitations.
 
 ## Source compatibility
 
+- Windows accepts an absolute drive path for `--bin` with or without an
+  address range, including `C:\work\hello.bin` and `C:/work/hello.bin`.
+- Windows diagnostics retain surrounding lines for root source paths
+  written with backslashes. The displayed filename keeps its original spelling.
+- With a Desktop output directory set, `.output`, `.mapfile` and
+  `.exportsections` reject Windows paths that would replace the selected
+  directory, including `/file.o` and `C:file.o`.
 - Both editions default to opForge notation. Select `--syntax mot` for a
   68000-family project. A file's leading `.syntax` overrides the build
   default for that file only. An unmarked include uses the build default.
   `OPFORGE_SYNTAX` supplies a default below the CLI setting. Use `--no-env`
   to ignore opForge configuration variables.
+- AmigaOS also reads `OPFORGE_CPU`, comma-separated `OPFORGE_DEFINES`,
+  and semicolon-separated `OPFORGE_MODULE_PATHS` and `OPFORGE_INCLUDE_PATHS`.
+  Explicit CPU and definition settings win. Environment roots follow local
+  lookup and precede `-M` and `-I`. An explicit runtime package supplies
+  its own CPU. A bare source filename such as `main.s` now searches the
+  current AmigaOS drawer for includes before trying configured roots.
+- Both editions accept repeatable `--input-asm-ext` and `--input-inc-ext`
+  for entry selection. AmigaOS drawers now count `main.i` and `main.inc`
+  alongside `main.s` and `main.asm` by default. Keep exactly one match.
+  Direct files use the assembly list. Module discovery is unchanged.
 - The optional `--syntax-optimizations vasm-speed` preset selects
   size-changing translations explicitly. Check code layout before adopting
   it. The [editor actions](documentation/motorola-source-migration.md#editor-actions)
   and Python conversion tool support incremental migration.
 - [Standalone Hunk objects](documentation/opForge-reference-manual.md#standalone-hunk-objects)
-  are available on both editions. Desktop requires a filename after
-  `--hunk-object`. AmigaOS allows an optional filename for implicit CODE.
+  are available on both editions. `opforge main.s --hunk-object` writes
+  `main.o`. An explicit name keeps its exact extension, including no extension.
+  Distinct Hunk outputs can share the same implicit CODE selection. Input
+  and output path collisions are rejected before writing the object or listing.
+  Both editions protect files read by `.incbin`, including a binary input
+  whose name matches the default object name.
+  Desktop includes diagnostics and fixit reports in the check and protects
+  included sources even when preprocessing fails. Hosts matching the
+  preview Rust error enum should handle `AsmErrorKind::OutputConflict`.
   For up to 32 named sections on AmigaOS, use a single source
   `.output` with `format=hunk-object` and `sections=` instead.
 - Native builds stream large assets and Hunk output, batch writes when
@@ -52,6 +88,14 @@ for worked examples and limitations.
 
 ## Assembly language
 
+- A struct declaration's name can supply its size directly in a numeric
+  operand, for example `move.l #Frame,d3`. Use `.len(Frame)` for arithmetic
+  or a typed alias. Both editions accept 68k displacements such as
+  `lea -.len(Frame)(sp),sp`. Field offsets remain absolute when added to
+  a relocatable address.
+- AmigaOS now reads a local record field when the record shares an import
+  alias and the module has no matching export. A matching export takes
+  precedence, and a private one still fails.
 - Desktop and AmigaOS accept `.align boundary, fill[, offset]` to emit
   padding bytes up to a chosen address remainder. One-operand `.align`
   keeps its gap behaviour. AmigaOS recalculates padding when cached modules
@@ -170,6 +214,9 @@ for worked examples and limitations.
   into an executable with `opforge link`.
 - Rust and Native recognize module-level `.linklib` declarations and link external
   static libraries during the same command that assembles the executable.
+- Desktop now enforces module visibility on imported `.linklib` calls as it
+  does for data. Use `.pub` before the binding to allow another module to
+  reference it with either `jsr` or `.long`.
 - Use `.linklib "arith.lib" as arith` or `.linklib "arith.lib"` to call an archive
   export as `arith.answer`. Both forms retain demand-driven member selection.
 - Add `from "arith.asm"` to `.linklib` to build a missing archive from its
@@ -198,13 +245,6 @@ for worked examples and limitations.
   Pass `--standalone` to build a single self-contained executable. For direct
   assembly of the CLI, select the runtime engine with
   `-D OPFORGE_LINK_OPFORGE_LIBRARY`.
-
-## Known limitation
-
-- On Desktop, a 68k `jsr` through an imported private `.linklib` binding
-  can assemble even though `.long` rejects the same reference as private.
-  Use public bindings for calls across modules. This discrepancy remains
-  under review.
 
 ## AmigaOS source modules
 

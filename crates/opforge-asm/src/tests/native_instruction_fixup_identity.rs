@@ -688,7 +688,7 @@ fn native_mixed_fixup_v1_hunk_fs_uae() {
             extra_assembly_defines: &[],
             source_override: Some(native),
             command_template: Some(
-                "--runtime-package Work:input.bin Work:entry.asm --hunk Work:out.hunk",
+                "--no-env --runtime-package Work:input.bin Work:entry.asm --hunk Work:out.hunk",
             ),
             package_mode: OpforgeNativeCliPackageMode::EmbeddedDefault,
             extra_guest_files: &files,

@@ -650,6 +650,10 @@ updateChecked
 	bne.w bad
 	bra.w operandDone
 dottedCall
+	; A configured builtin starts a scalar expression, which can be
+	; followed by more arithmetic or a package-defined tuple suffix.
+	jsr nested.builtinHead
+	beq.w expressionOperand
 	; Keep unused arguments as numeric syntax; only projections interpret values.
 	move.l a6, -(sp)
 	jsr nested.rawSpan

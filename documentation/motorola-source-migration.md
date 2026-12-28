@@ -287,7 +287,7 @@ The CLI validates the build default before loading files. A blank environment
 value counts as absent. An explicit option supersedes even an invalid syntax variable.
 Use `--no-env` to skip reading and validating all CLI configuration variables.
 It leaves the OS environment, including PATH and developer instrumentation, alone.
-On Desktop, `--cpu` overrides `OPFORGE_CPU`, and `.cpu` can still change the active CPU.
+On both editions, `--cpu` overrides `OPFORGE_CPU`, and `.cpu` can still change the active CPU.
 `-D NAME=value` overrides that name in comma-separated `OPFORGE_DEFINES`, ignoring case.
 
 Allow blank lines and semicolon comments before the single optional header.
@@ -1295,12 +1295,17 @@ The AmigaOS installer includes [`mot.i`](../support/compat/mot.i) under
 checkout, or when keeping the module beside a project's entry file, use
 the unchanged file from the same revision as the executable. Select a
 68000-family CPU and either pass `--syntax mot` or start the file with
-`.syntax mot`. No `.use` or Python step is needed. The executable checks
-the module contents.
+`.syntax mot`. The executable checks the module contents.
+
+The following installation check imports the statements explicitly so
+both editions must find the installed file. Without `.use`, Desktop can
+satisfy these calls from its bundled definitions even when the file is
+missing. No Python step is needed.
 
 ```asm
 .syntax mot
 .cpu 68020
+    .use compat.mot (DC.B, EVEN, DC.W, DC.L)
     DC.B "ab",$a0
     EVEN
     DC.W -1,2
@@ -1310,15 +1315,22 @@ the module contents.
 Both editions emit `61 62 a0 00 ff ff 00 02 89 ab cd ef`. The four data
 and alignment lines also matched Willem’s patched vasm 2.0g with
 `-Fbin -m68020 -devpac`. Save the example as `entry.asm` in a fresh
-project drawer and run this from that drawer with the default installation:
+project drawer. If you installed opForge in `SYS:opForge` on AmigaOS,
+run this command from the project drawer.
 
 ```text
-SYS:opForge/opforge entry.asm --no-env --bin out.bin -M "SYS:opForge/support/compat"
+SYS:opForge/opforge --no-env entry.asm --bin out.bin -M "SYS:opForge/support/compat"
+```
+
+On Desktop, replace `tools` with the extracted directory beside the project.
+For Windows PowerShell, see the [quick start](../README.md#quick-start).
+
+```sh
+../tools/opforge --no-env entry.asm --bin out.bin -M ../tools/support/compat
 ```
 
 If you installed elsewhere, change both paths to match the chosen drawer.
-For this check, do not put another copy of `mot.i` beside `entry.asm`: the
-example should use only the installed module. If the build specifies
+Keep `mot.i` only in the installation for this check. If the build specifies
 `--syntax mot`, start each converted file with `.syntax opforge`. An unmarked
 include takes the build default. The caller resumes its own syntax on return.
 A macro uses the syntax of its definition. A second, invalid or late header
@@ -1462,7 +1474,8 @@ directly without enabling a compatibility profile.
 
 The [object writer](../native/motorola68000/amigaos/assembler/output/artifact_object.i)
 uses the output basename as the `HUNK_UNIT` name. With `--hunk-object` it
-emits a single named `CODE` hunk. Local 32-bit addresses use `HUNK_RELOC32`
+emits an implicit `CODE` hunk. Motorola `SECTION` switches can add named
+hunks after it. Local 32-bit addresses use `HUNK_RELOC32`
 with section-relative addends. A proven same-section displacement needs no relocation. `HUNK_EXT`
 holds sorted `EXT_DEF` records with exact label spelling and byte offsets.
 A trailing half-longword gets `4e 71` padding. Odd byte lengths use zeros.
@@ -1488,8 +1501,11 @@ In `ApolloTakeOver.o`, the absolute definition is `_LVOCloseWorkBench`
 `$10`, `_LVOFindTask` at `$20` and `_LVOSetTaskPri` at `$28`. Use the
 external Apollo linker to resolve the three calls.
 
-Use the CLI option for a flat source without other output declarations.
-Omitting the path after `--hunk-object` on AmigaOS selects the `.o` suffix.
+On either edition use `opforge routine.s --hunk-object` for `routine.o` or
+`opforge -i routine.s --hunk-object custom` for an extensionless `custom`.
+Keep the input first when omitting the path. A separate Hunk output in
+the source can share the implicit selection at a distinct path. AmigaOS
+requires that shared selection when combining these outputs.
 
 ### Named sections on AmigaOS
 
@@ -1669,8 +1685,10 @@ both use the complete include graph. The linked program is not executed.
 
 ### Native asset and instruction checks
 
-AmigaOS reads `OPFORGE_SYNTAX` through AmigaDOS. Pass `--no-env` to skip
-the lookup. Supply CPU and definitions explicitly on AmigaOS. The same
+AmigaOS reads `OPFORGE_SYNTAX`, `OPFORGE_CPU`, `OPFORGE_DEFINES`,
+`OPFORGE_MODULE_PATHS` and `OPFORGE_INCLUDE_PATHS` through AmigaDOS.
+Separate search roots with a semicolon, as in `Work:modules;SDK:modules`.
+Use `--no-env` to skip all five lookups. The same
 `mot.i` serves both editions. Keep it beside the root source or use `-M`.
 
 For a large Hunk executable, give `--capture-dir` an existing writable

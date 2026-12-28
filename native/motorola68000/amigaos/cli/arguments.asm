@@ -2,6 +2,7 @@
 ; @opforge-owner: opforge.cli.arguments
 	.module opforge.cli.arguments
 	.cpu 68020
+	.use opforge.cli.extensions as suffixes
 	.use opforge.packages.source_profiles as profiles
 	.pub
 PATH_BYTES = 256
@@ -23,7 +24,7 @@ MALFORMED = 10
 CAPACITY = 11
 CONFLICT = 12
 State	.struct
-InputStyle	.word ?  ; 1 positional, 2 explicit -i/--infile
+InputStyle	.word ?  ; 0 current drawer, 1 positional, 2 explicit -i/--infile
 BinRequested	.word ?
 OutputKind	.word ?  ; 0 none, 1 binary, 2 Hunk, 4 Hex, 5 S-record, 6 Hunk unit
 OutputDefault	.word ?  ; CLI requested output with no explicit filename
@@ -46,7 +47,7 @@ Input	.res PATH_BYTES
 Output	.res PATH_BYTES
 OutputBase	.res PATH_BYTES  ; Rust-compatible basename of original input
 Cpu	.res PATH_BYTES
-RuntimePackage	.res PATH_BYTES  ; BS32, never a Rust .opasm package
+RuntimePackage	.res PATH_BYTES  ; BS54, never a Rust .opasm package
 Dialect	.res PATH_BYTES
 PackageRoot	.res PATH_BYTES
 CaptureDirectory	.res PATH_BYTES
@@ -59,6 +60,7 @@ ListSet	.word ?
 ListPath	.res PATH_BYTES
 DefineBytes	.long ?
 Defines	.res DEFINE_CAPACITY
+Extensions	.res suffixes.POLICY_BYTES
 Token	.res TOKEN_BYTES
 	.endstruct
 STATE_BYTES = State.Token+TOKEN_BYTES
@@ -82,6 +84,7 @@ K_SYNTAX = 16
 K_ALIAS = 17
 K_OBJECT = 18
 K_OPTIMIZATIONS = 19
+K_EXTENSION = 20
 Record	.struct
 Short	.word ?
 Kind	.word ?
@@ -211,12 +214,23 @@ selected
 	beq.w syntaxValue
 	movea.l a4, a6
 	adda.w Record.Dest(a5), a6
+	cmpi.w #K_EXTENSION, d2
+	beq.w extension
 	cmpi.w #K_FLAG, d2
 	beq.w flag
 	tst.b (a6)
 	bne.w rejectDuplicate
 	bsr.w required
 	bne.w done
+	bra.w next
+extension
+	bsr.w requiredValue
+	bne.w done
+	movea.l a2, a0
+	movea.l a6, a1
+	jsr suffixes.addSuffix
+	bmi.w rejectCapacity
+	bne.w rejectMalformed
 	bra.w next
 syntax
 	tst.w State.SyntaxSet(a4)
@@ -390,6 +404,17 @@ optionalPath
 	bne.w done
 	lea State.Token(a4), a2
 copyOutput
+	cmpi.w #K_OBJECT, d2
+	bne.w checkRange
+	; A decoded value (including --hunk-object=) is never an omission.
+	movea.l a2, a0
+nonblank
+	move.b (a0)+, d0
+	beq.w rejectMissing
+	cmpi.b #' ', d0
+	bls.w nonblank
+	bra.w copyPath
+checkRange
 	cmpi.w #K_BIN, d2
 	bne.w copyPath
 	bsr.w range
@@ -426,7 +451,6 @@ showVersion
 complete
 	tst.w State.InputStyle(a4)
 	bne.w inputReady
-	move.w #1, State.InputStyle(a4)
 	move.b #'.', State.Input(a4)
 inputReady
 	tst.b State.RuntimePackage(a4)
@@ -485,54 +509,7 @@ done
 	rts
 	.bend  ; parse
 
-; A1=parsed State. D0=raw environment bytes in State.Token (possibly
-; truncated at the last byte reserved for NUL). D0/CCR=OK or MALFORMED.
-; Trim ASCII whitespace only. A blank value leaves the default unchanged.
-; The caller skips the OS lookup for explicit syntax and --no-env.
-environmentSyntax	.block
-	movem.l d1-d2/a0-a1, -(sp)
-	cmpi.l #TOKEN_BYTES-1, d0
-	bhs.w invalid
-	lea State.Token(a1), a0
-leading
-	tst.l d0
-	beq.w good
-	move.b (a0), d2
-	bsr.w whitespace
-	bhi.w trailing
-	addq.l #1, a0
-	subq.l #1, d0
-	bra.w leading
-trailing
-	move.b -1(a0, d0.l), d2
-	bsr.w whitespace
-	bhi.w lookup
-	subq.l #1, d0
-	bra.w trailing
-lookup
-	jsr profiles.lookup
-	bne.w invalid
-	move.w d1, State.Syntax(a1)
-good
-	moveq #OK, d0
-	bra.w done
-invalid
-	moveq #MALFORMED, d0
-done
-	movem.l (sp)+, d1-d2/a0-a1
-	rts
-	.bend  ; environmentSyntax
 	.priv
-; D2.b=byte. Return LS for space or TAB..CR, HI otherwise.
-whitespace	.block
-	cmpi.b #' ', d2
-	beq.w done
-	subi.b #9, d2
-	cmpi.b #4, d2
-done
-	rts
-	.bend  ; whitespace
-
 ; A2=attached value or null, A3=tail, A6=path destination, A4=state.
 ; D0/CCR=status. Advances A2/A3/A6; clobbers D1/D3/D4/A1.
 required	.block
@@ -851,9 +828,9 @@ Options
 	.long Name48
 	.word 0, K_UNSUPPORTED, 0, 0
 	.long Name49
-	.word 0, K_UNSUPPORTED, 0, 0
+	.word 0, K_EXTENSION, State.Extensions+suffixes.Policy.Assembly, 0
 	.long Name50
-	.word 0, K_UNSUPPORTED, 0, 0
+	.word 0, K_EXTENSION, State.Extensions+suffixes.Policy.Include, 0
 	.long Name51
 	.word 0, K_VALUE, State.CaptureDirectory, 0
 	.long Name52

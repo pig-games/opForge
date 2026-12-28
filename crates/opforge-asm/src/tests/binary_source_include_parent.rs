@@ -196,7 +196,8 @@ fn volume_cli(files: &[(&str, &str)], roots: &[&str], expected: Option<&[u8]>) {
         bytes: &package,
     });
     let mut command =
-        "--runtime-package Work:package.bin -i Work:main.asm --bin Work:output.bin".to_string();
+        "--no-env --runtime-package Work:package.bin -i Work:main.asm --bin Work:output.bin"
+            .to_string();
     for include_root in roots {
         command.push_str(&format!(" -I Work:{include_root}"));
     }

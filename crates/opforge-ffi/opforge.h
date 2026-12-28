@@ -375,7 +375,7 @@ typedef struct opforge_parser_error_view {
 } opforge_parser_error_view;
 
 /* Error kinds are assembler, cli, conditional, directive, expression,
- * instruction, io, parser, preprocess or symbol. NULL means unavailable.
+ * instruction, io, output_conflict, parser, preprocess or symbol. NULL means unavailable.
  * The run's kind is present only for an underlying AsmRunError. A missing
  * parser attachment yields a zeroed view with NULL message. */
 const char *opforge_asm_report_error_kind(const opforge_asm_report *report);

@@ -40,15 +40,12 @@ the split count-register field (low nibble in bits 15:12, high bit in bit
 11), rather than a contiguous five-bit index. The test additionally checks
 the upper-register projection and counted writes on the target core.
 
-The fp_data_banks probe explicitly tests whether the candidate high-D
-EA fields select their intended data registers. The public Core 12991 FPU
-format documentation reports D0-D7 only. The decoder field pattern does not
-by itself settle this difference. The raw words are intentional: the
-assembler does not currently accept high-D FPU operands. A pass would be
-evidence for the encodings tested; a failure is a characterization result,
-not evidence of an assembler defect. A mismatch receipt includes the five
-raw 64-bit results in hexadecimal. Do not enable these source forms from
-this probe alone without verifying the actual hardware result.
+The original fp_data_banks probe tests the hypothesis that the EA field
+extends to D31. Keep its failure and the five raw binary64 values as
+evidence. The [Core 13020 follow-up](core13020.md#direct-fpu-data-operands)
+identified D1 and A1 as the actual inputs. Use only D0–D7 for direct
+data operands. The diagnostic candidates for D9 and D25 can overwrite A1
+when used as raw FSTORE destinations.
 
 The fp_pc_base raw words independently select the PC-relative EA format
 word, after both current FPU opcode words. The adjacent word canaries mean

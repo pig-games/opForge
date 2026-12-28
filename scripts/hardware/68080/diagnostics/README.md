@@ -63,3 +63,23 @@ See the [matrix](../core13020.md) for all observations.
 The two VMOVE16 controls use literal words. See the [row order and results](../core13020.md#indexed-vmove16).
 Mode 110 returned data outside the expected source pattern. Keep these cases
 isolated and avoid relying on an indexed source for production copies.
+
+## Direct FPU operand controls
+
+All four use the shared writer and raw words for the selectors under
+test. See the [Core 13020 results](../core13020.md#direct-fpu-data-operands).
+Each result array has a leading $A5A5A5A5 and trailing $5A5A5A5A.
+Addresses depend on the Hunk load location. Compare the captured registers
+with the same job's results. Only the read sweep includes register 7.
+Do not extend the store controls to SP.
+
+| Fixture | Bytes | Payload inside the guards |
+| --- | ---: | --- |
+| raw_fp_reads | 392 | Four 96-byte rows. D1, D9, D17, D25, A1, A9, (A1), (A9), then four FLOAD.L and four FMUL.L results as binary64. |
+| raw_fp_selectors | 424 | D0–D31, A0–A7, then 32 FLOAD.L results as binary64 in candidate number order. |
+| raw_fp_writes | 312 | Four 64-byte rows. The eight source longs from raw_fp_reads before and after each FSTORE.L. |
+| raw_fp_single | 312 | Four 64-byte rows. D5, D13, D21, D29, A5, A13, binary64 results of FLOAD.S and FMUL.S, then the same six registers after FSTORE.S. |
+
+The four-selector order is (A bit, EA mode) = (0,000), (0,001),
+(1,000), (1,001). The two write fixtures append two 16-byte buffers
+after the guarded array, each with its own leading and trailing guards.

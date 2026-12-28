@@ -4327,9 +4327,15 @@ can be encoded for indirect, postincrement, predecrement and signed
 accept upper indirect and update modes. On Core 13020 use A0–A7 for
 postincrement. Tests of `FLOAD.D (A8)+,FP17` and `FSTORE.D FP17,(A9)+`
 accessed and advanced A0 and A1. Use `FSTORERZ.L` for signed and `FSTOREURZ.L` for unsigned
-long conversion rounded toward zero. Extended data-register EA operands
-are not accepted. Ordinary displacement, scaled brief indexed, and non-indirect
+long conversion rounded toward zero. Ordinary displacement, scaled brief indexed, and non-indirect
 full-extension indexed address forms are supported for scalar memory operands.
+
+For direct integer or single-precision operands, move values from D8–D31
+through a free D0–D7 register. opForge rejects direct upper data registers.
+On Core 13020, trying to encode D17 by setting bit 8 of the D1 form still
+selects D1. The candidate D9 and D25 encodings select A1. A raw
+`FSTORE.L` using either can overwrite the pointer in A1. This restriction
+does not limit the separate FP0–FP31 register file.
 
 Use `FMOVE.L` with `FPCR`, `FPSR` or `FPIAR` for control-register
 transfers, for example `FMOVE.L FPSR,D0`. These control registers are

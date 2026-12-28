@@ -6134,6 +6134,10 @@ fn m68080_current_fload_fstore_words() {
         ("    FSTORERZ.L FP19,(A8)", &[0xfd, 0x90, 0x30, 0x82]),
         ("    FSTOREURZ.L FP21,(A9)+", &[0xfd, 0x99, 0x50, 0xe2]),
         ("    FLOAD.L D3,FP7", &[0xfc, 0x03, 0x70, 0x01]),
+        ("    FLOAD.L D1,FP20", &[0xfc, 0x81, 0x40, 0x01]),
+        ("    FSTORE.L FP20,D1", &[0xfc, 0x81, 0x40, 0x02]),
+        ("    FLOAD.S D5,FP20", &[0xfc, 0x85, 0x40, 0x21]),
+        ("    FSTORE.S FP8,D5", &[0xfc, 0x05, 0x80, 0x22]),
         (
             "    FLOAD.L #42,FP0",
             &[0xfc, 0x3c, 0x00, 0x01, 0, 0, 0, 42],
@@ -6159,6 +6163,11 @@ fn m68080_current_fload_fstore_words() {
             "    FLOAD.D D0,FP16",
             "    FSTORE.D FP1,D7",
             "    FLOAD.S D8,FP1",
+            // The putative high-D selectors access low Dn or An on Core 13020.
+            "    FLOAD.L D9,FP20",
+            "    FLOAD.L D17,FP20",
+            "    FSTORE.L FP20,D25",
+            "    FSTORE.S FP8,D13",
             "    FSTORE.L FP1,#3",
             "    FLOAD.L (A0),E0",
             "    FLOAD (A0),FP1",
@@ -6765,6 +6774,8 @@ fn m68080_prm_direct_fpu_forms_encode() {
         ("    FADD FP0,FP1,FP2", &[0xFC, 0x00, 0x12, 0xE8]),
         ("    FSUB FP7,FP6,FP5", &[0xFC, 0x07, 0x65, 0xE9]),
         ("    FMUL.L D3,FP4,FP5", &[0xFC, 0x03, 0x45, 0x0B]),
+        ("    FMUL.L D1,FP8,FP24", &[0xFC, 0x41, 0x88, 0x0B]),
+        ("    FMUL.S D5,FP8,FP24", &[0xFC, 0x45, 0x88, 0x2B]),
         ("    FADD.S (A0),FP1,FP2", &[0xFC, 0x10, 0x12, 0x28]),
         ("    FDIV.D (A3),FP6,FP31", &[0xFC, 0x53, 0x6F, 0x4C]),
         ("    FSQRT FP31,FP24", &[0xFD, 0x4F, 0x08, 0xED]),
@@ -6844,6 +6855,8 @@ fn m68080_prm_direct_fpu_forms_encode() {
         "    FSQRT.B (A0),FP1,FP2",
         "    FADD (A0),FP1,FP2",
         "    FMUL.S A0,FP1,FP2",
+        "    FMUL.L D17,FP8,FP24",
+        "    FMUL.S D29,FP8,FP24",
         "    FDIV FP1,D0,FP2",
     ] {
         let (status, message) = assemble_line_status(m68080_cpu_id, line);

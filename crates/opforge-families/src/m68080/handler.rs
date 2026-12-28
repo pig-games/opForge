@@ -563,21 +563,40 @@ impl M68080CpuHandler {
         store: bool,
         ctx: &dyn AssemblerContext,
     ) -> Result<EncodedAmmxVea, EncodeResult<Vec<u8>>> {
-        if store
-            && matches!(
-                operand,
-                Operand::Immediate { .. }
-                    | Operand::PcDisplacement { .. }
-                    | Operand::PcIndexed { .. }
-                    | Operand::FullExtension {
-                        base: FullExtensionBase::Pc,
-                        ..
-                    }
-            )
-        {
+        let pc_relative = matches!(
+            operand,
+            Operand::PcDisplacement { .. }
+                | Operand::PcIndexed { .. }
+                | Operand::FullExtension {
+                    base: FullExtensionBase::Pc,
+                    ..
+                }
+        );
+        if store && (pc_relative || matches!(operand, Operand::Immediate { .. })) {
             return Err(EncodeResult::error(
                 "FSTORE requires a writable effective address",
             ));
+        }
+        if pc_relative
+            && !matches!(
+                operand,
+                Operand::FullExtension {
+                    memory_indirection: Some(_),
+                    ..
+                }
+            )
+        {
+            let ea = self.base.family().encode_effective_address_with_pc(
+                operand,
+                None,
+                ctx.current_address() as i64 + 4,
+                ctx,
+            )?;
+            return Ok(EncodedAmmxVea {
+                a_bit: 0,
+                ea_bits: ea.bits,
+                extension: ea.extension,
+            });
         }
         if let Operand::Immediate { expr, .. } = operand {
             let value = M68KFamilyHandler::eval_expr(expr, ctx)

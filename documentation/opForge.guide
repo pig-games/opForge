@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 e8e8afae74848b4f34b378539b5ed45598a77016e8d11ec6ca0c6180ef664668
+@remark Markdown SHA-256 455147b6c36e3fc565cd2fecebe996a41623baa1a0500dc50b79d60d95485dd0
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -5748,6 +5748,15 @@ A0 and A1. Use FSTORERZ.L for signed and FSTOREURZ.L for unsigned long
 conversion rounded toward zero. Ordinary displacement, scaled brief
 indexed, and non-indirect full-extension indexed address forms are
 supported for scalar memory operands.
+
+For a symbolic PC-relative source on a current 68080 FPU instruction, the
+PC base is the address of the first EA extension word, four bytes after
+the instruction starts. For example, at $1000 with value at $1010, FLOAD.L
+value(PC),FP20 emits FC BA 40 01 00 0C. The same base applies to brief and
+full indexed operands. The CPU adds the scaled index at execution. Write
+value.W(PC,D1.W*4) or value.L(PC,D1.W*4) to force a word or long base
+displacement. A numeric displacement such as 12(PC) is already relative
+and stays 12.
 
 For direct integer or single-precision operands, move values from D8-D31
 through a free D0-D7 register. opForge rejects direct upper data

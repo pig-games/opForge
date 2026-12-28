@@ -64,8 +64,8 @@ ADDR    BYTES                    LINE  SOURCE
 10CA    FC 3C 12 4C C1 DF FF FF FF C0 00 00    61          FDIV.D #-2147483647,FP1,FP2
 10D6    FC 3C 00 21 3F 80 00 00    62          FLOAD.S #1,FP0
 10DE    FC 3C 00 48 3F F0 00 00 00 00 00 00    63          FADD.D #1,FP0,FP0
-10EA    FC 3A 12 08 00 0A          64          FADD.L pc_target(PC),FP1,FP2
-10F0    FC 3B 12 08 10 04          65          FADD.L pc_target(PC,D1.W),FP1,FP2
+10EA    FC 3A 12 08 00 08          64          FADD.L pc_target(PC),FP1,FP2
+10F0    FC 3B 12 08 10 02          65          FADD.L pc_target(PC,D1.W),FP1,FP2
 ----                               66  pc_target
 ----                               67          .end
 
@@ -102,5 +102,5 @@ ADDR    BYTES
 10B0    12 34 FC 39 67 4C 00 12 34 56 FC 3C 12 08 FF FF
 10C0    FF F9 FC 3C 12 2B 4B 80 00 02 FC 3C 12 4C C1 DF
 10D0    FF FF FF C0 00 00 FC 3C 00 21 3F 80 00 00 FC 3C
-10E0    00 48 3F F0 00 00 00 00 00 00 FC 3A 12 08 00 0A
-10F0    FC 3B 12 08 10 04
+10E0    00 48 3F F0 00 00 00 00 00 00 FC 3A 12 08 00 08
+10F0    FC 3B 12 08 10 02

@@ -4330,6 +4330,15 @@ accessed and advanced A0 and A1. Use `FSTORERZ.L` for signed and `FSTOREURZ.L` f
 long conversion rounded toward zero. Ordinary displacement, scaled brief indexed, and non-indirect
 full-extension indexed address forms are supported for scalar memory operands.
 
+For a symbolic PC-relative source on a current 68080 FPU instruction,
+the PC base is the address of the first EA extension word, four bytes
+after the instruction starts. For example, at `$1000` with `value` at
+`$1010`, `FLOAD.L value(PC),FP20` emits `FC BA 40 01 00 0C`. The same
+base applies to brief and full indexed operands. The CPU adds the scaled
+index at execution. Write `value.W(PC,D1.W*4)` or `value.L(PC,D1.W*4)`
+to force a word or long base displacement. A numeric displacement such
+as `12(PC)` is already relative and stays 12.
+
 For direct integer or single-precision operands, move values from D8–D31
 through a free D0–D7 register. opForge rejects direct upper data registers.
 On Core 13020, trying to encode D17 by setting bit 8 of the D1 form still

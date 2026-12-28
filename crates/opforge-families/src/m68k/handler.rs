@@ -829,6 +829,7 @@ impl M68KFamilyHandler {
 
     fn eval_pc_relative_displacement(
         expr: &Expr,
+        pc_base: i64,
         ctx: &dyn AssemblerContext,
     ) -> Result<i64, String> {
         if !Self::expr_has_pc_relative_target_reference(expr, ctx) {
@@ -840,7 +841,7 @@ impl M68KFamilyHandler {
         }
 
         let target = ctx.eval_expr(expr).map(Self::normalize_wrapped_i32)?;
-        Ok(target - (ctx.current_address() as i64 + 2))
+        Ok(target - pc_base)
     }
 }
 

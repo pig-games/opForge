@@ -83,3 +83,19 @@ Do not extend the store controls to SP.
 The four-selector order is (A bit, EA mode) = (0,000), (0,001),
 (1,000), (1,001). The two write fixtures append two 16-byte buffers
 after the guarded array, each with its own leading and trailing guards.
+
+## PC-relative FPU controls
+
+Both captures have a leading $A5A5A5A5 and trailing $5A5A5A5A.
+D1 is 1 and the indexed forms scale it by four. Check branch targets,
+data addresses and output capacity before running a newly assembled Hunk.
+
+* `fp_pc_pairs` (104 bytes) records four groups of six longs. Raw FLOAD.L,
+  raw FADD.L, symbolic FLOAD.L and symbolic FADD.L each use forward d16
+  and brief, then backward d16, brief, full word and full long. Each load
+  should select $00030004. Each sum should be $00030006. A two-byte
+  overshoot selects $00040005 and produces $00040007.
+* `fp_pc_forward` (40 bytes) records two pairs of binary64 results.
+  Raw then symbolic FLOAD.D with long base displacement and FADD.S with
+  word base displacement should each give 1.5 then 1.75. Use a candidate
+  that preserves both full extension widths on the first pass.

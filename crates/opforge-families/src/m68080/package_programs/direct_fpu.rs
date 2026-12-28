@@ -8,32 +8,50 @@ use package::{
     EncodingFieldSpec, EncodingStep, FixupBase, FixupEncodingStep, FixupRange,
     ModeSelectorDescriptor, OpcpuCodecError, PortableRelocationKind, SemanticProgramDescriptor,
     SemanticProgramKind, UnresolvedValuePolicy, ValueConstraint, ValueProgramDescriptor,
-    ValueProgramSource, MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX,
-    MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX,
-    MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX,
-    MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX, MODE_SELECTOR_PLAN_INPUT_SEPARATOR,
-    MODE_SELECTOR_PLAN_LITERAL_PREFIX, MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR,
-    MODE_SELECTOR_PLAN_MEMBER_PREFIX, MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX,
+    ValueProgramSource, MODE_SELECTOR_PLAN_INPUT_SEPARATOR, MODE_SELECTOR_PLAN_LITERAL_PREFIX,
     MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX, MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX,
     MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX, MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX,
-    MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX, MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR,
-    MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
-    MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX, VALUE_VM_OPCODE_VERSION_V1,
+    MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX, VALUE_VM_OPCODE_VERSION_V1,
 };
 use types::hierarchy::ScopedOwner;
 
 use super::super::{
     DIRECT_FPU_FIRST_WORD, DIRECT_FPU_OPCODES, DIRECT_FPU_REGISTER_FORMAT, DIRECT_FPU_SIZES,
 };
-use super::{
-    PARAM_INTEGER_IEEE_DOUBLE, PARAM_INTEGER_IEEE_SINGLE, PARAM_SCALAR_LONG, PARAM_SCALAR_WORD,
-};
-use crate::families::m68k::package_programs::FIXUP_PC_WORD;
+use super::{PARAM_INTEGER_IEEE_DOUBLE, PARAM_INTEGER_IEEE_SINGLE, PARAM_SCALAR_LONG};
+use crate::families::m68k::package_programs::FIXUP_PC_WORD_BASE4;
 
 const PARAM_DIRECT_FPU_REGISTER_FIRST: &str = "enc.m68080.direct-fpu-register-words";
 const PARAM_DIRECT_FPU_FIRST: &str = "enc.m68080.direct-fpu-memory-words";
 pub(super) const PARAM_DIRECT_FPU_PC_INDEX: &str = "enc.m68080.direct-fpu-pc-index";
 pub(super) const FIXUP_DIRECT_FPU_DISPLACEMENT: &str = "fix.m68080.direct-fpu-displacement";
+
+const PC_BYTE: &str = "fix.m68080.fpu-pc8";
+const PC_LONG: &str = "fix.m68080.fpu-pc32";
+
+// PC is the address of the EA extension, after both FPU opcode words.
+// Match explicit .W/.L widths before brief forms, even for forward labels.
+fn fpu_memory_forms(
+    ea: u8,
+    store: bool,
+) -> impl Iterator<Item = super::current_vector::MemoryForm> {
+    use super::current_vector::{banked_memory_forms, full_memory_forms, ordinary_memory_forms};
+    full_memory_forms(ea, store, FIXUP_PC_WORD_BASE4, PC_LONG)
+        .into_iter()
+        .chain(ordinary_memory_forms(
+            ea,
+            store,
+            PC_BYTE,
+            FIXUP_PC_WORD_BASE4,
+        ))
+        .chain(banked_memory_forms(ea))
+        .map(|mut form| {
+            if form.banked {
+                form.mode |= 0x100;
+            }
+            form
+        })
+}
 
 pub(super) fn semantic_programs(
     owner: &ScopedOwner,
@@ -69,7 +87,29 @@ pub(super) fn semantic_programs(
             ])?,
         })
     };
+    let pc_fixup = |id: &str, width| -> Result<_, OpcpuCodecError> {
+        Ok(SemanticProgramDescriptor {
+            owner: owner.clone(),
+            id: id.into(),
+            kind: SemanticProgramKind::Fixup,
+            program: compile_fixup_program(&[FixupEncodingStep {
+                input: 0,
+                width,
+                endian: EncodingEndian::Big,
+                base: FixupBase::Position {
+                    adjustment: 4,
+                    target_references_only: true,
+                },
+                range: FixupRange::Signed,
+                unresolved: UnresolvedValuePolicy::Placeholder(0),
+                relocation: PortableRelocationKind::None,
+                transform: None,
+            }])?,
+        })
+    };
     Ok(vec![
+        pc_fixup(PC_BYTE, 1)?,
+        pc_fixup(PC_LONG, 4)?,
         direct_fpu_words(
             PARAM_DIRECT_FPU_REGISTER_FIRST,
             vec![
@@ -123,9 +163,7 @@ pub(super) fn semantic_programs(
 pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
-    let tuple_item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
     let register_form = "register_register_register";
-    let displacement = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}0{tuple_item}0");
     let mut selectors = Vec::new();
 
     for &(base, opcode) in DIRECT_FPU_OPCODES {
@@ -196,93 +234,7 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                 second,
                 &format!(";encode:{immediate_program}{sep}expr0"),
             );
-            for (width, mode, scalar) in [
-                ("W", 0x38, PARAM_SCALAR_WORD),
-                ("L", 0x39, PARAM_SCALAR_LONG),
-            ] {
-                let binding=format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{width}");
-                let value=format!("{MODE_SELECTOR_PLAN_MEMBER_PREFIX}0{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{width}");
-                add_form(
-                    &mnemonic,
-                    direct,
-                    &binding,
-                    first | mode,
-                    &format!("{literal}{}", mode & 7),
-                    second,
-                    &format!(";encode:{scalar}{sep}{value}"),
-                );
-            }
-            for (prefix, mode) in [
-                (MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX, 0x10),
-                (MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX, 0x18),
-                (
-                    MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
-                    0x20,
-                ),
-            ] {
-                let register = format!("{prefix}0.class1");
-                add_form(
-                    &mnemonic,
-                    direct,
-                    &register,
-                    first | mode,
-                    &register,
-                    second,
-                    "",
-                );
-            }
-            for address_class in [1, 8] {
-                let pc = address_class == 8;
-                let base_reg=format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}0{tuple_item}1.class{address_class}");
-                let (mode, fixup, source) = if pc {
-                    (0x3a, FIXUP_PC_WORD, format!("{literal}2"))
-                } else {
-                    (0x28, FIXUP_DIRECT_FPU_DISPLACEMENT, base_reg.clone())
-                };
-                let matches=format!("{base_reg},{displacement},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2");
-                add_form(
-                    &mnemonic,
-                    direct,
-                    &matches,
-                    first | mode,
-                    &source,
-                    second,
-                    &format!(";fixup:{fixup}{sep}{displacement}"),
-                );
-                for (index_class, index_long, qualifier) in
-                    [(0, 0, "W"), (0, 1, "L"), (1, 0, "W"), (1, 1, "L")]
-                {
-                    for ea in super::current_vector::brief_index_forms(
-                        0,
-                        address_class,
-                        index_class,
-                        index_long,
-                        qualifier,
-                    ) {
-                        add_form(
-                            &mnemonic,
-                            direct,
-                            &ea.matches,
-                            first | ea.mode,
-                            &ea.low,
-                            second,
-                            &ea.extension,
-                        );
-                    }
-                }
-            }
-            for ea in super::current_vector::banked_memory_forms(0) {
-                add_form(
-                    &mnemonic,
-                    direct,
-                    &ea.matches,
-                    first | 0x100 | ea.mode,
-                    &ea.low,
-                    second,
-                    &ea.extension,
-                );
-            }
-            for ea in super::current_vector::full_memory_forms(0, false) {
+            for ea in fpu_memory_forms(0, false) {
                 add_form(
                     &mnemonic,
                     direct,
@@ -303,7 +255,6 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
 fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
-    let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
     let mut selectors = Vec::new();
     let specs = [
         ("FLOAD", 1, None),
@@ -462,76 +413,7 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         &format!(";encode:{scalar}{sep}{expr}"),
                     );
                 }
-                for (prefix, mode) in [
-                    (MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX, 0x10),
-                    (MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX, 0x18),
-                    (
-                        MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
-                        0x20,
-                    ),
-                ] {
-                    let register = format!("{prefix}{ea}.class1");
-                    add(direct, &register, mode, &register, "");
-                }
-                for (width, mode, scalar) in [
-                    ("W", 0x38, PARAM_SCALAR_WORD),
-                    ("L", 0x39, PARAM_SCALAR_LONG),
-                ] {
-                    let binding = format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}{ea}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{width}");
-                    let value = format!("{MODE_SELECTOR_PLAN_MEMBER_PREFIX}{ea}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{width}");
-                    add(
-                        direct,
-                        &binding,
-                        mode,
-                        &format!("{literal}{}", mode & 7),
-                        &format!(";encode:{scalar}{sep}{value}"),
-                    );
-                }
-                let displacement =
-                    format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}{ea}{item}0");
-                for address_class in [1, 8] {
-                    let pc = address_class == 8;
-                    if store && pc {
-                        continue;
-                    }
-                    let reg = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}{ea}{item}1.class{address_class}");
-                    let matches = format!("{reg},{displacement},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value2");
-                    let (mode, input, fixup) = if pc {
-                        (0x3a, format!("{literal}2"), FIXUP_PC_WORD)
-                    } else {
-                        (0x28, reg.clone(), FIXUP_DIRECT_FPU_DISPLACEMENT)
-                    };
-                    add(
-                        direct,
-                        &matches,
-                        mode,
-                        &input,
-                        &format!(";fixup:{fixup}{sep}{displacement}"),
-                    );
-                    for (index_class, index_long, qualifier) in
-                        [(0, 0, "W"), (0, 1, "L"), (1, 0, "W"), (1, 1, "L")]
-                    {
-                        for form in super::current_vector::brief_index_forms(
-                            ea,
-                            address_class,
-                            index_class,
-                            index_long,
-                            qualifier,
-                        ) {
-                            add(direct, &form.matches, form.mode, &form.low, &form.extension);
-                        }
-                    }
-                }
-                for form in super::current_vector::banked_memory_forms(ea) {
-                    add(
-                        direct,
-                        &form.matches,
-                        0x100 | form.mode,
-                        &form.low,
-                        &form.extension,
-                    );
-                }
-                for form in super::current_vector::full_memory_forms(ea, store) {
+                for form in fpu_memory_forms(ea, store) {
                     add(direct, &form.matches, form.mode, &form.low, &form.extension);
                 }
             }

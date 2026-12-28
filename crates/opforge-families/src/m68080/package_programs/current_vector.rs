@@ -220,6 +220,27 @@ impl MemoryForm {
     }
 }
 pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
+    let mut forms = ordinary_memory_forms(
+        ea,
+        store,
+        crate::families::m68k::package_programs::FIXUP_PC_BYTE,
+        FIXUP_PC_WORD,
+    );
+    forms.extend(full_memory_forms(
+        ea,
+        store,
+        FIXUP_FULL_PC_WORD,
+        FIXUP_FULL_PC_LONG,
+    ));
+    forms
+}
+
+pub(super) fn ordinary_memory_forms(
+    ea: u8,
+    store: bool,
+    pc_byte: &str,
+    pc_word: &str,
+) -> Vec<MemoryForm> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
     let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
@@ -267,7 +288,7 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
             "{base},{displacement},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value2"
         );
         let (mode, low, fixup) = if pc {
-            (0x38, format!("{literal}2"), FIXUP_PC_WORD)
+            (0x38, format!("{literal}2"), pc_word)
         } else {
             (
                 0x28,
@@ -283,10 +304,16 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
             extension: format!(";fixup:{fixup}{sep}{displacement}"),
         });
         for (index_class, long, qualifier) in [(0, 0, "W"), (0, 1, "L"), (1, 0, "W"), (1, 1, "L")] {
-            forms.extend(brief_index_forms(ea, class, index_class, long, qualifier));
+            forms.extend(brief_index_forms(
+                ea,
+                class,
+                index_class,
+                long,
+                qualifier,
+                pc_byte,
+            ));
         }
     }
-    forms.extend(full_memory_forms(ea, store));
     forms
 }
 
@@ -341,12 +368,13 @@ pub(super) fn vector_memory_forms(ea: u8, store: bool) -> impl Iterator<Item = M
 
 /// A brief indexed EA admits an implicit scale of one or an explicit 1/2/4/8.
 /// Keeping both in one recipe prevents multiplying the per-mnemonic rows.
-pub(super) fn brief_index_forms(
+fn brief_index_forms(
     ea: u8,
     class: u16,
     index_class: u16,
     long: u16,
     qualifier: &str,
+    pc_byte: &str,
 ) -> [MemoryForm; 2] {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
@@ -365,7 +393,7 @@ pub(super) fn brief_index_forms(
         let matches = format!("{base},{displacement},{index},{scale},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value{}", index_item+1);
         let bits = long * 0x800 + index_class * 0x8000;
         let (mode, low, extension) = if class == 8 && has_displacement {
-            (0x38,format!("{literal}3"),format!(";encode:{}{sep}{index},{literal}{index_class},{literal}{long},{scale};fixup:{}{sep}{displacement}",super::direct_fpu::PARAM_DIRECT_FPU_PC_INDEX,crate::families::m68k::package_programs::FIXUP_PC_BYTE))
+            (0x38,format!("{literal}3"),format!(";encode:{}{sep}{index},{literal}{index_class},{literal}{long},{scale};fixup:{}{sep}{displacement}",super::direct_fpu::PARAM_DIRECT_FPU_PC_INDEX,pc_byte))
         } else {
             (
                 if class == 8 { 0x38 } else { 0x30 },
@@ -380,7 +408,12 @@ pub(super) fn brief_index_forms(
 /// A full extension uses a three-item tuple with explicit W/L displacement
 /// or a placeholder. Base and index suppression are independent; both may
 /// not be suppressed together. No memory-indirect selector is emitted.
-pub(super) fn full_memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
+pub(super) fn full_memory_forms(
+    ea: u8,
+    store: bool,
+    pc_word: &str,
+    pc_long: &str,
+) -> Vec<MemoryForm> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
     let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
@@ -437,7 +470,7 @@ pub(super) fn full_memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
                     Some("W"),
                     0x20,
                     Some(if class == Some(8) {
-                        FIXUP_FULL_PC_WORD
+                        pc_word
                     } else {
                         FIXUP_FULL_WORD
                     }),
@@ -446,7 +479,7 @@ pub(super) fn full_memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
                     Some("L"),
                     0x30,
                     Some(if class == Some(8) {
-                        FIXUP_FULL_PC_LONG
+                        pc_long
                     } else {
                         FIXUP_FULL_LONG
                     }),

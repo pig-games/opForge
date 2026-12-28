@@ -56,3 +56,4 @@ See the [matrix](../core13020.md) for all observations.
 | raw_address | 544 | Eight rows of 17 longs. Initial A8−A0 and A9−A1, increments for A0/A1/A8/A9, guard, lower block, guard, upper block, guard. Each block contains 16 bytes. |
 | raw_tex | 48 | D1/D17/D5/D21 seeds, four samples at X=3, one at X=4, D1 and D17 at X=5, then one at X=6 |
 | raw_rex | 288 | Same four seed longs, followed by two guarded buffers as in rex_controls. Verify raw_tex and bounds first. |
+| raw_fraction | 52 | Guard, five binary64 stores from immediate loads and arithmetic, guard and total pointer advance. The comments describe the literal operands. The instructions use raw words. |

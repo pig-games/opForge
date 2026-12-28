@@ -160,6 +160,21 @@ binutils checkout for the AmigaCtl job IDs and output words. These runs
 exercise the instruction fragment API separately from the desktop
 [Hunk link test](../crates/opforge-ffi/tests/fixtures/desktop/caller.c).
 
+### Signed ABS32 addend verification
+
+On 2026-12-28, the Apollo GCC C probes built with opForge `23db2e73` and
+binutils `b0654a82` passed at `-O0` and `-O2` in FS-UAE and on a physical
+A6000. GCC supplied `#4+_Table` and `#-4+_Table` to the [symbolic fragment
+API](#symbolic-long-immediate) through GAS. The probes checked that the
+first address equaled `&Table[1]` and that adding four to the second
+recovered the array base. All four runs exited with code 0 and wrote
+`24 68 AC E0 13 57 9B DF` to `output.bin`.
+
+FS-UAE emulated a 68040 with a 68040 caller linked to the 68080 probe
+object. On the A6000, both C files and the link targeted the 68080.
+See “Signed addend results” in the companion `gas/README.opforge` for
+the relocation values, AmigaCtl job IDs and verification details.
+
 ## Feature-parity checklist
 
 The baseline is the public [Rust facade](../crates/opforge-lib/src/lib.rs)

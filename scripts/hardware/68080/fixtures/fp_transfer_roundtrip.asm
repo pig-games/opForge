@@ -38,6 +38,23 @@ start:
         LEA guard_before,A0
         CMPI.L #$11223344,(A0)
         BNE failed
+        ; Direct FP-register copies, both low and upper register banks.
+        FLOAD FP15,FP2
+        FLOAD.D FP31,FP18
+        LEA result,A0
+        FSTORE.D FP2,(A0)+
+        FSTORE.D FP18,(A0)
+        LEA result,A0
+        CMPI.L #$bff00000,(A0)+
+        BNE failed
+        TST.L (A0)+
+        BNE failed
+        CMPI.L #$400921fb,(A0)+
+        BNE failed
+        CMPI.L #$54442d18,(A0)+
+        BNE failed
+        CMPI.L #$c0decafe,(A0)
+        BNE failed
         ; Two adjacent 64-bit inputs, scale four with index two selects
         ; seed_high. Compare bits without changing the saved input.
         LEA seed_low,A0

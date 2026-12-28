@@ -773,9 +773,6 @@ impl M68080CpuHandler {
         if round.is_some() && suffix != "L" {
             return Some(EncodeResult::error("round-zero FSTORE requires .L"));
         }
-        let Some(&(_, size)) = DIRECT_FPU_SIZES.iter().find(|&&(name, _)| name == suffix) else {
-            return Some(EncodeResult::error("FLOAD/FSTORE require .L, .S, or .D"));
-        };
         let [first, second] = operands else {
             return Some(EncodeResult::error("FLOAD/FSTORE require two operands"));
         };
@@ -787,12 +784,32 @@ impl M68080CpuHandler {
         let Some(code) = Self::current_fpu_register_code(fp) else {
             return Some(EncodeResult::error("FLOAD/FSTORE require FP0-FP31"));
         };
-        let vea = match self.encode_current_fpu_ea(ea, size, store, ctx) {
-            Ok(vea) => vea,
-            Err(err) => return Some(err),
-        };
+        let source = Self::current_fpu_register_code(ea);
+        let (format, vea) =
+            if let Some(source) = source.filter(|_| !store && matches!(suffix, "" | "D")) {
+                (
+                    0xe0,
+                    EncodedAmmxVea {
+                        a_bit: source >> 4,
+                        ea_bits: source & 15,
+                        extension: Vec::new(),
+                    },
+                )
+            } else {
+                let Some(&(_, size)) = DIRECT_FPU_SIZES.iter().find(|&&(name, _)| name == suffix)
+                else {
+                    return Some(EncodeResult::error(
+                        "FLOAD/FSTORE require .L, .S, or .D for an effective address",
+                    ));
+                };
+                let vea = match self.encode_current_fpu_ea(ea, size, store, ctx) {
+                    Ok(vea) => vea,
+                    Err(err) => return Some(err),
+                };
+                (round.unwrap_or(size << 5), vea)
+            };
         let mut bytes = Vec::new();
-        let word = ((code & 15) << 12) | round.unwrap_or(size << 5) | if store { 2 } else { 1 };
+        let word = ((code & 15) << 12) | format | if store { 2 } else { 1 };
         Self::emit_apollo_two_word_instruction(
             &mut bytes,
             6,

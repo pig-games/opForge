@@ -12,7 +12,7 @@ result, launch, or timeout as a hardware pass.
 
 | Probe | Independent checks |
 | --- | --- |
-| `fp_transfer_roundtrip` | FP15/FP31 isolation; exact 64-bit bits; +8 postincrement; scaled source and surrounding canaries |
+| `fp_transfer_roundtrip` | FP15/FP31 isolation; low and upper register copies; exact 64-bit bits; +8 postincrement; scaled source and surrounding canaries |
 | `fp_mul_high` | FP8 × FP16 → FP24, 2 × 3 = 6; expected nonzero FPU flags; output and canaries |
 | `fp_storem_wrap` | FP31/FP0 wrap, +16; 32-register load starting FP7 and predecrement save from FP0, rotated data and 256-byte pointer updates; canaries |
 | `vector_storem_wrap` | V31 and V0, independent values in both halves, +32 and canaries |

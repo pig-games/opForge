@@ -6049,6 +6049,10 @@ fn m68080_current_fpu_multiple_words() {
 #[test]
 fn m68080_current_fload_fstore_words() {
     let cases: &[(&str, &[u8])] = &[
+        ("    FLOAD FP0,FP2", &[0xfc, 0x00, 0x20, 0xe1]),
+        ("    FLOAD.D FP18,FP31", &[0xfd, 0x82, 0xf0, 0xe1]),
+        ("    FLOAD FP31,FP0", &[0xfd, 0x0f, 0x00, 0xe1]),
+        ("    FLOAD.D FP15,FP16", &[0xfc, 0x8f, 0x00, 0xe1]),
         ("    FLOAD.S (A0)+,FP16", &[0xfc, 0x98, 0x00, 0x21]),
         ("    FLOAD.S (B0),FP1", &[0xfd, 0x10, 0x10, 0x21]),
         ("    FSTORE.S FP24,(A1)+", &[0xfc, 0x99, 0x80, 0x22]),
@@ -6088,6 +6092,10 @@ fn m68080_current_fload_fstore_words() {
             "    FSTORE.L FP1,#3",
             "    FLOAD.L (A0),E0",
             "    FLOAD (A0),FP1",
+            "    FLOAD.L FP0,FP1",
+            "    FLOAD.S FP0,FP1",
+            "    FSTORE.D FP0,FP1",
+            "    FLOAD D0,FP1",
         ] {
             let (entries, diagnostics) =
                 assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();

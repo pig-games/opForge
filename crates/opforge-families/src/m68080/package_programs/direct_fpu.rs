@@ -367,7 +367,7 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             } else {
                 format!(",{register}")
             };
-            if unary {
+            if unary || base == "FLOAD" {
                 {
                     let source_class = crate::m68080::CURRENT_FP_CLASS;
                     let source = format!("reg0.class{source_class}");
@@ -375,13 +375,20 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         format!("{source}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
                     let source_high =
                         format!("{source}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
-                    selectors.push(ModeSelectorDescriptor {
-                        owner:owner.clone(), mnemonic:base.to_string(),
-                        shape_key:if test { "register" } else { "register_register" }.to_string(),
-                        mode_key:"semantic".to_string(),
-                        operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{source}{register_match};encode:{PARAM_DIRECT_FPU_REGISTER_FIRST}{sep}{literal}{},{field_b_high},{field_d_high},{source_low},{source_high},{literal}{},{field_b_low},{field_d_low}",DIRECT_FPU_FIRST_WORD,0xe0|opcode),
-                        priority:300+class,unstable_widen:false,width_rank:0,
-                    });
+                    let mnemonics = if base == "FLOAD" {
+                        &["FLOAD", "FLOAD.D"][..]
+                    } else {
+                        &[base][..]
+                    };
+                    for &mnemonic in mnemonics {
+                        selectors.push(ModeSelectorDescriptor {
+                            owner:owner.clone(), mnemonic:mnemonic.to_string(),
+                            shape_key:if test { "register" } else { "register_register" }.to_string(),
+                            mode_key:"semantic".to_string(),
+                            operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{source}{register_match};encode:{PARAM_DIRECT_FPU_REGISTER_FIRST}{sep}{literal}{},{field_b_high},{field_d_high},{source_low},{source_high},{literal}{},{field_b_low},{field_d_low}",DIRECT_FPU_FIRST_WORD,0xe0|opcode),
+                            priority:300+class,unstable_widen:false,width_rank:0,
+                        });
+                    }
                 }
             }
             for &(suffix, size) in DIRECT_FPU_SIZES {

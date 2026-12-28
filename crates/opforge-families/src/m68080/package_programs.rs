@@ -937,7 +937,16 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .iter()
             .map(|(name, _, _, _)| name.to_string()),
     );
-    mnemonics.extend(["FLOADM.D", "FSTOREM.D", "FSTORERZ.L", "FSTOREURZ.L"].map(str::to_string));
+    mnemonics.extend(
+        [
+            "FLOAD",
+            "FLOADM.D",
+            "FSTOREM.D",
+            "FSTORERZ.L",
+            "FSTOREURZ.L",
+        ]
+        .map(str::to_string),
+    );
     for base in ["FLOAD", "FSTORE"] {
         mnemonics.extend(
             DIRECT_FPU_SIZES
@@ -1091,7 +1100,16 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
             .iter()
             .map(|(name, _, _, _)| name.to_string()),
     );
-    forms.extend(["FLOADM.D", "FSTOREM.D", "FSTORERZ.L", "FSTOREURZ.L"].map(str::to_string));
+    forms.extend(
+        [
+            "FLOAD",
+            "FLOADM.D",
+            "FSTOREM.D",
+            "FSTORERZ.L",
+            "FSTOREURZ.L",
+        ]
+        .map(str::to_string),
+    );
     for base in ["FLOAD", "FSTORE"] {
         forms.extend(
             DIRECT_FPU_SIZES

@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 7180febf854b5ebfac8f8cd1a5cbd579acfafc776a570c36c30782456b143095
+@remark Markdown SHA-256 014c076b8b22960a065a1da47b3b444e74c622eba93ac0a14e2b8e8f705e014a
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -5716,19 +5716,20 @@ emits FC 00 12 E8. The current unary and comparison forms FSQRT, FNEG,
 FABS, FCMP, FINT and FINTRZ take a source and destination; FTST takes one
 source.
 
-Use FLOAD.S (A0)+,FP16 or FSTORE.D FP20,(A2) for transfers. FLOADM.D
-(A2)+,FP0,#31 and FSTOREM.D FP18,#2,(A2)+ transfer 32 and 3 registers
-respectively; the literal repeat field is 0-31, and register numbering
-wraps modulo 32. Each register transfers eight bytes. Current scalar EA
-encoding accepts ordinary address modes and D0-D7 for .L or .S. Upper
-address registers A8-A15 (B0-B7) are supported for indirect,
-postincrement, predecrement and signed 16-bit displacement memory
-operands; multiple-register transfers accept upper indirect and update
-modes. Use FSTORERZ.L for signed and FSTOREURZ.L for unsigned long
-conversion rounded toward zero. Extended data-register EA operands are not
-accepted. Ordinary displacement, scaled brief indexed, and non-indirect
-full-extension indexed address forms are supported for scalar memory
-operands.
+Use FLOAD.S (A0)+,FP16 or FSTORE.D FP20,(A2) for transfers. For
+FP-register copies, use FLOAD FP0,FP2 or FLOAD.D FP18,FP31; both spellings
+select a binary64 FP-register source. FLOADM.D (A2)+,FP0,#31 and FSTOREM.D
+FP18,#2,(A2)+ transfer 32 and 3 registers respectively; the literal repeat
+field is 0-31, and register numbering wraps modulo 32. Each register
+transfers eight bytes. Current scalar EA encoding accepts ordinary address
+modes and D0-D7 for .L or .S. Upper address registers A8-A15 (B0-B7) are
+supported for indirect, postincrement, predecrement and signed 16-bit
+displacement memory operands; multiple-register transfers accept upper
+indirect and update modes. Use FSTORERZ.L for signed and FSTOREURZ.L for
+unsigned long conversion rounded toward zero. Extended data-register EA
+operands are not accepted. Ordinary displacement, scaled brief indexed,
+and non-indirect full-extension indexed address forms are supported for
+scalar memory operands.
 
 Use FMOVE.L with FPCR, FPSR or FPIAR for control-register transfers, for
 example FMOVE.L FPSR,D0. These control registers are distinct from the FP

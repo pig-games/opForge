@@ -4294,6 +4294,8 @@ and comparison forms `FSQRT`, `FNEG`, `FABS`, `FCMP`, `FINT` and
 `FINTRZ` take a source and destination; `FTST` takes one source.
 
 Use `FLOAD.S (A0)+,FP16` or `FSTORE.D FP20,(A2)` for transfers.
+For FP-register copies, use `FLOAD FP0,FP2` or `FLOAD.D FP18,FP31`;
+both spellings select a binary64 FP-register source.
 `FLOADM.D (A2)+,FP0,#31` and `FSTOREM.D FP18,#2,(A2)+` transfer
 32 and 3 registers respectively; the literal repeat field is 0–31,
 and register numbering wraps modulo 32. Each register transfers eight

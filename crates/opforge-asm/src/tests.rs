@@ -5141,6 +5141,68 @@ fn m68080_current_banked_move2_and_texture_words() {
 }
 
 #[test]
+fn m68080_current_classic_bank_prefix_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MOVE.L D10,D27", &[0x71, 0x07, 0x26, 0x02]),
+        ("    MOVE.L E2,E19", &[0x71, 0x07, 0x26, 0x02]),
+        ("    MOVE.L D18,(A1)", &[0x71, 0x08, 0x22, 0x82]),
+        ("    MOVE.L (A2),D30", &[0x71, 0x03, 0x2c, 0x12]),
+        ("    MOVEQ #6,D19", &[0x71, 0x0a, 0x76, 0x06]),
+        ("    CLR.L D27", &[0x71, 0x0f, 0x42, 0x83]),
+        ("    SWAP D25", &[0x71, 0x0f, 0x48, 0x41]),
+        ("    EXT.W D20", &[0x71, 0x0a, 0x48, 0x84]),
+        ("    EXT.L D25", &[0x71, 0x0f, 0x48, 0xc1]),
+        ("    EXTB.L D30", &[0x71, 0x0f, 0x49, 0xc6]),
+        ("    ADD.L D0,D2,D3", &[0x73, 0x00, 0xd4, 0x80]),
+        (
+            "    ADD.L #121,D11,D21",
+            &[0x7d, 0x31, 0x06, 0x83, 0x00, 0x00, 0x00, 0x79],
+        ),
+        ("    SUB.L D10,D19,D26", &[0x73, 0x16, 0x96, 0x82]),
+        ("    LSL.L #3,D1,D18", &[0x77, 0x20, 0xe7, 0x89]),
+        (
+            "    ADDIW.L #$8002,D21",
+            &[0x71, 0x0a, 0x06, 0xc5, 0x80, 0x02],
+        ),
+        (
+            "    CMPIW.L #$1235,D22",
+            &[0x71, 0x0a, 0x4e, 0x06, 0x12, 0x35],
+        ),
+        (
+            "    MOVIW.L #$8124,D23",
+            &[0x71, 0x0a, 0x3e, 0x3d, 0x81, 0x24],
+        ),
+        ("    MOVE.L D0,D1", &[0x22, 0x00]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{line} lockstep={lockstep}: {diagnostics:?}"
+            );
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line} lockstep={lockstep}"
+            );
+        }
+        for line in [
+            "    MOVEQ #128,D19",
+            "    MOVEQ #-129,D19",
+            "    LSL.L #9,D1,D18",
+            "    ADD.L D0,D1,A0",
+            "    MOV3Q #7,D0",
+        ] {
+            let (_, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(!diagnostics.is_empty(), "{line} lockstep={lockstep}");
+        }
+    }
+}
+
+#[test]
 fn m68080_current_full_indexed_words() {
     let labeled = run_passes(&[
         ".cpu 68080",

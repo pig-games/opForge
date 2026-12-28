@@ -44,6 +44,7 @@ use super::{
     TEXTURE_LOAD_OPCODE, TEXTURE_STORE_OPCODE,
 };
 
+mod bank;
 mod branches;
 mod brief_index;
 mod current_fpu_control;
@@ -435,6 +436,7 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
     programs.extend(current_integer::programs(&owner)?);
     programs.push(current_mac::program(&owner)?);
     programs.push(current_fpu_control::program(&owner)?);
+    programs.push(bank::program(&owner)?);
     programs.extend(current_vector::vector_word_programs(&owner)?);
     programs.extend(current_vector::full_extension_programs(&owner)?);
     programs.push(branches::program(&owner)?);
@@ -1462,6 +1464,7 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
 pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut selectors = brief_index::selectors(&owner);
+    selectors.extend(bank::selectors(&owner));
     selectors.extend(current_vector::selectors(&owner));
     selectors.extend(current_vector::multiple_selectors(&owner));
     selectors.extend(current_vector::unary_selectors(&owner));

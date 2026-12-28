@@ -93,6 +93,9 @@ impl M68080CpuHandler {
                 "legacy 64-bit AMMX form is not supported on the current m68080 target",
             );
         }
+        if let Some(encoded) = self.try_encode_current_banked_scalar(mnemonic, operands, ctx) {
+            return encoded;
+        }
         if let Some(form) = development_move16_form(mnemonic) {
             return Self::encode_development_move16(form, operands);
         }
@@ -386,6 +389,134 @@ impl M68080CpuHandler {
         }
 
         self.base.encode_instruction(mnemonic, operands, ctx)
+    }
+
+    /// The BANK prefix augments ordinary integer encodings. The current
+    /// decoder reserves the former size bits: no instruction-length flag.
+    fn try_encode_current_banked_scalar(
+        &self,
+        mnemonic: &str,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> Option<EncodeResult<Vec<u8>>> {
+        let name = mnemonic.to_ascii_uppercase();
+        let scalar = |operand: &Operand| -> Option<(u16, Operand)> {
+            let Operand::DataRegister { register, span } = operand else {
+                return None;
+            };
+            let (bank, low) = Self::banked_data_register_descriptor(register)?;
+            Some((
+                bank * 8 + low,
+                Operand::DataRegister {
+                    register: format!("D{low}"),
+                    span: *span,
+                },
+            ))
+        };
+        let prefix = |body: EncodeResult<Vec<u8>>, a: u16, b: u16, c_xor: u16| match body {
+            EncodeResult::Ok(body) => {
+                let bank =
+                    0x7100 | ((c_xor & 7) << 9) | ((c_xor >> 3) << 4) | ((a >> 3) << 2) | (b >> 3);
+                let mut bytes = bank.to_be_bytes().to_vec();
+                bytes.extend(body);
+                EncodeResult::ok(bytes)
+            }
+            other => other,
+        };
+        let (kind, suffix) = name.split_once('.').unwrap_or((&name, ""));
+        let ordinary_size = matches!(suffix, "B" | "W" | "L");
+        let low_memory = |operand: &Operand| match operand {
+            Operand::AddressIndirect { register, .. }
+            | Operand::AddressPostincrement { register, .. }
+            | Operand::AddressPredecrement { register, .. } => {
+                M68KFamilyHandler::address_register_number(register).is_some()
+            }
+            _ => false,
+        };
+        match operands {
+            [dst]
+                if (ordinary_size && matches!(kind, "CLR" | "NEG" | "NOT" | "TST"))
+                    || matches!(name.as_str(), "SWAP" | "EXT.W" | "EXT.L" | "EXTB.L") =>
+            {
+                let (d, low) = scalar(dst)?;
+                if d < 8 {
+                    return None;
+                }
+                Some(prefix(
+                    self.base.encode_instruction(mnemonic, &[low], ctx),
+                    d,
+                    d,
+                    0,
+                ))
+            }
+            [src @ Operand::Immediate { .. }, dst]
+                if matches!(name.as_str(), "MOVEQ" | "ADDIW.L" | "CMPIW.L" | "MOVIW.L") =>
+            {
+                let (d, low) = scalar(dst)?;
+                if d < 8 {
+                    return None;
+                }
+                let args = [src.clone(), low];
+                let body = match name.as_str() {
+                    "ADDIW.L" => self.encode_addiw(&args, ctx),
+                    "CMPIW.L" => self.encode_cmpiw(&args, ctx),
+                    "MOVIW.L" => self.encode_moviw(&args, ctx),
+                    _ => self.base.encode_instruction(mnemonic, &args, ctx),
+                };
+                Some(prefix(body, d, d, 0))
+            }
+            [src, dst]
+                if ordinary_size
+                    && matches!(kind, "MOVE" | "ADD" | "SUB" | "CMP" | "AND" | "OR") =>
+            {
+                let (a, sl) = scalar(src)
+                    .or_else(|| (kind == "MOVE" && low_memory(src)).then(|| (0, src.clone())))?;
+                let (b, dl) = scalar(dst)
+                    .or_else(|| (kind == "MOVE" && low_memory(dst)).then(|| (0, dst.clone())))?;
+                if a < 8 && b < 8 {
+                    return None;
+                }
+                Some(prefix(
+                    self.base.encode_instruction(mnemonic, &[sl, dl], ctx),
+                    a,
+                    b,
+                    0,
+                ))
+            }
+            [src, middle, dst] if ordinary_size && matches!(kind, "ADD" | "SUB" | "AND" | "OR") => {
+                let (b, bl) = scalar(middle)?;
+                let (d, _) = scalar(dst)?;
+                let (a, al, body_name) = if matches!(src, Operand::Immediate { .. }) {
+                    if suffix != "L" {
+                        return None;
+                    }
+                    (0, src.clone(), format!("{kind}I.L"))
+                } else {
+                    let (a, al) = scalar(src)?;
+                    (a, al, name.clone())
+                };
+                Some(prefix(
+                    self.base.encode_instruction(&body_name, &[al, bl], ctx),
+                    a,
+                    b,
+                    b ^ d,
+                ))
+            }
+            [count @ Operand::Immediate { .. }, middle, dst]
+                if matches!(name.as_str(), "LSL.L" | "LSR.L" | "ASL.L" | "ASR.L") =>
+            {
+                let (b, bl) = scalar(middle)?;
+                let (d, _) = scalar(dst)?;
+                Some(prefix(
+                    self.base
+                        .encode_instruction(mnemonic, &[count.clone(), bl], ctx),
+                    b,
+                    b,
+                    b ^ d,
+                ))
+            }
+            _ => None,
+        }
     }
 
     fn validate_fpu_target(

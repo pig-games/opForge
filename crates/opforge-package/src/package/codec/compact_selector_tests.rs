@@ -59,6 +59,67 @@ fn repeated_plans_preserve_per_row_metadata_and_chunk_local_indexes() {
 }
 
 #[test]
+fn pooled_inputs_reduce_repeated_stages_without_changing_rows() {
+    let rows: Vec<_> = (0..128).map(|i| ModeSelectorDescriptor {
+        owner: ScopedOwner::Cpu("test".into()),
+        mnemonic: format!("instruction{i}"),
+        shape_key: "direct_register".into(),
+        mode_key: "semantic".into(),
+        operand_plan: format!("semv.sequence.v1:match:_@indirect_tuple_register0.item1.class1,indirect_tuple_value0.item0,indirect_tuple_arity0.value2;encode:word@literal:{i},reg1.class0;fixup:word@indirect_tuple_value0.item0"),
+        priority: i,
+        unstable_widen: i % 2 == 0,
+        width_rank: i as u8,
+    }).collect();
+    let pooled = vec![false; rows.len()];
+    let old = compact_msel_with_plan(&rows, &pooled, false).unwrap();
+    let new = compact_msel_with_plan(&rows, &pooled, true).unwrap();
+    assert!(new.len() < old.len());
+    assert_eq!(
+        u16::from_le_bytes(new[..2].try_into().unwrap()),
+        COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8
+    );
+    assert_eq!(decode_compact_msel_chunk(&old).unwrap(), rows);
+    assert_eq!(decode_compact_msel_chunk(&new).unwrap(), rows);
+    let selected = encode_compact_msel_chunk(&rows).unwrap();
+    assert!(selected.len() <= new.len());
+    assert_eq!(decode_compact_msel_chunk(&selected).unwrap(), rows);
+    assert!(decode_compact_msel_chunk(&new[..new.len() - 1]).is_err());
+}
+
+#[test]
+fn pooled_input_reference_is_bounded_and_nonempty() {
+    let mut plan = String::new();
+    let strings = vec!["".to_string(), "a,b".to_string(), "a,,b".to_string()];
+    for index in [0_u16, 2, 3] {
+        let [lo, hi] = index.to_le_bytes();
+        let bytes = [0, lo, hi];
+        assert!(append_compact_selector_inputs(
+            &mut Decoder::new(&bytes, "CMSE"),
+            &strings,
+            COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8,
+            &mut plan
+        )
+        .is_err());
+    }
+    plan.clear();
+    assert!(append_compact_selector_inputs(
+        &mut Decoder::new(&[0, 1, 0], "CMSE"),
+        &strings,
+        COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8,
+        &mut plan
+    )
+    .is_ok());
+    assert_eq!(plan, "@a,b");
+    assert!(append_compact_selector_inputs(
+        &mut Decoder::new(&[0, 1, 0], "CMSE"),
+        &strings,
+        COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7,
+        &mut plan
+    )
+    .is_err());
+}
+
+#[test]
 fn diagnostic_index_errors_distinguish_direct_and_nested_plans() {
     for (prefix, expected) in [
         ("", "diagnostic string index 1234 is out of range"),
@@ -88,7 +149,7 @@ fn diagnostic_index_errors_distinguish_direct_and_nested_plans() {
 
 #[test]
 fn uniqueness_is_exact_and_independent_of_wire_order() {
-    for version in 1..=7 {
+    for version in 1..=8 {
         for strings in [vec!["z", "a", "A", "é", "É", ""], vec!["", "a", "z"]] {
             assert!(decode_compact_msel_chunk(&string_table(version, &strings)).is_ok());
         }
@@ -120,7 +181,7 @@ proptest! {
 
     #[test]
     fn decoded_table_matches_original_linear_uniqueness_rule(
-        version in 1u16..=7,
+        version in 1u16..=8,
         strings in prop::collection::vec("[a-zA-ZéÉ]{0,8}", 0..80),
     ) {
         let has_duplicate = strings.iter().enumerate()

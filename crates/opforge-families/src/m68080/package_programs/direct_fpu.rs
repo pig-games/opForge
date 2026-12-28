@@ -10,13 +10,11 @@ use package::{
     SemanticProgramKind, UnresolvedValuePolicy, ValueConstraint, ValueProgramDescriptor,
     ValueProgramSource, MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX,
     MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX,
-    MODE_SELECTOR_PLAN_INDIRECT_TUPLE_QUALIFIED_REGISTER_PREFIX,
     MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX,
     MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX, MODE_SELECTOR_PLAN_INPUT_SEPARATOR,
     MODE_SELECTOR_PLAN_LITERAL_PREFIX, MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR,
     MODE_SELECTOR_PLAN_MEMBER_PREFIX, MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX,
     MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX, MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX,
-    MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR,
     MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX, MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX,
     MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX, MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR,
     MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
@@ -28,10 +26,9 @@ use super::super::{
     DIRECT_FPU_FIRST_WORD, DIRECT_FPU_OPCODES, DIRECT_FPU_REGISTER_FORMAT, DIRECT_FPU_SIZES,
 };
 use super::{
-    PARAM_INDEX_EXTENSION, PARAM_INTEGER_IEEE_DOUBLE, PARAM_INTEGER_IEEE_SINGLE, PARAM_SCALAR_LONG,
-    PARAM_SCALAR_WORD,
+    PARAM_INTEGER_IEEE_DOUBLE, PARAM_INTEGER_IEEE_SINGLE, PARAM_SCALAR_LONG, PARAM_SCALAR_WORD,
 };
-use crate::families::m68k::package_programs::{FIXUP_PC_BYTE, FIXUP_PC_WORD};
+use crate::families::m68k::package_programs::FIXUP_PC_WORD;
 
 const PARAM_DIRECT_FPU_REGISTER_FIRST: &str = "enc.m68080.direct-fpu-register-words";
 const PARAM_DIRECT_FPU_FIRST: &str = "enc.m68080.direct-fpu-memory-words";
@@ -96,7 +93,12 @@ pub(super) fn semantic_programs(
                 base: 0,
                 width: 1,
                 endian: EncodingEndian::Big,
-                fields: vec![field(0, 4, 3), field(1, 7, 1), field(2, 3, 1)],
+                fields: vec![
+                    field(0, 4, 3),
+                    field(1, 7, 1),
+                    field(2, 3, 1),
+                    field(3, 1, 2),
+                ],
             }])?,
         },
         SemanticProgramDescriptor {
@@ -250,21 +252,21 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                 for (index_class, index_long, qualifier) in
                     [(0, 0, "W"), (0, 1, "L"), (1, 0, "W"), (1, 1, "L")]
                 {
-                    let index=format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_QUALIFIED_REGISTER_PREFIX}0{tuple_item}2{MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR}{qualifier}.class{index_class}");
-                    let matches=format!("{base_reg},{displacement},{index},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value3");
-                    let (mode, source, extension) = if pc {
-                        (0x3b,format!("{literal}3"),format!(";encode:{PARAM_DIRECT_FPU_PC_INDEX}{sep}{index},{literal}{index_class},{literal}{index_long};fixup:{FIXUP_PC_BYTE}{sep}{displacement}"))
-                    } else {
-                        (0x30,base_reg.clone(),format!(";encode:{PARAM_INDEX_EXTENSION}{sep}{index},{literal}{index_class},{literal}{index_long},{displacement}"))
-                    };
+                    let ea = super::current_vector::brief_index_form(
+                        0,
+                        address_class,
+                        index_class,
+                        index_long,
+                        qualifier,
+                    );
                     add_form(
                         &mnemonic,
                         direct,
-                        &matches,
-                        first | mode,
-                        &source,
+                        &ea.matches,
+                        first | ea.mode,
+                        &ea.low,
                         second,
-                        &extension,
+                        &ea.extension,
                     );
                 }
             }
@@ -464,14 +466,14 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     for (index_class, index_long, qualifier) in
                         [(0, 0, "W"), (0, 1, "L"), (1, 0, "W"), (1, 1, "L")]
                     {
-                        let index = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_QUALIFIED_REGISTER_PREFIX}{ea}{item}2{MODE_SELECTOR_PLAN_REGISTER_QUALIFIER_SEPARATOR}{qualifier}.class{index_class}");
-                        let matches = format!("{reg},{displacement},{index},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value3");
-                        let (mode, input, extension) = if pc {
-                            (0x3b,format!("{literal}3"),format!(";encode:{PARAM_DIRECT_FPU_PC_INDEX}{sep}{index},{literal}{index_class},{literal}{index_long};fixup:{FIXUP_PC_BYTE}{sep}{displacement}"))
-                        } else {
-                            (0x30,reg.clone(),format!(";encode:{PARAM_INDEX_EXTENSION}{sep}{index},{literal}{index_class},{literal}{index_long},{displacement}"))
-                        };
-                        add(direct, &matches, mode, &input, &extension);
+                        let form = super::current_vector::brief_index_form(
+                            ea,
+                            address_class,
+                            index_class,
+                            index_long,
+                            qualifier,
+                        );
+                        add(direct, &form.matches, form.mode, &form.low, &form.extension);
                     }
                 }
             }

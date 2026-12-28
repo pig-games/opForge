@@ -91,6 +91,21 @@ start:
         LEA mask_result,A0
         LEA expected_mask,A1
         BSR check16
+        ; A scaled source must select the known second half, not ignore
+        ; the scale or modify the base register.
+        LEA indexed_seed,A0
+        LEA indexed_result,A1
+        MOVEQ #4,D3
+        VMOVE16 0(A0,D3.W*4),(A1)
+        LEA indexed_seed,A2
+        CMPA.L A2,A0
+        BNE failed
+        LEA indexed_result,A2
+        CMPA.L A2,A1
+        BNE failed
+        LEA indexed_result,A0
+        LEA indexed_expected,A1
+        BSR check16
         MOVEQ #0,D2
         LEA pass_msg,A2
         BRA report
@@ -186,6 +201,15 @@ wm_after:
 mask_result:
         .long $cccccccc,$cccccccc,$cccccccc,$cccccccc
 mask_after:
+        .byte $5a
+        .align 2
+indexed_seed:
+        .long $11223344,$55667788,$99aabbcc,$ddeeff00
+indexed_expected:
+        .long $9f8e7d6c,$5b4a3928,$1706f5e4,$d3c2b1a0
+        .byte $a5
+indexed_result:
+        .long 0,0,0,0
         .byte $5a
         .endsection
         .place code in ram

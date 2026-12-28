@@ -5030,6 +5030,39 @@ fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
             "    VMOVE16C 6(A0,D1.W),V31,D16",
             &[0x04, 0xf0, 0x84, 0xc7, 0x10, 6],
         ),
+        (
+            "    VMOVE16C 6(A0,D1.W*4),V31,D16",
+            &[0x04, 0xf0, 0x84, 0xc7, 0x14, 6],
+        ),
+        (
+            "    VAND 4(A2,D1.W*2),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x12, 4],
+        ),
+        (
+            "    STOREMASK V3,D17,4(A2,A1.L*8)",
+            &[0xfe, 0x72, 0x31, 0x04, 0x9e, 4],
+        ),
+        (
+            "    FADD.L 6(A3,D2.L*4),FP4,FP5",
+            &[0xfc, 0x33, 0x45, 0x08, 0x2c, 6],
+        ),
+        (
+            "    FLOAD.D 8(A2,D1.W*2),FP31",
+            &[0xfc, 0xb2, 0xf0, 0x41, 0x12, 8],
+        ),
+        (
+            "    FSTORE.S FP15,4(A2,A1.L*8)",
+            &[0xfc, 0x32, 0xf0, 0x22, 0x9e, 4],
+        ),
+        (
+            "    FINT.L 3(A2,D1.L*8),FP18",
+            &[0xfc, 0x72, 0x52, 0x0d, 0x1e, 3],
+        ),
+        (
+            "    MAAC 6(A3,D2.L*4),D1,ACC0",
+            &[0x4c, 0x33, 0x10, 0x20, 0x2c, 6],
+        ),
+        ("    CLR16 6(A3,D2.L*4)", &[0x0e, 0x73, 0x08, 0x1e, 0x2c, 6]),
         ("    VAND 4(A2),V1,V2", &[0xfe, 0x2a, 0x12, 0x08, 0, 4]),
         (
             "    STOREMASK V3,D17,4(A2)",
@@ -5059,7 +5092,33 @@ fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
                 "{line}"
             );
         }
+        for (line, wanted) in [
+            (
+                "    FADD.L target(PC,D1.W*2),FP1,FP2",
+                [0xfc, 0x3b, 0x12, 0x08, 0x12, 4],
+            ),
+            (
+                "    VAND target(PC,D1.W*2),V1,V2",
+                [0xfe, 0x3b, 0x12, 0x08, 0x12, 4],
+            ),
+        ] {
+            let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+                &[".cpu 68080", ".org $1000", line, "target:"],
+                lockstep,
+            )
+            .unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                wanted,
+                "{line}"
+            );
+        }
         for line in [
+            "    FADD.L 6(A3,D2.L*3),FP4,FP5",
+            "    FLOAD.D ([4,A2,D1.W],8),FP31",
+            "    VMOVE16C 6(A0,D1.W*3),V31,D16",
+            "    VAND ([4,A2,D1.W],8),V1,V2",
             "    SPLATB #256,V0",
             "    SPLATW #65536,V0",
             "    VAND #1,V0,V1",

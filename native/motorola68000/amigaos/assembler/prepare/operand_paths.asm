@@ -264,10 +264,19 @@ qualifiedLeaf
 	bsr.w register
 	bra.w done
 scale
-	tst.l d7
-	bne.w bad
+	cmpi.l #1, d7
+	bhi.w bad
 	tst.l d5
 	bne.w bad
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #products.BINARY_TAG, (a0)
+	beq.w scaleProduct
+	tst.l d7
+	beq.w bad
+	moveq #0, d3
+	bra.w known
+scaleProduct
 	bsr.w productFactor
 	bne.w done
 	tst.l expression.Frame.High(a2)

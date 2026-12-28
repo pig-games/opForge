@@ -9,6 +9,7 @@ pub enum ExpressionPathOperation {
     Register(u16),
     QualifiedRegister { qualifier: u16, class: u16 },
     Scale,
+    ScaleOrIdentity,
     Member(u16),
     // The Native path evaluator splits a product for these two steps.
     BinaryLeft,
@@ -78,6 +79,8 @@ pub(super) fn parse(value: &str, names: &mut NameTable) -> Option<Projection> {
         )
     } else if *terminal == "s" {
         ExpressionPathOperation::Scale
+    } else if *terminal == "si" {
+        ExpressionPathOperation::ScaleOrIdentity
     } else if let Some(name) = terminal.strip_prefix('n') {
         if !identifier(name) {
             return None;
@@ -139,6 +142,17 @@ mod tests {
                         qualifier: names.id("L"),
                         class: 0
                     }
+                ]
+            })
+        );
+        assert_eq!(
+            parse("xp1:1/i/t2/si", &mut names),
+            Some(Projection::ExpressionPath {
+                operand: 1,
+                operations: vec![
+                    ExpressionPathOperation::Indirect,
+                    ExpressionPathOperation::TupleChild(2),
+                    ExpressionPathOperation::ScaleOrIdentity,
                 ]
             })
         );

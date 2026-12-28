@@ -38,6 +38,20 @@ start:
         LEA guard_before,A0
         CMPI.L #$11223344,(A0)
         BNE failed
+        ; Two adjacent 64-bit inputs, scale four with index two selects
+        ; seed_high. Compare bits without changing the saved input.
+        LEA seed_low,A0
+        MOVEQ #2,D1
+        FLOAD.D 0(A0,D1.W*4),FP20
+        LEA seed_low,A1
+        CMPA.L A1,A0
+        BNE failed
+        LEA result,A0
+        FSTORE.D FP20,(A0)
+        CMPI.L #$400921fb,(A0)+
+        BNE failed
+        CMPI.L #$54442d18,(A0)+
+        BNE failed
         MOVEQ #0,D2
         LEA pass_msg,A2
         BRA report

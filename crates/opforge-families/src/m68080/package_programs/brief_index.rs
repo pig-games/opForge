@@ -2,7 +2,7 @@
 //! 68080 brief indexed effective addresses, including scaled indexes.
 use super::*;
 
-const EXTENSION: &str = "enc.m68080.brief-index";
+pub(super) const EXTENSION: &str = "enc.m68080.brief-index";
 
 pub(super) fn program(
     owner: &ScopedOwner,

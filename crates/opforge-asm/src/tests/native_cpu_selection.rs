@@ -2169,50 +2169,36 @@ fn native_m68080_immediate_word_range_fs_uae() {
 fn native_m68080_register_projections_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
         (
-            "ammx-control",
-            ".apollo on\n    PADD.B D0,D1,D2",
-            Some(&[0xfe, 0x00, 0x12, 0x10]),
+            "vector-control",
+            "VAND V0,V1,V2",
+            Some(&[0xfe, 0x00, 0x12, 0x08]),
         ),
         (
-            "bank-and-index-load",
-            ".apollo on\n    LOAD (B2),E8",
-            Some(&[0xff, 0x52, 0x00, 0x01]),
+            "high-vector",
+            "VAND (A2)+,V17,V31",
+            Some(&[0xfe, 0xda, 0x1f, 0x08]),
         ),
         (
-            "bank-register-load",
-            ".apollo on\n    LOAD (A0),E0",
-            Some(&[0xfe, 0x10, 0x08, 0x01]),
+            "banked-data",
+            "DATASTM D8,#0,(A0)",
+            Some(&[0xfe, 0x10, 0x80, 0x00]),
         ),
         (
-            "bank-register-store",
-            ".apollo on\n    STORE E15,(B0)",
-            Some(&[0xff, 0x90, 0x70, 0x04]),
+            "fp-control",
+            "FADD FP0,FP1,FP2",
+            Some(&[0xfc, 0x00, 0x12, 0xe8]),
         ),
         (
-            "data-register-load",
-            ".apollo on\n    LOAD (A0),D0",
-            Some(&[0xfe, 0x10, 0x00, 0x01]),
+            "fp-high",
+            "FMUL FP8,FP16,FP24",
+            Some(&[0xfc, 0xc8, 0x08, 0xeb]),
         ),
-        (
-            "fpu-bank-add",
-            ".fpu 68080\n    FADD.W D0,E1,E2",
-            Some(&[0x77, 0x41, 0xf2, 0x00, 0x50, 0xa2]),
-        ),
-        (
-            "fpu-control",
-            ".fpu 68080\n    FMUL FP0,FP1",
-            Some(&[0xf2, 0x00, 0x00, 0xa3]),
-        ),
-        (
-            "fpu-mixed-high",
-            ".fpu 68080\n    FMUL.W E4,FP3,E13",
-            Some(&[0x7d, 0x64, 0xf2, 0x04, 0x51, 0xa3]),
-        ),
-        (
-            "fpu-mixed",
-            ".fpu 68080\n    FMUL.W E4,FP3,E5",
-            Some(&[0x7d, 0x54, 0xf2, 0x04, 0x51, 0xa3]),
-        ),
+        ("retired-packed", "PADD.B D0,D1,D2", None),
+        ("retired-bank-load", "LOAD (B2),E8", None),
+        ("retired-bank-store", "STORE E15,(B0)", None),
+        ("retired-fpu-bank", "FADD.W D0,E1,E2", None),
+        ("retired-two-operand-fpu", "FMUL FP0,FP1", None),
+        ("retired-mixed-fpu", "FMUL.W E4,FP3,E13", None),
     ];
     run_motorola_catalog_cases("68080", "", cases);
 }
@@ -2263,16 +2249,8 @@ fn native_m68080_tex_expression_paths_fs_uae() {
 #[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh 68080 immediate triple proof"]
 fn native_m68080_immediate_triples_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
-        (
-            "storem3",
-            "STOREM3 D0,#3,(A0)",
-            Some(&[0xfe, 0x10, 0x03, 0x26]),
-        ),
-        (
-            "storem3-banked",
-            "STOREM3 E16,#0,(B7)",
-            Some(&[0xff, 0x97, 0x80, 0x26]),
-        ),
+        ("storem3", "STOREM3 D0,#3,(A0)", None),
+        ("storem3-banked", "STOREM3 E16,#0,(B7)", None),
         (
             "perm-banked-source",
             "PERM #$0abc,E0,D1",
@@ -2757,23 +2735,50 @@ fn native_m68080_current_mac_directions_fs_uae() {
 }
 
 #[test]
-#[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh four-operand 68080 proof"]
-fn native_m68080_vperm_four_operands_fs_uae() {
+#[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh scaled 68080 EA proof"]
+fn native_m68080_current_scaled_eas_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
         (
-            "ordinary-registers",
-            "VPERM #$3210AB78,D0,E1,E6",
-            Some(&[0xfe, 0x3f, 0x9e, 0, 0x32, 0x10, 0xab, 0x78]),
+            "unscaled",
+            "VMOVE16C 6(A0,D1.W),V31,D16",
+            Some(&[0x04, 0xf0, 0x84, 0xc7, 0x10, 6]),
         ),
         (
-            "banked-registers",
-            "VPERM #$76543210,E8,E9,E10",
-            Some(&[0xff, 0xff, 0x12, 0, 0x76, 0x54, 0x32, 0x10]),
+            "scaled",
+            "VMOVE16C 6(A0,D1.W*4),V31,D16",
+            Some(&[0x04, 0xf0, 0x84, 0xc7, 0x14, 6]),
         ),
+        (
+            "vector-memory",
+            "VAND 4(A2,D1.W*2),V1,V2",
+            Some(&[0xfe, 0x32, 0x12, 8, 0x12, 4]),
+        ),
+        (
+            "fpu-source",
+            "FADD.L 6(A3,D2.L*4),FP4,FP5",
+            Some(&[0xfc, 0x33, 0x45, 8, 0x2c, 6]),
+        ),
+        (
+            "fpu-destination",
+            "FSTORE.S FP15,4(A2,A1.L*8)",
+            Some(&[0xfc, 0x32, 0xf0, 0x22, 0x9e, 4]),
+        ),
+        ("invalid-scale", "VMOVE16C 6(A0,D1.W*3),V31,D16", None),
+        ("memory-indirect", "VAND ([4,A2,D1.W],8),V1,V2", None),
+    ];
+    run_motorola_catalog_cases("68080", "", cases);
+}
+
+#[test]
+#[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh retired VPERM rejection proof"]
+fn native_m68080_retired_vperm_rejects_fs_uae() {
+    let cases: &[(&str, &str, Option<&[u8]>)] = &[
+        ("ordinary-registers", "VPERM #$3210AB78,D0,E1,E6", None),
+        ("banked-registers", "VPERM #$76543210,E8,E9,E10", None),
         (
             "forward-pattern",
             "VPERM #pattern,D0,E1,E6\npattern = $3210AB78",
-            Some(&[0xfe, 0x3f, 0x9e, 0, 0x32, 0x10, 0xab, 0x78]),
+            None,
         ),
         ("missing-destination", "VPERM #$3210AB78,D0,E1", None),
         (

@@ -2366,6 +2366,7 @@ fn encode_path(
                 true,
             ),
             ExpressionPathOperation::Scale => (6, 0, 0, true),
+            ExpressionPathOperation::ScaleOrIdentity => (6, 1, 0, true),
             ExpressionPathOperation::Member(field) => (7, 0, *field, true),
             ExpressionPathOperation::BinaryLeft => (8, 0, 0, false),
             ExpressionPathOperation::BinaryRight => (9, 0, 0, false),
@@ -3091,6 +3092,10 @@ mod dictionary_role_contract_tests {
             )
             .unwrap(),
             [1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 3, 2, 0, 0, 5, 3, 0, 0]
+        );
+        assert_eq!(
+            encode_path(0, &[Indirect, TupleChild(2), ScaleOrIdentity], &qualifiers).unwrap(),
+            [1, 0, 0, 0, 3, 2, 0, 0, 6, 1, 0, 0]
         );
         for operations in [
             vec![],

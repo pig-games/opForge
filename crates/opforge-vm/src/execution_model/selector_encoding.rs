@@ -966,7 +966,10 @@ fn project_expr_path(
         };
         return Ok((register.class == class).then_some(i64::from(register.index)));
     }
-    if *terminal == "s" {
+    if matches!(*terminal, "s" | "si") {
+        if *terminal == "si" && !matches!(current, Expr::Binary { .. }) {
+            return Ok(Some(0));
+        }
         let Expr::Binary {
             op: BinaryOp::Multiply,
             left,

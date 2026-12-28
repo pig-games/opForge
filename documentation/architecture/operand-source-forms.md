@@ -111,6 +111,14 @@ header. The operand-source plan uses the existing even-aligned program spans.
 The native package reader validates its bounds and rows before execution.
 The PRVM contract remains v1.
 
+For expression paths, the scale terminal (operation 6) uses argument 0 to
+require an explicit multiplication. Argument 1 (canonical path terminal
+`si`) also accepts an unmultiplied leaf as an identity scale, returning zero
+without scalar evaluation. Products still require a valid 1/2/4/8 factor and
+retain scalar observations. The package pairs this projection with the
+qualified-register predicate; no instruction or register spelling is
+interpreted in the path evaluator. Both forms require parameter zero.
+
 The BS43 header adds an eight-byte identifier for the ordered spelling domain
 at offset 254 and a four-byte dictionary capacity at offset 262. Both use
 big-endian order. Packages generated together carry the same domain and capacity.

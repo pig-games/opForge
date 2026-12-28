@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 5dfaa2dd96714721a71ff9023477c04b9142ef7b20bf837594b91256bac037fe
+@remark Markdown SHA-256 f9278c0b47b83d2b9bdb3035301657038709cacd301c6a60bd6d958bf9103440
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -5616,10 +5616,11 @@ variants VMOVE16.BM, VMOVE16.WM, VMOVE16C, VMOVE16C.BM, and VMOVE16C.WM.
 Use source, destination, and (for counted forms) the final D0-D31 count
 register. Sources may be V registers, ordinary indirect, postincrement or
 predecrement memory, displacement, scaled brief indexed with an explicit
-displacement, PC-relative or explicit absolute addresses. Destinations are
-V registers, (An), (An)+, or -(An). Memory-indirect and 128-bit immediate
-operands are not accepted. Mask suffixes skip zero bytes or transparent
-$F81F words; count limits write enables, not normal EA updates.
+or omitted zero displacement, PC-relative or explicit absolute addresses.
+Destinations are V registers, (An), (An)+, or -(An). Memory-indirect and
+128-bit immediate operands are not accepted. Mask suffixes skip zero bytes
+or transparent $F81F words; count limits write enables, not normal EA
+updates.
 
   .cpu 68080
   .org 0

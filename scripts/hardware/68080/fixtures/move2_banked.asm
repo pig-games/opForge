@@ -43,10 +43,10 @@ start:
         BNE failed
         CMPI.L #$c0decafe,(A0)
         BNE failed
-        ; Scaled source and displacement destination must not update A2.
+        ; Omitted zero displacement in scaled source; neither EA updates A2.
         LEA seed_scaled,A2
         MOVEQ #1,D2
-        MOVE2.L 0(A2,D2.L*4),.pair(D17,D27)
+        MOVE2.L (A2,D2.L*4),.pair(D17,D27)
         LEA seed_scaled,A0
         CMPA.L A0,A2
         BNE failed

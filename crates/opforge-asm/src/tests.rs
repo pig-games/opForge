@@ -5144,6 +5144,55 @@ fn m68080_current_banked_move2_and_texture_words() {
 fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
     let cases: &[(&str, &[u8])] = &[
         (
+            "    VAND (A2,D1.W*2),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x12, 0],
+        ),
+        (
+            "    VAND (PC,D1.W*2),V1,V2",
+            &[0xfe, 0x3b, 0x12, 0x08, 0x12, 0],
+        ),
+        (
+            "    VMOVE16C (A0,D1.W*4),V31,D16",
+            &[0x04, 0xf0, 0x84, 0xc7, 0x14, 0],
+        ),
+        (
+            "    STOREMASK V3,D17,(A2,A1.L*8)",
+            &[0xfe, 0x72, 0x31, 0x04, 0x9e, 0],
+        ),
+        (
+            "    FADD.L (A3,D2.L*4),FP4,FP5",
+            &[0xfc, 0x33, 0x45, 0x08, 0x2c, 0],
+        ),
+        (
+            "    FLOAD.D (A2,D1.W*2),FP31",
+            &[0xfc, 0xb2, 0xf0, 0x41, 0x12, 0],
+        ),
+        (
+            "    FSTORE.S FP15,(A2,A1.L*8)",
+            &[0xfc, 0x32, 0xf0, 0x22, 0x9e, 0],
+        ),
+        (
+            "    FINT.L (A2,D1.L*8),FP18",
+            &[0xfc, 0x72, 0x52, 0x0d, 0x1e, 0],
+        ),
+        (
+            "    MAAC (A3,D2.L*4),D1,ACC0",
+            &[0x4c, 0x33, 0x10, 0x20, 0x2c, 0],
+        ),
+        ("    CLR16 (A3,D2.L*4)", &[0x0e, 0x73, 0x08, 0x1e, 0x2c, 0]),
+        (
+            "    MOVEX.L (A2,D3.W),D17",
+            &[0x0e, 0xb2, 0x10, 0x90, 0x30, 0],
+        ),
+        (
+            "    MULU.L (A3,D2.L*4),D27",
+            &[0x4c, 0x33, 0x30, 0xc0, 0x2c, 0],
+        ),
+        (
+            "    MOVE2.W .pair(D17,A4),(A3,D2.L*4)",
+            &[0x0e, 0x73, 0x1c, 0x8c, 0x2c, 0],
+        ),
+        (
             "    VMOVE16 $1234.W,V17",
             &[0x0e, 0xf8, 0x54, 0x81, 0x12, 0x34],
         ),
@@ -8857,6 +8906,36 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (341, "    MOVEA.L D0,B5", vec![0x1A, 0x40]),
                 (342, "    LEA 1(A0),B1", vec![0x43, 0x68, 0x00, 0x01]),
                 (343, "    LEA (B2),A3", vec![0x47, 0xCA]),
+                (
+                    540,
+                    "    VAND (A2,D1.W*2),V1,V2",
+                    vec![0xfe, 0x32, 0x12, 0x08, 0x12, 0],
+                ),
+                (
+                    541,
+                    "    VAND (PC,D1.W*2),V1,V2",
+                    vec![0xfe, 0x3b, 0x12, 0x08, 0x12, 0],
+                ),
+                (
+                    542,
+                    "    VMOVE16C (A0,D1.W*4),V31,D16",
+                    vec![0x04, 0xf0, 0x84, 0xc7, 0x14, 0],
+                ),
+                (
+                    543,
+                    "    MULU.L (A3,D2.L*4),D27",
+                    vec![0x4c, 0x33, 0x30, 0xc0, 0x2c, 0],
+                ),
+                (
+                    544,
+                    "    CLR16 (A3,D2.L*4)",
+                    vec![0x0e, 0x73, 0x08, 0x1e, 0x2c, 0],
+                ),
+                (
+                    545,
+                    "    MOVE2.W .pair(D17,A4),(A3,D2.L*4)",
+                    vec![0x0e, 0x73, 0x1c, 0x8c, 0x2c, 0],
+                ),
                 (500, "    VAND V0,V1,V2", vec![0xfe, 0x00, 0x12, 0x08]),
                 (501, "    VLOADM (A0)+,V0,#31", vec![0xfe, 0x58, 0x0f, 0x03]),
                 (
@@ -8955,6 +9034,16 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 .insert("m68k.fpu_target".to_string(), 4);
             for (line_number, line, expected) in [
                 (291, "    FNOP", vec![0xF2, 0x80, 0x00, 0x00]),
+                (
+                    546,
+                    "    FADD.L (A3,D2.L*4),FP4,FP5",
+                    vec![0xfc, 0x33, 0x45, 0x08, 0x2c, 0],
+                ),
+                (
+                    547,
+                    "    FSTORE.S FP15,(A2,A1.L*8)",
+                    vec![0xfc, 0x32, 0xf0, 0x22, 0x9e, 0],
+                ),
                 (292, "    FLOAD.L D0,FP1", vec![0xfc, 0x00, 0x10, 0x01]),
                 (293, "    FSIN FP0,FP1", vec![0xf2, 0x00, 0x00, 0x8e]),
                 (294, "    FLOAD.D (A2)+,FP18", vec![0xfc, 0x9a, 0x20, 0x41]),

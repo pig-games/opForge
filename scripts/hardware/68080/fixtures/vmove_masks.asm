@@ -96,7 +96,7 @@ start:
         LEA indexed_seed,A0
         LEA indexed_result,A1
         MOVEQ #4,D3
-        VMOVE16 0(A0,D3.W*4),(A1)
+        VMOVE16 (A0,D3.W*4),(A1)
         LEA indexed_seed,A2
         CMPA.L A2,A0
         BNE failed

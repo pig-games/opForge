@@ -177,7 +177,7 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
             extension: format!(";fixup:{fixup}{sep}{displacement}"),
         });
         for (index_class, long, qualifier) in [(0, 0, "W"), (0, 1, "L"), (1, 0, "W"), (1, 1, "L")] {
-            forms.push(brief_index_form(ea, class, index_class, long, qualifier));
+            forms.extend(brief_index_forms(ea, class, index_class, long, qualifier));
         }
     }
     forms
@@ -185,43 +185,40 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
 
 /// A brief indexed EA admits an implicit scale of one or an explicit 1/2/4/8.
 /// Keeping both in one recipe prevents multiplying the per-mnemonic rows.
-pub(super) fn brief_index_form(
+pub(super) fn brief_index_forms(
     ea: u8,
     class: u16,
     index_class: u16,
     long: u16,
     qualifier: &str,
-) -> MemoryForm {
+) -> [MemoryForm; 2] {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
     let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
-    let base =
-        format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}{ea}{item}1.class{class}");
-    let displacement = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}{ea}{item}0");
-    let index =
-        format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}{ea}/i/t2/q{qualifier}.c{index_class}");
-    let scale = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}{ea}/i/t2/si");
-    let matches = format!("{base},{displacement},{index},{scale},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value3");
-    let bits = long * 0x800 + index_class * 0x8000;
-    let (mode, low, extension) = if class == 8 {
-        (0x38,format!("{literal}3"),format!(";encode:{}{sep}{index},{literal}{index_class},{literal}{long},{scale};fixup:{}{sep}{displacement}",super::direct_fpu::PARAM_DIRECT_FPU_PC_INDEX,crate::families::m68k::package_programs::FIXUP_PC_BYTE))
-    } else {
-        (
-            0x30,
-            base.clone(),
-            format!(
-                ";encode:{}.{}{sep}{index},{scale},{displacement}",
-                super::brief_index::EXTENSION,
-                bits
-            ),
-        )
-    };
-    MemoryForm {
-        matches,
-        mode,
-        low,
-        extension,
-    }
+    [true, false].map(|has_displacement| {
+        let base_item = usize::from(has_displacement);
+        let index_item = base_item + 1;
+        let base = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}{ea}{item}{base_item}.class{class}");
+        let displacement = if has_displacement {
+            format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}{ea}{item}0")
+        } else {
+            format!("{literal}0")
+        };
+        let index = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}{ea}/i/t{index_item}/q{qualifier}.c{index_class}");
+        let scale = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}{ea}/i/t{index_item}/si");
+        let matches = format!("{base},{displacement},{index},{scale},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value{}", index_item+1);
+        let bits = long * 0x800 + index_class * 0x8000;
+        let (mode, low, extension) = if class == 8 && has_displacement {
+            (0x38,format!("{literal}3"),format!(";encode:{}{sep}{index},{literal}{index_class},{literal}{long},{scale};fixup:{}{sep}{displacement}",super::direct_fpu::PARAM_DIRECT_FPU_PC_INDEX,crate::families::m68k::package_programs::FIXUP_PC_BYTE))
+        } else {
+            (
+                if class == 8 { 0x38 } else { 0x30 },
+                if class == 8 { format!("{literal}3") } else { base.clone() },
+                format!(";encode:{}.{}{sep}{index},{scale},{displacement}", super::brief_index::EXTENSION, bits),
+            )
+        };
+        MemoryForm { matches, mode, low, extension }
+    })
 }
 
 pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {

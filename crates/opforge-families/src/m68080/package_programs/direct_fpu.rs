@@ -252,22 +252,23 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                 for (index_class, index_long, qualifier) in
                     [(0, 0, "W"), (0, 1, "L"), (1, 0, "W"), (1, 1, "L")]
                 {
-                    let ea = super::current_vector::brief_index_form(
+                    for ea in super::current_vector::brief_index_forms(
                         0,
                         address_class,
                         index_class,
                         index_long,
                         qualifier,
-                    );
-                    add_form(
-                        &mnemonic,
-                        direct,
-                        &ea.matches,
-                        first | ea.mode,
-                        &ea.low,
-                        second,
-                        &ea.extension,
-                    );
+                    ) {
+                        add_form(
+                            &mnemonic,
+                            direct,
+                            &ea.matches,
+                            first | ea.mode,
+                            &ea.low,
+                            second,
+                            &ea.extension,
+                        );
+                    }
                 }
             }
         }
@@ -466,14 +467,15 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     for (index_class, index_long, qualifier) in
                         [(0, 0, "W"), (0, 1, "L"), (1, 0, "W"), (1, 1, "L")]
                     {
-                        let form = super::current_vector::brief_index_form(
+                        for form in super::current_vector::brief_index_forms(
                             ea,
                             address_class,
                             index_class,
                             index_long,
                             qualifier,
-                        );
-                        add(direct, &form.matches, form.mode, &form.low, &form.extension);
+                        ) {
+                            add(direct, &form.matches, form.mode, &form.low, &form.extension);
+                        }
                     }
                 }
             }

@@ -18,11 +18,11 @@ result, launch, or timeout as a hardware pass.
 | `data_stm_wrap` | D31 and D0, exact 32-bit values, +8 and canaries |
 | `long_arithmetic_single` | Banked single-register MULU/MULS and DIVU/DIVS, independent positive/negative 32-bit results and low-bank canaries |
 | `long_arithmetic_pairs` | Banked signed 64-bit multiplication and signed/unsigned 64/32 division; separate high/remainder and low/quotient values |
-| `move2_banked` | D17 and D27 load/store, low D1/D3 canaries, +8 updates, scaled source and displacement store without pointer updates |
+| `move2_banked` | D17 and D27 load/store, low D1/D3 canaries, +8 updates, scaled source with omitted zero displacement and displacement store without pointer updates |
 | `texture_banked` | Independent stride and data register banks, byte access at offset 17 rather than 35, adjacent canaries |
 | `clear_blocks` | Unaligned CLR8/CLR16, 8/16-byte postincrement, preserved CCR and surrounding canaries |
 | `mac_accumulators` | MAAC/MAAAC and MSAC/MSSAC equal-target equivalence, MASAC independent targets and read-clears; left/right shifts match independently scaled inputs |
-| `vmove_masks` | COUNT=0 and saturation at 16, distinct low/high count register selectors, unaligned accesses, full postincrement, preserved CCR, byte/word transparency, independent MSB-first store mask, scaled source and canaries |
+| `vmove_masks` | COUNT=0 and saturation at 16, distinct low/high count register selectors, unaligned accesses, full postincrement, preserved CCR, byte/word transparency, independent MSB-first store mask, scaled source with omitted zero displacement and canaries |
 | `vector_pair_lanes` | MERGEB/W/L interleave B before EA, V30:V31 output, UNPACKBUSW unsigned widening, PACKUSWB signed-word saturation and D-before-B byte order |
 | `fp_data_banks` | Diagnostic raw-word probe: distinguish D1, D9, D17 and D25 inputs to FLOAD.L and a banked FMUL.L; five independent IEEE-754 results |
 

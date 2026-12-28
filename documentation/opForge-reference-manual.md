@@ -4186,7 +4186,7 @@ The current 68080 provides `VMOVE8` and `VMOVE16`, and the 16-byte
 masked variants `VMOVE16.BM`, `VMOVE16.WM`, `VMOVE16C`,
 `VMOVE16C.BM`, and `VMOVE16C.WM`. Use source, destination, and (for
 counted forms) the final D0–D31 count register. Sources may be V registers, ordinary indirect, postincrement or
-predecrement memory, displacement, scaled brief indexed with an explicit displacement,
+predecrement memory, displacement, scaled brief indexed with an explicit or omitted zero displacement,
 PC-relative or explicit absolute addresses. Destinations are V registers, `(An)`,
 `(An)+`, or `-(An)`. Memory-indirect and 128-bit immediate operands
 are not accepted. Mask suffixes skip zero bytes or transparent

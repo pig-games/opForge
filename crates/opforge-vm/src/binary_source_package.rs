@@ -224,6 +224,12 @@ pub enum Projection {
         class: u16,
         token: u8,
     },
+    WrappedRegisterClassChoice {
+        operand: u8,
+        first: u16,
+        second: u16,
+        token: u8,
+    },
     NamedRegister {
         operand: u8,
         name: u16,
@@ -1151,6 +1157,7 @@ fn pure_structure(input: &Projection) -> bool {
             | Projection::BareRegisterUpdate { .. }
             | Projection::IndirectRegister { .. }
             | Projection::UpdatedIndirectRegister { .. }
+            | Projection::WrappedRegisterClassChoice { .. }
             | Projection::MemberShape { .. }
             | Projection::TupleNamedRegister { .. }
             | Projection::TupleArity { .. }
@@ -1684,6 +1691,28 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
     }
     if value.starts_with("reg") {
         return register_index_projection(value);
+    }
+    for (prefix, token) in [
+        ("indirect_reg", 0),
+        ("unary_plus_indirect_reg", 18),
+        ("unary_minus_indirect_reg", 19),
+    ] {
+        if let Some(rest) = value
+            .strip_prefix(prefix)
+            .filter(|rest| rest.contains(".classes"))
+        {
+            let (operand, first, second, transform) =
+                parse_register_class_choice(rest, value).ok()?;
+            if transform != RegisterIndexTransform::IDENTITY || operand > 2 || first == second {
+                return None;
+            }
+            return Some(Projection::WrappedRegisterClassChoice {
+                operand: operand as u8,
+                first,
+                second,
+                token,
+            });
+        }
     }
     if let Some(rest) = value.strip_prefix("indirect_reg") {
         let (operand, class) = rest.split_once(".class")?;

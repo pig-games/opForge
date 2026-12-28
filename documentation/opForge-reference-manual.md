@@ -4198,7 +4198,8 @@ predecrement memory, displacement, scaled brief or full-extension indexed,
 PC-relative or explicit absolute addresses. Destinations are V registers, `(An)`,
 `(An)+`, or `-(An)`. Memory-indirect and 128-bit immediate operands
 are not accepted. Mask suffixes skip zero bytes or transparent
-`$F81F` words; count limits write enables, not normal EA updates.
+`$F81F` words; count limits write enables, not normal EA updates. A count
+of zero writes nothing, and counts of 16 or more are clamped to 16 bytes.
 
 ```asm
 .cpu 68080
@@ -4296,7 +4297,10 @@ Use `FLOAD.S (A0)+,FP16` or `FSTORE.D FP20,(A2)` for transfers.
 32 and 3 registers respectively; the literal repeat field is 0–31,
 and register numbering wraps modulo 32. Each register transfers eight
 bytes. Current scalar EA encoding accepts ordinary address modes and
-D0–D7 for `.L` or `.S`. Round-zero store modes and extended data-register EA operands are not
+D0–D7 for `.L` or `.S`. Upper address registers A8–A15 (B0–B7)
+are supported for indirect, postincrement, predecrement and signed
+16-bit displacement memory operands; multiple-register transfers
+accept upper indirect and update modes. Round-zero store modes and extended data-register EA operands are not
 accepted. Ordinary displacement, scaled brief indexed, and non-indirect
 full-extension indexed address forms are supported for scalar memory operands.
 

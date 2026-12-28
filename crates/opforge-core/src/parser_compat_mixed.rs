@@ -819,7 +819,8 @@ pub(super) fn parse_compat_mixed_line(
             span,
         }) => {
             let mut name = name;
-            if name.to_ascii_uppercase().ends_with(".S")
+            if (name.to_ascii_uppercase().ends_with(".S")
+                || name.to_ascii_uppercase().ends_with(".B"))
                 && matches!(
                     parser.tokens.get(parser.index),
                     Some(Token {

@@ -269,6 +269,7 @@ pub(super) enum Source {
     Indirect {
         index: usize,
         class: u16,
+        alternative: Option<u16>,
         unary: Option<UnaryOp>,
     },
     Tuple {
@@ -333,6 +334,20 @@ impl Source {
             } else {
                 "indirect"
             };
+            if spec.contains(".classes") {
+                let (index, first, second, transform) = parse_register_class_choice(spec, source)?;
+                if transform != RegisterIndexTransform::IDENTITY {
+                    return Err(format!(
+                        "wrapped register class choice '{source}' requires an untransformed source"
+                    ));
+                }
+                return Ok(Self::Indirect {
+                    index,
+                    class: first,
+                    alternative: Some(second),
+                    unary,
+                });
+            }
             let Some((index, class)) = spec.split_once(".class") else {
                 return Err(format!(
                     "semantic {kind} register source '{source}' requires an expected class"
@@ -347,6 +362,7 @@ impl Source {
             return Ok(Self::Indirect {
                 index,
                 class,
+                alternative: None,
                 unary,
             });
         }

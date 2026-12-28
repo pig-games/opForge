@@ -602,7 +602,14 @@ impl M68080CpuHandler {
             });
         }
         let vea = self.encode_ammx_vea(operand, "FPU effective address", ctx)?;
-        if vea.a_bit != 0
+        if (vea.a_bit != 0
+            && !matches!(
+                operand,
+                Operand::AddressIndirect { .. }
+                    | Operand::AddressPostincrement { .. }
+                    | Operand::AddressPredecrement { .. }
+                    | Operand::AddressDisplacement { .. }
+            ))
             || (matches!(operand, Operand::DataRegister { .. }) && (size == 2 || vea.ea_bits > 7))
         {
             return Err(EncodeResult::error(
@@ -673,7 +680,7 @@ impl M68080CpuHandler {
         Self::emit_apollo_two_word_instruction(
             &mut bytes,
             6,
-            (0, code >> 4, count >> 4),
+            (vea.a_bit, code >> 4, count >> 4),
             vea.ea_bits,
             word,
             &vea.extension,
@@ -781,7 +788,7 @@ impl M68080CpuHandler {
         Self::emit_apollo_two_word_instruction(
             &mut bytes,
             6,
-            (0, code >> 4, 0),
+            (vea.a_bit, code >> 4, 0),
             vea.ea_bits,
             word,
             &vea.extension,
@@ -1433,7 +1440,10 @@ impl M68080CpuHandler {
         ctx: &dyn AssemblerContext,
     ) -> Option<EncodeResult<Vec<u8>>> {
         let parsed = parse_mnemonic(mnemonic)?;
-        if !parsed.has_unknown_size_suffix || !mnemonic.to_ascii_uppercase().ends_with(".S+") {
+        if !parsed.has_unknown_size_suffix
+            || !(mnemonic.to_ascii_uppercase().ends_with(".S+")
+                || mnemonic.to_ascii_uppercase().ends_with(".B+"))
+        {
             return None;
         }
 
@@ -1854,15 +1864,9 @@ impl M68080CpuHandler {
                 });
             }
             if !destination {
-                let vea = self.current_memory_ea(operand, false, ctx)?;
-                if vea.a_bit != 0 {
-                    return Err(EncodeResult::error(
-                        "VMOVE high-address memory operands require banked EA support",
-                    ));
-                }
-                return Ok(vea);
+                return self.current_memory_ea(operand, false, ctx);
             }
-            if !matches!(operand,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if M68KFamilyHandler::address_register_number(register).is_some())
+            if !matches!(operand,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if Self::ammx_address_register_number(register).is_some())
             {
                 return Err(EncodeResult::error(if destination {
                     "VMOVE destination currently requires Vn or ordinary indirect memory"
@@ -1884,7 +1888,12 @@ impl M68080CpuHandler {
         Self::emit_word(&mut bytes, form.first_word | src.ea_bits);
         Self::emit_word(
             &mut bytes,
-            form.second_word | (count << 11) | (src.a_bit << 8) | (dst.a_bit << 6) | dst.ea_bits,
+            form.second_word
+                | ((count & 15) << 12)
+                | ((count >> 4) << 11)
+                | (src.a_bit << 8)
+                | (dst.a_bit << 6)
+                | dst.ea_bits,
         );
         bytes.extend(src.extension);
         EncodeResult::ok(bytes)

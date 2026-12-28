@@ -4,8 +4,9 @@ These are **execution tests**, not opcode or emulator qualification. The expecte
 values are independently chosen integer, vector, or IEEE-754 bit patterns, not
 results from an assembler, an emulator, or the new CPU instructions themselves.
 
-Target under qualification: the exact UniCorn revision 12991 image and matching
-ApolloOS configuration. Run only on a confirmed target, in an isolated CLI
+Target under qualification: UniCorn Core 13018 with ApolloOS 9.9.19, using
+the operator-confirmed installed image filename. The prior 12991 receipts do not
+qualify this core. Run only on a confirmed target, in an isolated CLI
 session, one executable at a time. Never interpret a completed upload, emulator
 result, launch, or timeout as a hardware pass.
 
@@ -26,12 +27,13 @@ result, launch, or timeout as a hardware pass.
 | `vector_pair_lanes` | MERGEB/W/L interleave B before EA, V30:V31 output, UNPACKBUSW unsigned widening, PACKUSWB signed-word saturation and D-before-B byte order |
 | `fp_data_banks` | Diagnostic raw-word probe: distinguish D1, D9, D17 and D25 inputs to FLOAD.L and a banked FMUL.L; five independent IEEE-754 results |
 | `fp_pc_base` | Diagnostic raw-word probe: paired brief/full FLOAD.L PC-indexed instructions, format-word-relative base, guard values and single-word LEA control |
+| `upper_address_ea` | Separate low and upper address operands point at valid guarded buffers; VMOVE16 and FLOAD/FSTORE roundtrip, pointer updates, upper-bank restoration |
 
-The VMOVE16C probe deliberately uses distinct D3/D17 and D16/D8 counts.
-The current decoder labels a five-bit count-register field, whereas a
-generated PRM description places the high register bit below the low four.
-The D0-only example cannot distinguish these interpretations; this probe
-can, and the encoding remains subject to real-core validation.
+The VMOVE16C probe deliberately uses distinct D3/D6, D16/D1 and D20/D9
+counts. CoreTester verified D2 with extension word $2419, demonstrating
+the split count-register field (low nibble in bits 15:12, high bit in bit
+11), rather than a contiguous five-bit index. The test additionally checks
+the upper-register projection and counted writes on the target core.
 
 The fp_data_banks probe explicitly tests whether the candidate high-D
 EA fields select their intended data registers. The public Core 12991 FPU
@@ -55,7 +57,9 @@ Hunk executable to a unique scratch directory. All fixtures declare their own
 Hunk output. Record the assembler revision, executable SHA-256, exact core and OS,
 and verify the transferred bytes before execution. Before running any instruction
 probe, verify the transport with an independent short command and a deterministic
-8 KiB put/get byte comparison. A success is the exact line `PASS <fixture-name>`
+pair of 8 KiB RAM-only transfers with two independent readbacks each. The
+runner retains the actual readback files beside the new receipt, including
+on failure. A success is the exact line `PASS <fixture-name>`
 and guest return code 0. `FAIL <fixture-name>`, a nonzero return code, a missing
 receipt, wrong core, or incomplete capture is not a pass. Stop on the first failure
 or incomplete result. Do not retry an uncertain execution blindly.
@@ -69,9 +73,19 @@ particular local assembler installation. Example (replace placeholders):
 
 ```sh
 python3 scripts/hardware/68080/run_probes.py --host V4_ADDRESS \
-    --image UNICORN_r12991_serial_rom9917_exp4825_s9.jic --os 9.9.17b1 \
-    --candidate FULL_GIT_SHA --binary-dir build --receipt new-receipt.json
+    --image ACTUAL_UNICORN_r13018_IMAGE_FILENAME --os 9.9.19 \
+    --candidate FULL_GIT_SHA --binary-dir build --manifest qualification-manifest.json --receipt new-receipt.json
 ```
+
+To check the previously unstable transfer path without running any instruction
+probe, use the same command with `--preflight-only` and omit `--binary-dir` and `--manifest`.
+The receipt then says `preflight-passed`, not `passed`. All guest files are
+under a unique `RAM:` scratch directory. Do not copy the candidate to a disk
+until this succeeds; a disk integrity check is a separate operator-approved step.
+
+Before any probe upload the runner verifies every local Hunk against the exact
+candidate manifest, including the candidate SHA, core and OS, and records the
+manifest's SHA-256. A valid Hunk header alone cannot establish candidate identity.
 
 The image filename and OS release are operator assertions; the runner verifies
 the live revision using `ApolloControl CO`. It records the actual system

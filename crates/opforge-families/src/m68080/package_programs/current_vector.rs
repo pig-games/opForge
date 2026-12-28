@@ -24,6 +24,21 @@ pub(super) fn splat_byte_value(
     })
 }
 pub(super) const VALUE_ADDRESS_LOW: &str = "value.m68080.address-index-low";
+pub(super) const VALUE_ADDRESS_BANK: &str = "value.m68080.address-index-bank";
+pub(super) fn address_bank_value(
+    owner: &ScopedOwner,
+) -> Result<ValueProgramDescriptor, OpcpuCodecError> {
+    Ok(ValueProgramDescriptor {
+        owner: owner.clone(),
+        id: VALUE_ADDRESS_BANK.into(),
+        opcode_version: VALUE_VM_OPCODE_VERSION_V1,
+        program: compile_value_program(
+            ValueProgramSource::Input(0),
+            &[ValueConstraint::ExtractBits { lsb: 3, bits: 1 }],
+        )?,
+    })
+}
+
 pub(super) fn address_low_value(
     owner: &ScopedOwner,
 ) -> Result<ValueProgramDescriptor, OpcpuCodecError> {

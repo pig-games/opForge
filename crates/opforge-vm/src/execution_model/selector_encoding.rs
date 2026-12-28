@@ -1178,9 +1178,15 @@ fn project_source(
         Source::Indirect {
             index,
             class,
+            alternative,
             unary,
         } => Ok(project_indirect_register(
-            index, class, unary, input, expr_ctx,
+            index,
+            class,
+            alternative,
+            unary,
+            input,
+            expr_ctx,
         )),
         Source::Register {
             index,
@@ -2574,6 +2580,7 @@ fn resolved_register_index(
 fn project_indirect_register(
     index: usize,
     class: u16,
+    alternative: Option<u16>,
     unary: Option<UnaryOp>,
     input: &SelectorInput<'_>,
     expr_ctx: &SelectorExprContext<'_>,
@@ -2587,7 +2594,7 @@ fn project_indirect_register(
         return None;
     };
     semantic_resolved_register(inner, expr_ctx)
-        .filter(|register| register.class == class)
+        .filter(|register| register.class == class || alternative == Some(register.class))
         .map(|register| i64::from(register.index))
 }
 

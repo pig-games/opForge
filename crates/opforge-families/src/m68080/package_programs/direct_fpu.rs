@@ -271,6 +271,17 @@ pub(super) fn mode_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor>
                     }
                 }
             }
+            for ea in super::current_vector::banked_memory_forms(0) {
+                add_form(
+                    &mnemonic,
+                    direct,
+                    &ea.matches,
+                    first | 0x100 | ea.mode,
+                    &ea.low,
+                    second,
+                    &ea.extension,
+                );
+            }
             for ea in super::current_vector::full_memory_forms(0, false) {
                 add_form(
                     &mnemonic,
@@ -489,6 +500,15 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         }
                     }
                 }
+                for form in super::current_vector::banked_memory_forms(ea) {
+                    add(
+                        direct,
+                        &form.matches,
+                        0x100 | form.mode,
+                        &form.low,
+                        &form.extension,
+                    );
+                }
                 for form in super::current_vector::full_memory_forms(ea, store) {
                     add(direct, &form.matches, form.mode, &form.low, &form.extension);
                 }
@@ -539,18 +559,15 @@ fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             let low = format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
             let count_high = format!("{value}{REPEAT_HIGH}:expr{repeat}");
             let count_low = format!("{value}{REPEAT_LOW}:expr{repeat}");
-            for (prefix, mode) in [
-                (MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX, 0x10),
-                (MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX, 0x18),
-                (
-                    MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
-                    0x20,
-                ),
-            ] {
-                let address = format!("{prefix}{ea}.class1");
+            for form in super::current_vector::vector_memory_forms(ea, opcode == 0x46)
+                .filter(|form| matches!(form.mode, 0x10 | 0x18 | 0x20))
+            {
+                let address = &form.matches;
+                let address_low = &form.low;
+                let mode = form.mode | if form.banked { 0x100 } else { 0 };
                 selectors.push(ModeSelectorDescriptor {
                     owner:owner.clone(), mnemonic: mnemonic.to_string(),shape_key:shape.to_string(),mode_key:"semantic".to_string(),
-                    operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{address},{register},{count_high};encode:{PARAM_DIRECT_FPU_FIRST}{sep}{literal}{},{high},{count_high},{address},{literal}{opcode},{low},{count_low}",DIRECT_FPU_FIRST_WORD|mode),
+                    operand_plan:format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{address},{register},{count_high};encode:{PARAM_DIRECT_FPU_FIRST}{sep}{literal}{},{high},{count_high},{address_low},{literal}{opcode},{low},{count_low}",DIRECT_FPU_FIRST_WORD|mode),
                     priority:100+class,unstable_widen:false,width_rank:0,
                 });
             }

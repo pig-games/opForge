@@ -3644,7 +3644,19 @@ loop
 	bne.w next
 	move.w package.Projection.Class(a4), d0
 	cmp.w 2(a6), d0
+	beq.w matchClass
+	; Wrapped register projections may declare a second acceptable class.
+	; Other projection kinds retain their exact single-class semantics.
+	cmpi.b #8, package.Projection.Kind(a4)
+	blo.w next
+	cmpi.b #10, package.Projection.Kind(a4)
+	bhi.w next
+	cmpi.w #1, package.Projection.Literal+2(a4)
 	bne.w next
+	move.w package.Projection.Literal(a4), d0
+	cmp.w 2(a6), d0
+	bne.w next
+matchClass
 	moveq #0, d3
 	move.w 4(a6), d3
 	moveq #0, d0

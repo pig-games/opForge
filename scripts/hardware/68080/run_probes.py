@@ -9,15 +9,14 @@ import subprocess
 import tempfile
 import uuid
 
-CORE = "12991"
-IMAGE = "UNICORN_r12991_serial_rom9917_exp4825_s9.jic"
-OS = "9.9.17b1"
+CORE = "13018"
+OS = "9.9.19"
 PROBES = (
     "fp_transfer_roundtrip", "fp_mul_high", "fp_storem_wrap",
     "vector_storem_wrap", "data_stm_wrap", "move2_banked",
     "long_arithmetic_single", "long_arithmetic_pairs",
     "texture_banked", "clear_blocks", "mac_accumulators",
-    "vmove_masks", "vector_pair_lanes", "fp_data_banks", "fp_pc_base",
+    "vmove_masks", "vector_pair_lanes", "fp_data_banks", "fp_pc_base", "upper_address_ea",
 )
 
 
@@ -27,6 +26,24 @@ def sha256(data):
 
 class ProbeFailure(RuntimeError):
     pass
+
+
+def validate_manifest(path, binaries, candidate):
+    try:
+        raw = path.read_bytes()
+        manifest = json.loads(raw)
+        if manifest.get("candidate") != candidate or str(manifest.get("core")) != CORE or manifest.get("os") != OS:
+            raise ProbeFailure("Manifest candidate/core/OS does not match the requested qualification")
+        probes = manifest.get("probe_sha256")
+        if not isinstance(probes, dict) or set(probes) != {name + ".hunk" for name in PROBES}:
+            raise ProbeFailure("Manifest does not describe exactly the required probes")
+        for name, expected in probes.items():
+            data = (binaries / name).read_bytes()
+            if data[:4] != bytes.fromhex("000003f3") or sha256(data) != expected:
+                raise ProbeFailure("Local Hunk does not match the candidate manifest: " + name)
+        return sha256(raw)
+    except (OSError, ValueError, AttributeError) as exc:
+        raise ProbeFailure("Invalid or unreadable qualification manifest") from exc
 
 
 class Runner:
@@ -66,18 +83,43 @@ class Runner:
             "remote": remote, "bytes": len(data), "sha256": sha256(data),
         })
 
-    def qualify(self, binaries, scratch):
+    def preflight(self, scratch, evidence):
+        if not scratch.startswith("RAM:"):
+            raise ProbeFailure("Integrity preflight must use RAM:")
         if self.command("ping") != "OK" or self.exec("C:Echo OPFORGE-READY") != "OPFORGE-READY":
             raise ProbeFailure("Short transport handshake failed")
         if self.exec("ApolloControl CO") != CORE:
             raise ProbeFailure("Unexpected core; no probe uploaded or executed")
         self.receipt["sysinfo"] = self.command("sysinfo")
         self.command("mkdir", scratch)
+        evidence.mkdir(exist_ok=False)
+        # Two independent deterministic RAM transfers, two GETs per upload.
+        # Retain exact readbacks and their hashes even on failure; no disk I/O
+        # on the guest, no reboot and no automatic repeat of a failed check.
+        for pattern in range(2):
+            name = f"control-{pattern}.bin"
+            data = bytes((index * (37 + pattern * 10) + (index >> 8) + pattern * 91) & 255 for index in range(8192))
+            source = evidence / name
+            source.write_bytes(data)
+            remote = scratch + "/" + name
+            self.command("put", str(source), remote)
+            for attempt in range(2):
+                destination = evidence / f"control-{pattern}.get-{attempt}.bin"
+                self.command("get", remote, str(destination))
+                readback = destination.read_bytes() if destination.is_file() else b""
+                self.receipt["transfers"].append({
+                    "remote": remote, "readback": str(destination), "bytes": len(readback),
+                    "sha256": sha256(readback), "expected_sha256": sha256(data),
+                })
+                if readback != data:
+                    raise ProbeFailure("RAM transfer byte comparison failed: " + remote)
+
+    def qualify(self, binaries, scratch, evidence, preflight_only=False):
+        self.preflight(scratch, evidence)
+        if preflight_only:
+            return
         with tempfile.TemporaryDirectory(prefix="opforge-68080-") as directory:
             local = Path(directory)
-            control = local / "control.bin"
-            control.write_bytes(bytes((index * 37 + (index >> 8)) & 255 for index in range(8192)))
-            self.transfer(control, scratch + "/control.bin", local / "control.readback")
             for name in PROBES:
                 # A second core check limits the chance of testing after a reset.
                 if self.exec("ApolloControl CO") != CORE:
@@ -100,20 +142,26 @@ def main():
     parser.add_argument("--image", required=True, help="Operator-confirmed installed core image filename")
     parser.add_argument("--os", required=True, help="Operator-confirmed ApolloOS release")
     parser.add_argument("--candidate", required=True, help="Full assembler commit SHA")
-    parser.add_argument("--binary-dir", type=Path, required=True)
+    parser.add_argument("--binary-dir", type=Path)
+    parser.add_argument("--manifest", type=Path, help="Exact candidate qualification manifest, required for probe execution")
+    parser.add_argument("--preflight-only", action="store_true", help="Verify only RAM transport and live core, do not upload or execute probes")
     parser.add_argument("--receipt", type=Path, required=True, help="New JSON receipt path")
     parser.add_argument("--timeout", type=int, default=30)
     args = parser.parse_args()
-    if args.image != IMAGE or args.os != OS:
-        parser.error("Exact core image and ApolloOS release must be confirmed by operator")
+    if not re.search(r"(?<!\d)13018(?!\d)", args.image) or args.os != OS:
+        parser.error("Operator-confirmed Core 13018 image and ApolloOS 9.9.19 required")
+    if not args.preflight_only and (args.binary_dir is None or args.manifest is None):
+        parser.error("--binary-dir and --manifest are required for hardware probes")
     if not re.fullmatch(r"[0-9a-f]{40}", args.candidate):
         parser.error("--candidate must be a full Git SHA")
     if args.timeout < 10:
         parser.error("--timeout must be at least 10 seconds")
-    for name in PROBES:
-        path = args.binary_dir / (name + ".hunk")
-        if not path.is_file() or path.read_bytes()[:4] != bytes.fromhex("000003f3"):
-            parser.error("Missing or invalid Hunk executable: " + str(path))
+    manifest_digest = None
+    if not args.preflight_only:
+        try:
+            manifest_digest = validate_manifest(args.manifest, args.binary_dir, args.candidate)
+        except ProbeFailure as exc:
+            parser.error(str(exc))
     prefix = [args.amigactl, "--host", args.host]
     if args.port is not None:
         prefix += ["--port", str(args.port)]
@@ -122,6 +170,7 @@ def main():
         "candidate": args.candidate, "operator_image": args.image,
         "operator_os": args.os, "expected_live_core": CORE,
         "scratch": scratch, "commands": [], "transfers": [], "passed": [],
+        "preflight_only": args.preflight_only, "manifest_sha256": manifest_digest,
         "status": "incomplete",
     }
     # Exclusive creation before any real hardware action prevents accidentally
@@ -129,9 +178,10 @@ def main():
     try:
         with args.receipt.open("x", encoding="utf-8") as file:
             try:
-                Runner(prefix, receipt, args.timeout).qualify(args.binary_dir, scratch)
-                receipt["status"] = "passed"
-            except ProbeFailure as exc:
+                evidence = args.receipt.with_name(args.receipt.name + ".readbacks")
+                Runner(prefix, receipt, args.timeout).qualify(args.binary_dir, scratch, evidence, args.preflight_only)
+                receipt["status"] = "preflight-passed" if args.preflight_only else "passed"
+            except (ProbeFailure, OSError) as exc:
                 receipt["error"] = str(exc)
             finally:
                 json.dump(receipt, file, indent=2)
@@ -139,7 +189,7 @@ def main():
     except FileExistsError:
         parser.error("Receipt already exists")
     print(f"{receipt['status']}: {len(receipt['passed'])}/{len(PROBES)}; {args.receipt}")
-    return 0 if receipt["status"] == "passed" else 1
+    return 0 if receipt["status"] in ("passed", "preflight-passed") else 1
 
 
 if __name__ == "__main__":

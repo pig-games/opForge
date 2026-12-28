@@ -5351,7 +5351,7 @@ fn m68080_current_full_indexed_words() {
         ),
         (
             "    VMOVE16C 6.L(A0,D1.W*4),V31,D16",
-            &[0x04, 0xf0, 0x84, 0xc7, 0x15, 0x30, 0, 0, 0, 6],
+            &[0x04, 0xf0, 0x0c, 0xc7, 0x15, 0x30, 0, 0, 0, 6],
         ),
         (
             "    FADD.L 6.W(A3,D2.L*4),FP4,FP5",
@@ -5500,7 +5500,7 @@ fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
         ),
         (
             "    VMOVE16C (A0,D1.W*4),V31,D16",
-            &[0x04, 0xf0, 0x84, 0xc7, 0x14, 0],
+            &[0x04, 0xf0, 0x0c, 0xc7, 0x14, 0],
         ),
         (
             "    STOREMASK V3,D17,(A2,A1.L*8)",
@@ -5546,11 +5546,11 @@ fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
         ("    VMOVE16 4(A2),(A3)+", &[0x0e, 0xea, 0x54, 0x1b, 0, 4]),
         (
             "    VMOVE16C 6(A0,D1.W),V31,D16",
-            &[0x04, 0xf0, 0x84, 0xc7, 0x10, 6],
+            &[0x04, 0xf0, 0x0c, 0xc7, 0x10, 6],
         ),
         (
             "    VMOVE16C 6(A0,D1.W*4),V31,D16",
-            &[0x04, 0xf0, 0x84, 0xc7, 0x14, 6],
+            &[0x04, 0xf0, 0x0c, 0xc7, 0x14, 6],
         ),
         (
             "    VAND 4(A2,D1.W*2),V1,V2",
@@ -5716,12 +5716,17 @@ fn m68080_current_vmove_words() {
         ("    VMOVE8 V31,V16", &[0x0e, 0xc7, 0x47, 0x80]),
         ("    VMOVE16.BM V8,(A2)", &[0x0e, 0xc0, 0xc5, 0x12]),
         ("    VMOVE16.WM -(A3),V31", &[0x0e, 0xe3, 0xd4, 0xc7]),
-        ("    VMOVE16C (A6),(A7),D3", &[0x04, 0xd6, 0x1c, 0x17]),
-        ("    VMOVE16C (A0)+,(A1)+,D3", &[0x04, 0xd8, 0x1c, 0x19]),
-        ("    VMOVE16C.BM (A0)+,(A1)+,D3", &[0x0a, 0xd8, 0x1c, 0x19]),
-        ("    VMOVE16C.WM (A0)+,(A1)+,D3", &[0x0c, 0xd8, 0x1c, 0x19]),
+        ("    VMOVE16C (A0)+,(A1)+,D0", &[0x04, 0xd8, 0x04, 0x19]),
+        ("    VMOVE16C (A0)+,(A1)+,D2", &[0x04, 0xd8, 0x24, 0x19]),
+        ("    VMOVE16C (A0)+,(A1)+,D16", &[0x04, 0xd8, 0x0c, 0x19]),
+        ("    VMOVE16C (A0)+,(A1)+,D20", &[0x04, 0xd8, 0x4c, 0x19]),
+        ("    VMOVE16C (A0)+,(A1)+,D31", &[0x04, 0xd8, 0xfc, 0x19]),
+        ("    VMOVE16C (A6),(A7),D3", &[0x04, 0xd6, 0x34, 0x17]),
+        ("    VMOVE16C (A0)+,(A1)+,D3", &[0x04, 0xd8, 0x34, 0x19]),
+        ("    VMOVE16C.BM (A0)+,(A1)+,D3", &[0x0a, 0xd8, 0x34, 0x19]),
+        ("    VMOVE16C.WM (A0)+,(A1)+,D3", &[0x0c, 0xd8, 0x34, 0x19]),
         ("    VMOVE16C.BM V16,V31,D31", &[0x0a, 0xc0, 0xfe, 0xc7]),
-        ("    VMOVE16C.WM (A0)+,V8,D8", &[0x0c, 0xd8, 0x44, 0x40]),
+        ("    VMOVE16C.WM (A0)+,V8,D8", &[0x0c, 0xd8, 0x84, 0x40]),
     ];
     for lockstep in [false, true] {
         for (line, wanted) in cases {
@@ -5805,6 +5810,7 @@ fn m68080_current_fpu_unary_words() {
         ("    FCMP FP7,FP31", &[0xfc, 0x47, 0x3f, 0xed]),
         ("    FTST FP31", &[0xfd, 0x0f, 0x40, 0xed]),
         ("    FINT.L D3,FP18", &[0xfc, 0x43, 0x52, 0x0d]),
+        ("    FINT.L (B0),FP1", &[0xfd, 0x10, 0x51, 0x0d]),
         ("    FINTRZ.D (A2)+,FP31", &[0xfc, 0x5a, 0x6f, 0x4d]),
         ("    FTST.S (A1)", &[0xfc, 0x11, 0x40, 0x2d]),
     ];
@@ -5822,7 +5828,6 @@ fn m68080_current_fpu_unary_words() {
         for line in [
             "    FABS.F (A0),FP1",
             "    FNEG.D D0,FP1",
-            "    FINT.L (B0),FP1",
             "    FTST FP32",
             "    FCMP FP1,V0",
         ] {
@@ -5854,6 +5859,7 @@ fn m68080_current_behavioral_probes_build_hunk() {
         "fp_pc_base",
         "long_arithmetic_single",
         "long_arithmetic_pairs",
+        "upper_address_ea",
     ] {
         let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));
         let content = fs::read_to_string(&source).expect("behavioral source");
@@ -5871,6 +5877,71 @@ fn m68080_current_behavioral_probes_build_hunk() {
             bytes.windows(4).any(|word| word == [0, 0, 3, 0xf2]),
             "{name} missing HUNK_END"
         );
+    }
+}
+
+#[test]
+fn m68080_current_upper_address_vmove_fpu_and_branch_aliases() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    VMOVE8 (A0)+,(A8)+", &[0x0e, 0xd8, 0x44, 0x58]),
+        ("    VMOVE8 (A9),V12", &[0x0e, 0xd1, 0x45, 0x44]),
+        ("    VMOVE8 V12,(A10)", &[0x0e, 0xc4, 0x45, 0x52]),
+        ("    VMOVE16 (A8)+,V20", &[0x0e, 0xd8, 0x55, 0x84]),
+        ("    VMOVE16 V20,-(A9)", &[0x0e, 0xc4, 0x56, 0x61]),
+        ("    VMOVE16.BM (A8)+,(A9)+", &[0x0e, 0xd8, 0xc5, 0x59]),
+        ("    VMOVE16.WM V14,(A10)+", &[0x0e, 0xc6, 0xd5, 0x5a]),
+        (
+            "    VMOVE16 16(A2,D3.W*2),(A9)+",
+            &[0x0e, 0xf2, 0x54, 0x59, 0x32, 0x10],
+        ),
+        // CoreTester D2 proves the PRM split count field; D20 is low4=4, high1=1.
+        ("    VMOVE16C (A8)+,(A9)+,D20", &[0x04, 0xd8, 0x4d, 0x59]),
+        ("    FLOAD.D (A8)+,FP27", &[0xfd, 0x98, 0xb0, 0x41]),
+        ("    FSTORE.S FP17,(A9)+", &[0xfd, 0x99, 0x10, 0x22]),
+        (
+            "    FSTORE.D FP27,16(A10)",
+            &[0xfd, 0xaa, 0xb0, 0x42, 0, 16],
+        ),
+        ("    FLOADM.D (A8)+,FP16,#7", &[0xfd, 0x98, 0x07, 0x45]),
+        ("    FLOADM.D (A9),FP30,#3", &[0xfd, 0x91, 0xe3, 0x45]),
+        ("    FSTOREM.D FP16,#7,-(A10)", &[0xfd, 0xa2, 0x07, 0x46]),
+        ("    FSTOREM.D FP0,#31,(A11)", &[0xfd, 0x53, 0x0f, 0x46]),
+        ("    FSUB.D (A8)+,FP18,FP24", &[0xfd, 0xd8, 0x28, 0x49]),
+        (
+            "    FDIV.D 8(A9),FP18,FP18",
+            &[0xfd, 0xe9, 0x22, 0x4c, 0, 8],
+        ),
+        ("    FSQRT.D (A8),FP29", &[0xfd, 0x50, 0x0d, 0x4d]),
+        ("    BRA.B+ $+130", &[0x60, 0x01]),
+        ("    BSR.B+ $+130", &[0x61, 0x01]),
+        ("    BNE.B+ $+132", &[0x66, 0x03]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    VMOVE16 V0,4(A8)",
+            "    VMOVE16.BM #1,(A8)",
+            "    FLOADM.D 4(A8),FP0,#2",
+            "    FLOAD.L D25,FP16",
+            "    FSTORE.D FP0,D0",
+            "    BRA.B+ $+4",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
     }
 }
 
@@ -5915,6 +5986,7 @@ fn m68080_current_fpu_multiple_words() {
 fn m68080_current_fload_fstore_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    FLOAD.S (A0)+,FP16", &[0xfc, 0x98, 0x00, 0x21]),
+        ("    FLOAD.S (B0),FP1", &[0xfd, 0x10, 0x10, 0x21]),
         ("    FSTORE.S FP24,(A1)+", &[0xfc, 0x99, 0x80, 0x22]),
         ("    FLOAD.D (A2)+,FP18", &[0xfc, 0x9a, 0x20, 0x41]),
         ("    FSTORE.D FP20,(A2)", &[0xfc, 0x92, 0x40, 0x42]),
@@ -5944,7 +6016,6 @@ fn m68080_current_fload_fstore_words() {
         for line in [
             "    FLOAD.D D0,FP16",
             "    FSTORE.D FP1,D7",
-            "    FLOAD.S (B0),FP1",
             "    FLOAD.S D8,FP1",
             "    FSTORE.L FP1,#3",
             "    FLOAD.L (A0),E0",
@@ -6037,6 +6108,7 @@ fn m68080_current_fp_register_file_and_arithmetic_words() {
         ("    FSUB FP0,FP31,FP8", &[0xfc, 0x80, 0xf8, 0xe9]),
         ("    FDIV FP16,FP0,FP7", &[0xfd, 0x00, 0x07, 0xec]),
         ("    FADD.L D3,FP16,FP31", &[0xfc, 0xc3, 0x0f, 0x08]),
+        ("    FADD.L (B1),FP16,FP31", &[0xfd, 0xd1, 0x0f, 0x08]),
         ("    FMUL.D (A2)+,FP8,FP24", &[0xfc, 0x5a, 0x88, 0x4b]),
     ];
     let mut lines = vec![".cpu 68080"];
@@ -6058,7 +6130,6 @@ fn m68080_current_fp_register_file_and_arithmetic_words() {
         "    FADD FP32,FP0,FP1",
         "    FADD V0,FP1,FP16",
         "    FADD.D D1,FP16,FP31",
-        "    FADD.L (B1),FP16,FP31",
     ] {
         let (entries, diagnostics) =
             assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], false).unwrap();
@@ -9236,6 +9307,28 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x07]),
                 (280, "    BRA.S+ $+130", vec![0x60, 0x01]),
                 (281, "    BNE.S+ $+132", vec![0x66, 0x03]),
+                (610, "    BRA.B+ $+130", vec![0x60, 0x01]),
+                (
+                    611,
+                    "    VMOVE16 16(A2,D3.W*2),(A9)+",
+                    vec![0x0e, 0xf2, 0x54, 0x59, 0x32, 0x10],
+                ),
+                (
+                    612,
+                    "    VMOVE16.BM (A8)+,(A9)+",
+                    vec![0x0e, 0xd8, 0xc5, 0x59],
+                ),
+                (613, "    FLOAD.D (A8)+,FP27", vec![0xfd, 0x98, 0xb0, 0x41]),
+                (
+                    614,
+                    "    FSTORE.D FP27,16(A10)",
+                    vec![0xfd, 0xaa, 0xb0, 0x42, 0, 16],
+                ),
+                (
+                    615,
+                    "    MOVE2.L 16(A11),.pair(A13,A14)",
+                    vec![0x0e, 0xab, 0xd5, 0x5e, 0, 16],
+                ),
                 (
                     384,
                     "    TEX (A0,A2,A1*D3),D4",
@@ -9264,7 +9357,7 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (
                     542,
                     "    VMOVE16C (A0,D1.W*4),V31,D16",
-                    vec![0x04, 0xf0, 0x84, 0xc7, 0x14, 0],
+                    vec![0x04, 0xf0, 0x0c, 0xc7, 0x14, 0],
                 ),
                 (
                     543,

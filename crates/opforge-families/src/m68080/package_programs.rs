@@ -159,6 +159,14 @@ const EXTENDED_SHORT_BRANCHES: &[(&str, u32)] = &[
     ("BLE.S+", 0x6f),
 ];
 
+fn extended_short_spellings() -> impl Iterator<Item = (String, u32)> {
+    EXTENDED_SHORT_BRANCHES.iter().flat_map(|&(name, opcode)| {
+        [name.to_string(), name.replace(".S+", ".B+")]
+            .into_iter()
+            .map(move |name| (name, opcode))
+    })
+}
+
 const AMMX_THREE_REGISTER_OPCODES: &[(&str, u32)] = &[
     ("PADD.B", 0x10),
     ("PADD.W", 0x11),
@@ -862,11 +870,7 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
     .map(str::to_string)
     .collect::<Vec<_>>();
     mnemonics.extend(branches::forms());
-    mnemonics.extend(
-        EXTENDED_SHORT_BRANCHES
-            .iter()
-            .map(|(mnemonic, _)| (*mnemonic).to_string()),
-    );
+    mnemonics.extend(extended_short_spellings().map(|(mnemonic, _)| mnemonic));
     mnemonics.extend(
         AMMX_THREE_REGISTER_OPCODES
             .iter()
@@ -978,9 +982,8 @@ pub fn instruction_programs() -> Vec<VmProgramDescriptor> {
 /// Completed m68080-only forms that older CPU packages must reject without
 /// reaching Rust CPU/family callbacks.
 pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
-    let mut forms = EXTENDED_SHORT_BRANCHES
-        .iter()
-        .map(|(mnemonic, _)| (*mnemonic).to_string())
+    let mut forms = extended_short_spellings()
+        .map(|(mnemonic, _)| mnemonic)
         .collect::<Vec<_>>();
     forms.extend(
         super::CURRENT_VECTOR_THREE_OPCODES
@@ -1184,11 +1187,10 @@ fn rejection_mode_selectors(owner: ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         width_rank: 0,
     }
     };
-    let mut selectors = EXTENDED_SHORT_BRANCHES
-        .iter()
+    let mut selectors = extended_short_spellings()
         .map(|(mnemonic, _)| ModeSelectorDescriptor {
             owner: owner.clone(),
-            mnemonic: (*mnemonic).to_string(),
+            mnemonic,
             shape_key: "direct".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
@@ -1449,6 +1451,7 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
     let mut programs = direct_fpu::repeat_value_programs(&owner)?;
     programs.push(current_vector::splat_byte_value(&owner)?);
     programs.push(current_vector::address_low_value(&owner)?);
+    programs.push(current_vector::address_bank_value(&owner)?);
     programs.push(current_mac::distinct_value(&owner)?);
     programs.push(current_mac::direction_value(&owner)?);
     programs.extend([
@@ -1944,10 +1947,10 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank: 1,
         }
     }));
-    selectors.extend(EXTENDED_SHORT_BRANCHES.iter().map(|(mnemonic, opcode)| {
+    selectors.extend(extended_short_spellings().map(|(mnemonic, opcode)| {
         ModeSelectorDescriptor {
             owner: owner.clone(),
-            mnemonic: (*mnemonic).to_string(),
+            mnemonic,
             shape_key: "direct".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(

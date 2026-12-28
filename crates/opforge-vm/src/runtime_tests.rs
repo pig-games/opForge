@@ -10516,7 +10516,8 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
     // The current 68080 decoder does not emit MOV3Q, so its two
     // obsolete immediate-constraint programs must not survive serialization.
-    assert_eq!(chunks.value_programs.len(), 39);
+    // The current address-bank projections add two CPU-owned programs.
+    assert_eq!(chunks.value_programs.len(), 41);
     assert!(!chunks
         .value_programs
         .iter()
@@ -10535,8 +10536,8 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             .iter()
             .filter(|program| matches!(program.owner, ScopedOwner::Cpu(_)))
             .count(),
-        22,
-        "CPU packages own the 68020+ widths, 68080 branch alignment, current repeat/byte/MAC constraints, and the 65816 contextual address projections"
+        24,
+        "CPU packages own the 68020+ widths, 68080 branch alignment, current repeat/byte/MAC/address-bank projections, and the 65816 contextual address projections"
     );
     let package_bytes =
         encode_hierarchy_chunks_from_chunks(&chunks).expect("value package serialization");
@@ -10552,6 +10553,14 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
         .expect("resolve m68020 package hierarchy");
     let apollo = model.resolve_pipeline("m68080", None).unwrap();
     for (program, input, expected) in [
+        ("value.m68080.address-index-low", 0, 0),
+        ("value.m68080.address-index-low", 7, 7),
+        ("value.m68080.address-index-low", 8, 0),
+        ("value.m68080.address-index-low", 15, 7),
+        ("value.m68080.address-index-bank", 0, 0),
+        ("value.m68080.address-index-bank", 7, 0),
+        ("value.m68080.address-index-bank", 8, 1),
+        ("value.m68080.address-index-bank", 15, 1),
         ("value.m68080.repeat-high", 31, 1),
         ("value.m68080.repeat-low", 31, 15),
         ("value.m68080.splat-byte", -1, 255),

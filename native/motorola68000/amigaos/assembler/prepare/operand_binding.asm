@@ -1131,7 +1131,7 @@ wrapped
 	cmpi.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, -1(a1)
 	bne.w mismatch
 	subq.l #1, a1
-	bra.w plain
+	bra.w wrappedClass
 updated
 	cmpi.l #7, d1
 	bne.w mismatch
@@ -1144,7 +1144,7 @@ updated
 	cmpi.b #abi.PRVM_TOKEN_KIND_OP_PLUS, -1(a1)
 	bne.w mismatch
 	subq.l #2, a1
-	bra.w plain
+	bra.w wrappedClass
 before
 	cmpi.b #TOKEN_MINUS, (a0)+
 	bne.w mismatch
@@ -1153,7 +1153,25 @@ before
 	cmpi.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, -1(a1)
 	bne.w mismatch
 	subq.l #1, a1
-	bra.w plain
+	bra.w wrappedClass
+wrappedClass
+	tst.l package.Projection.Literal(a4)
+	beq.w plain
+	cmpi.w #1, package.Projection.Literal+2(a4)
+	bne.w mismatch
+	moveq #0, d3
+	moveq #0, d4
+	move.w package.Projection.Class(a4), d4
+	bsr.w registerName
+	beq.w promote
+	cmpi.l #STATUS_MISMATCH, d0
+	bne.w return
+	moveq #0, d4
+	move.w package.Projection.Literal(a4), d4
+	bsr.w registerName
+	bne.w return
+	bra.w promote
+
 tupleRegister
 	bsr.w tupleLeaf
 	bne.w return

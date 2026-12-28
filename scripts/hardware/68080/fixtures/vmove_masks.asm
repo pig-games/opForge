@@ -9,13 +9,13 @@ OpenLibrary = -552
 CloseLibrary = -414
 PutStr = -948
 start:
-        MOVEM.L D2-D3/A2/A6,-(SP)
-        ; Distinguish the count-register bit layouts: on the alternative
-        ; interpretation of the current contiguous five-bit field, D3
-        ; would select D17 and D16 would select D8. Give both known counts.
-        MOVEQ #2,D0
-        MOVEX.L D0,D17
-        MOVEX.L D0,D8
+        MOVEM.L D2-D6/A2/A6,-(SP)
+        ; Hardware-proven split: W2 high nibble is low register bits,
+        ; bit 11 is the high bit. An incorrect contiguous decoder would
+        ; select D6 for D3, D1 for D16, and D9 for D20.
+        MOVEX.L D16,D4
+        MOVEX.L D20,D5
+        MOVEQ #2,D6
         MOVEQ #20,D0
         MOVEX.L D0,D16
         ; COUNT=0 writes nothing, but advances both EAs by the full 16 bytes.
@@ -41,6 +41,7 @@ start:
         ; Count above 15 saturates to 16; both endpoints deliberately odd.
         LEA byte_seed,A0
         LEA full_result,A1
+        MOVEQ #2,D1
         VMOVE16C (A0)+,(A1)+,D16
         LEA byte_seed_end,A2
         CMPA.L A2,A0
@@ -50,6 +51,25 @@ start:
         BNE failed
         LEA full_result,A0
         LEA byte_seed,A1
+        BSR check16
+        ; D20 count = 2. A wrong contiguous decoder selects D9 instead.
+        LEA byte_seed,A0
+        LEA two_result,A1
+        MOVEQ #2,D0
+        MOVEX.L D0,D20
+        MOVEQ #16,D0
+        MOVEX.L D9,D3
+        MOVEX.L D0,D9
+        VMOVE16C (A0)+,(A1)+,D20
+        MOVEX.L D3,D9
+        LEA byte_seed_end,A2
+        CMPA.L A2,A0
+        BNE failed
+        LEA two_after,A2
+        CMPA.L A2,A1
+        BNE failed
+        LEA two_result,A0
+        LEA expected_two,A1
         BSR check16
         ; Byte transparency is positional, not a compacting copy.
         LEA byte_seed,A0
@@ -145,8 +165,10 @@ report:
 no_dos:
         MOVEQ #20,D2
 exit:
+        MOVEX.L D4,D16
+        MOVEX.L D5,D20
         MOVE.L D2,D0
-        MOVEM.L (SP)+,D2-D3/A2/A6
+        MOVEM.L (SP)+,D2-D6/A2/A6
         RTS
 dos_name:
         .byte "dos.library",0
@@ -166,6 +188,8 @@ word_seed:
 word_seed_end:
 expected_zero:
         .long $cccccccc,$cccccccc,$cccccccc,$cccccccc
+expected_two:
+        .long $1100cccc,$cccccccc,$cccccccc,$cccccccc
 expected_bm:
         .long $11cc22cc,$33cccccc,$cccccccc,$cccccccc
 expected_wm:
@@ -183,6 +207,12 @@ zero_after:
 full_result:
         .long $cccccccc,$cccccccc,$cccccccc,$cccccccc
 full_after:
+        .byte $5a
+        .align 2
+        .byte $a5
+two_result:
+        .long $cccccccc,$cccccccc,$cccccccc,$cccccccc
+two_after:
         .byte $5a
         .align 2
         .byte $a5

@@ -84,7 +84,8 @@ impl M68KFamilyHandler {
     ) -> Option<EncodeResult<Vec<u8>>> {
         if ctx.cpu_state_flag(state::CPU_IS_68080_KEY).unwrap_or(0) == 0
             || !parsed.has_unknown_size_suffix
-            || !mnemonic.to_ascii_uppercase().ends_with(".S+")
+            || !(mnemonic.to_ascii_uppercase().ends_with(".S+")
+                || mnemonic.to_ascii_uppercase().ends_with(".B+"))
         {
             return None;
         }

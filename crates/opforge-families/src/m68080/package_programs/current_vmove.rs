@@ -21,7 +21,8 @@ pub(super) fn semantic_programs(
         .map(|counted| {
             let mut fields = vec![field(3, 8, 2), field(4, 6, 2), field(5, 0, 3)];
             if counted {
-                fields.push(field(6, 11, 5));
+                // Silicon uses the PRM split: low four bits in W2[15:12], high bit in W2[11].
+                fields.extend([field(6, 12, 4), field(7, 11, 1)]);
             }
             Ok(SemanticProgramDescriptor {
                 owner: owner.clone(),
@@ -77,19 +78,27 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 mode,
             )
         } else {
-            let r = format!("{prefix}{slot}.class1");
-            (r.clone(), format!("{literal}0"), r, mode)
+            let r = format!("{prefix}{slot}.classes1+11");
+            let low = format!(
+                "{MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX}{}:{r}",
+                super::current_vector::VALUE_ADDRESS_LOW
+            );
+            let bank = format!(
+                "{MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX}{}:{r}",
+                super::current_vector::VALUE_ADDRESS_BANK
+            );
+            (r, bank, low, mode)
         }
     };
     let mut sources = vec![{
         let (matches, bank, low, mode) = operand(0, "register", 0, "");
         ("register", matches, bank, low, mode, String::new())
     }];
-    for memory in super::current_vector::memory_forms(0, false) {
+    for memory in super::current_vector::vector_memory_forms(0, false) {
         sources.push((
             "direct",
             memory.matches,
-            format!("{literal}0"),
+            format!("{literal}{}", u16::from(memory.banked)),
             memory.low,
             memory.mode,
             memory.extension,
@@ -98,10 +107,17 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     for form in CURRENT_VMOVE_FORMS {
         for (src_shape, src, src_bank, src_low, src_mode, extension) in &sources {
             for (dst_shape, dst_mode, dst_prefix) in modes {
-                let (_, dst_bank, dst_low, dst_mode) = operand(1, dst_shape, dst_mode, dst_prefix);
+                let (dst_match, dst_bank, dst_low, dst_mode) =
+                    operand(1, dst_shape, dst_mode, dst_prefix);
                 {
                     let count = if form.counted {
                         ",reg2.classes0+12".to_string()
+                    } else {
+                        String::new()
+                    };
+                    let count_fields = if form.counted {
+                        let count = "reg2.classes0+12";
+                        format!(",{count}{mask}15,{count}{shift}4")
                     } else {
                         String::new()
                     };
@@ -110,14 +126,16 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         if form.counted { "_register" } else { "" }
                     );
                     let second = if form.counted { COUNTED } else { FIXED };
-                    let prefix = if extension.is_empty() {
+                    let prefix = if dst_shape == "direct" {
+                        format!("{seq}match:_{sep}{src},{dst_match}{count};encode:")
+                    } else if extension.is_empty() {
                         MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX.to_string()
                     } else {
                         format!("{seq}match:_{sep}{src};encode:")
                     };
                     selectors.push(ModeSelectorDescriptor{
                         owner:owner.clone(),mnemonic:form.mnemonic.to_string(),shape_key:shape,mode_key:"semantic".into(),
-                        operand_plan:format!("{prefix}{second}{sep}{literal}{},{src_low},{literal}{},{src_bank},{dst_bank},{dst_low}{count}{extension}",form.first_word|src_mode,form.second_word|dst_mode),
+                        operand_plan:format!("{prefix}{second}{sep}{literal}{},{src_low},{literal}{},{src_bank},{dst_bank},{dst_low}{count_fields}{extension}",form.first_word|src_mode,form.second_word|dst_mode),
                         priority:0,unstable_widen:false,width_rank:0,
                     });
                 }

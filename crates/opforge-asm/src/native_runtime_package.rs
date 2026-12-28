@@ -1744,6 +1744,7 @@ fn value_triple_immediate(shape: &str, recipe: &CandidateRecipe) -> Option<u8> {
                     input,
                     Projection::IndirectRegister { operand, .. }
                         | Projection::UpdatedIndirectRegister { operand, .. }
+                        | Projection::WrappedRegisterClassChoice { operand, .. }
                         | Projection::MemberShape { operand, .. }
                         | Projection::TupleArity { operand }
                         | Projection::TupleArityThree { operand } if *operand == ea
@@ -2672,6 +2673,30 @@ fn write_projection(
             *class,
             0,
         ),
+        // A nonzero low literal word marks the alternate wrapped class; the
+        // high word carries the second class. Existing wrapped projections
+        // retain a zero literal and the same wire kind.
+        Projection::WrappedRegisterClassChoice {
+            operand,
+            first,
+            second,
+            token,
+        } => {
+            if first == second || *first == MISSING || *second == MISSING {
+                return Ok(false);
+            }
+            (
+                match *token {
+                    0 => 8,
+                    18 => 9,
+                    19 => 10,
+                    _ => return Ok(false),
+                },
+                *operand,
+                *first,
+                (i32::from(*second) << 16) | 1,
+            )
+        }
         Projection::Member { operand, qualifier } => (2, *operand, *qualifier, 0),
         Projection::MemberShape { operand, qualifier } => (19, *operand, *qualifier, 0),
         // Canonical tuple-register sources accept an optional identity product.
@@ -3231,6 +3256,22 @@ mod dictionary_role_contract_tests {
         )
         .unwrap());
         assert!(wire.is_empty());
+    }
+
+    #[test]
+    fn wrapped_register_choice_preserves_existing_wire_kind() {
+        let programs = Programs::default();
+        for (token, kind) in [(0, 8), (18, 9), (19, 10)] {
+            let projection = Projection::WrappedRegisterClassChoice {
+                operand: 1,
+                first: 1,
+                second: 11,
+                token,
+            };
+            let mut wire = Vec::new();
+            assert!(write_projection(&mut wire, &projection, &programs).unwrap());
+            assert_eq!(wire, [kind, 1, 0, 1, 0, 11, 0, 1, 255, 255, 0, 0]);
+        }
     }
 
     #[test]

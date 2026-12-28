@@ -74,7 +74,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             };
             let second = opcode | (u16::from(store) << 11);
             let first = 0x0e00 | (width << 6);
-            let reg = format!("reg{reg_slot}.classes0+4");
+            let reg = format!("reg{reg_slot}.classes0+12");
             let reg_low = format!("{reg}{mask}7");
             let reg_bank = format!("{reg}{shift}3");
             let mut add = |shape: &str,
@@ -102,7 +102,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             }
             if !memory_only && !store {
                 {
-                    let ea = format!("reg{ea_slot}.classes0+4");
+                    let ea = format!("reg{ea_slot}.classes0+12");
                     add(
                         "register_register",
                         &ea,
@@ -151,7 +151,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         ("DIVU.L", 0x4c40, 0),
         ("DIVS.L", 0x4c40, 0x0800),
     ] {
-        let reg = "reg1.classes0+4";
+        let reg = "reg1.classes0+12";
         let reg_low = format!("{reg}{mask}7");
         let reg_bank = format!("{reg}{shift}3");
         let mut add = |shape: &str,
@@ -171,7 +171,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 priority: 0, unstable_widen: false, width_rank: 0,
             });
         };
-        let ea = "reg0.classes0+4";
+        let ea = "reg0.classes0+12";
         add(
             "register_register",
             ea,
@@ -199,8 +199,8 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         ("DIVU.L", 0x4c40, 0x0400),
         ("DIVS.L", 0x4c40, 0x0c00),
     ] {
-        for high_class in [0, 4] {
-            for low_class in [0, 4] {
+        for high_class in [0, 12] {
+            for low_class in [0, 12] {
                 let high = format!("call_arg_register1.arg0.class{high_class}");
                 let low = format!("call_arg_register1.arg1.class{low_class}");
                 let guard = if high_class == low_class {
@@ -220,7 +220,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         priority: 0, unstable_widen: false, width_rank: 0,
                     });
                 };
-                let ea = "reg0.classes0+4";
+                let ea = "reg0.classes0+12";
                 add(
                     "register_direct",
                     ea,
@@ -255,7 +255,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             mnemonic: mnemonic.into(),
             shape_key: "register_direct|direct_direct|immediate_direct".into(),
             mode_key: "semantic".into(),
-            operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{sep}call_arg_register1.arg0.classes0+4,call_arg_register1.arg1.classes0+4"),
+            operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{sep}call_arg_register1.arg0.classes0+12,call_arg_register1.arg1.classes0+12"),
             priority: 100,
             unstable_widen: false,
             width_rank: 0,

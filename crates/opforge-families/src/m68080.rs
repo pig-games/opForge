@@ -23,6 +23,17 @@ const TEXTURE_COORDINATE_WORD: u16 = 0;
 // Current 128-bit vector register file (separate from scalar and FPU registers).
 pub(crate) const CURRENT_VECTOR_CLASS: u16 = 9;
 pub(crate) const CURRENT_FP_CLASS: u16 = 2;
+// Do not alias the family control-register classes USP=4 and SR=5.
+pub(crate) const CURRENT_ADDRESS_BANK_CLASS: u16 = 11;
+pub(crate) const CURRENT_DATA_BANK_CLASS: u16 = 12;
+pub(crate) fn extended_address_index(name: &str) -> Option<u8> {
+    let index = name
+        .to_ascii_uppercase()
+        .strip_prefix('A')?
+        .parse::<u8>()
+        .ok()?;
+    (8..16).contains(&index).then_some(index)
+}
 pub(crate) fn extended_fp_index(name: &str) -> Option<u8> {
     let index = name
         .to_ascii_uppercase()

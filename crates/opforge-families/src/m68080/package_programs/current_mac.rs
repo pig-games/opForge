@@ -89,7 +89,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         ("MASAC", 1, true),
         ("MSSAC", 3, true),
     ] {
-        let multiplier = "call_arg_register1.arg0.classes0+4";
+        let multiplier = "call_arg_register1.arg0.classes0+12";
         let multiplier_low = format!("{multiplier}{mask}7");
         let multiplier_bank = format!("{multiplier}{shift}3");
         let direction = format!(
@@ -133,7 +133,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     priority: 0, unstable_widen: false, width_rank: 0,
                 });
             };
-            let ea = "reg0.classes0+4";
+            let ea = "reg0.classes0+12";
             add(
                 "register",
                 ea,

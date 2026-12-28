@@ -456,7 +456,7 @@ pub(super) fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescrip
         let register = if vector {
             format!("reg{reg}.class{CURRENT_VECTOR_CLASS}")
         } else {
-            format!("reg{reg}.classes0+4")
+            format!("reg{reg}.classes0+12")
         };
         let high_count = format!("{value}{}:expr{count}", super::direct_fpu::REPEAT_HIGH);
         let low_count = format!("{value}{}:expr{count}", super::direct_fpu::REPEAT_LOW);
@@ -489,7 +489,7 @@ pub(super) fn unary_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor
         let second = format!(",{literal}{opcode},{literal}{subop},{d}{mask}15");
         {
             let a = if scalar {
-                "reg0.classes0+4".into()
+                "reg0.classes0+12".into()
             } else {
                 format!("reg0.class{CURRENT_VECTOR_CLASS}")
             };
@@ -546,7 +546,7 @@ pub(super) fn memory_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescripto
     for &(mnemonic, opcode, scalar) in crate::m68080::CURRENT_VECTOR_MEMORY_OPCODES {
         {
             let d = if scalar {
-                "reg1.classes0+4".into()
+                "reg1.classes0+12".into()
             } else {
                 format!("reg1.class{CURRENT_VECTOR_CLASS}")
             };

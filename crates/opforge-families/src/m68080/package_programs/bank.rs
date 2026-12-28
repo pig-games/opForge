@@ -74,7 +74,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     };
     let prefix = |a: &str, b: &str| format!("encode:{PARAM_BANK_PREFIX}{sep}{lit}28928,{a},{b};");
     let z = format!("{lit}0");
-    let unary_prefix = prefix(&bank(0, 4), &bank(0, 4));
+    let unary_prefix = prefix(&bank(0, 12), &bank(0, 12));
     for (name, base) in [
         ("CLR.B", 0x4200),
         ("CLR.W", 0x4240),
@@ -96,15 +96,15 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         add(
             name,
             "register",
-            &reg(0, 4),
+            &reg(0, 12),
             &format!(
                 "{unary_prefix}encode:{PARAM_FIELD_0}{sep}{lit}{base},{}",
-                low(0, 4)
+                low(0, 12)
             ),
         );
     }
-    let dest_prefix = prefix(&bank(1, 4), &bank(1, 4));
-    add("MOVEQ","immediate_register",&format!("expr0,{}",reg(1,4)),&format!("{dest_prefix}encode:{ENCODING_MOVEQ}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_NORMALIZED_INPUT}:expr0,{}",low(1,4)));
+    let dest_prefix = prefix(&bank(1, 12), &bank(1, 12));
+    add("MOVEQ","immediate_register",&format!("expr0,{}",reg(1,12)),&format!("{dest_prefix}encode:{ENCODING_MOVEQ}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_NORMALIZED_INPUT}:expr0,{}",low(1,12)));
     for (name, base, field) in [
         ("ADDIW.L", 0x06c0, 0),
         ("CMPIW.L", 0x4e00, 0),
@@ -118,16 +118,16 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         add(
             name,
             "immediate_register",
-            &format!("expr0,{}", reg(1, 4)),
+            &format!("expr0,{}", reg(1, 12)),
             &format!(
                 "{dest_prefix}encode:{program}{sep}{lit}{base},expr0,{}",
-                low(1, 4)
+                low(1, 12)
             ),
         );
     }
     for (name, move_base, alu_size) in [("B", 0x1000, 0), ("W", 0x3000, 0x40), ("L", 0x2000, 0x80)]
     {
-        for (src, dst) in [(0, 4), (4, 0), (4, 4)] {
+        for (src, dst) in [(0, 12), (12, 0), (12, 12)] {
             let guard = format!("{},{}", reg(0, src), reg(1, dst));
             let p = prefix(&bank(0, src), &bank(1, dst));
             add(
@@ -173,30 +173,30 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             add(
                 &format!("MOVE.{name}"),
                 "direct_register",
-                &format!("{from_memory},{}", reg(1, 4)),
+                &format!("{from_memory},{}", reg(1, 12)),
                 &format!(
                     "{}encode:{PARAM_FIELDS_0_9}{sep}{lit}{},{from_memory},{}",
-                    prefix(&z, &bank(1, 4)),
+                    prefix(&z, &bank(1, 12)),
                     move_base | mode,
-                    low(1, 4)
+                    low(1, 12)
                 ),
             );
             add(
                 &format!("MOVE.{name}"),
                 "register_direct",
-                &format!("{to_memory},{}", reg(0, 4)),
+                &format!("{to_memory},{}", reg(0, 12)),
                 &format!(
                     "{}encode:{PARAM_FIELDS_0_9}{sep}{lit}{},{},{to_memory}",
-                    prefix(&bank(0, 4), &z),
+                    prefix(&bank(0, 12), &z),
                     move_base | (mode << 3),
-                    low(0, 4)
+                    low(0, 12)
                 ),
             );
         }
         // BANK's third register is the XOR of the two destination identities.
-        for src in [0, 4] {
-            for dst in [0, 4] {
-                for third in [0, 4] {
+        for src in [0, 12] {
+            for dst in [0, 12] {
+                for third in [0, 12] {
                     let p = format!(
                         "encode:{THREE_BANK}{sep}{},{},{},{};",
                         bank(0, src),
@@ -227,8 +227,8 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             }
         }
     }
-    for dst in [0, 4] {
-        for third in [0, 4] {
+    for dst in [0, 12] {
+        for third in [0, 12] {
             let guard = format!("expr0,{},{}", reg(1, dst), reg(2, third));
             let p = format!(
                 "encode:{THREE_BANK}{sep}{z},{},{},{};",

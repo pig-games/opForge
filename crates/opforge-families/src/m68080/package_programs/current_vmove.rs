@@ -101,7 +101,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 let (_, dst_bank, dst_low, dst_mode) = operand(1, dst_shape, dst_mode, dst_prefix);
                 {
                     let count = if form.counted {
-                        ",reg2.classes0+4".to_string()
+                        ",reg2.classes0+12".to_string()
                     } else {
                         String::new()
                     };

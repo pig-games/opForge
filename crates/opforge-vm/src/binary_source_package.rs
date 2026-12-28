@@ -3088,7 +3088,7 @@ mod tests {
                 Projection::RegisterClassChoice {
                     operand: 1,
                     first: 0,
-                    second: 4,
+                    second: 12,
                     shift: 4,
                     mask: u16::MAX,
                 },

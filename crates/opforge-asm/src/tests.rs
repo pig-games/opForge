@@ -5203,6 +5203,51 @@ fn m68080_current_classic_bank_prefix_words() {
 }
 
 #[test]
+fn m68080_current_address_alias_and_control_register_separation() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MOVEA.L D1,A10", &[0x14, 0x41]),
+        ("    MOVEA.L D1,B2", &[0x14, 0x41]),
+        ("    MOVE.L A9,D2", &[0x14, 0x09]),
+        ("    LEA 6(A1),A10", &[0x45, 0x69, 0x00, 0x06]),
+        ("    LEA (A10),A3", &[0x47, 0xca]),
+        ("    ADDQ.L #2,A11", &[0x54, 0x0b]),
+        ("    CMP.L A10,D3", &[0xc7, 0x82]),
+        ("    MOVE SR,D0", &[0x40, 0xc0]),
+        ("    MOVE SR,D8", &[0x71, 0x05, 0x40, 0xc0]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{line} lockstep={lockstep}: {diagnostics:?}"
+            );
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        // Control register names must never masquerade as an extended data or address bank.
+        for line in [
+            "    MOVEQ #1,USP",
+            "    ADDQ.L #1,SR",
+            "    VAND (SR),V0,V1",
+            "    VLOADM (A0),USP,#1",
+            "    DATASTM USP,#0,(A0)",
+            "    MOVE.L D0,USP",
+            "    MOV3Q #7,D0",
+            "    DIVSL.L D3,D5:D6",
+        ] {
+            let (_, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(!diagnostics.is_empty(), "{line} lockstep={lockstep}");
+        }
+    }
+}
+
+#[test]
 fn m68080_current_full_indexed_words() {
     let labeled = run_passes(&[
         ".cpu 68080",

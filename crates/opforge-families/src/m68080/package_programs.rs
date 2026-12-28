@@ -259,17 +259,18 @@ const FPU_CONDITIONS: &[(&str, u32)] = &[
 ];
 
 pub const M68080_REGISTER_IDS: &[&str] = &[
-    "D8", "D9", "D10", "D11", "D12", "D13", "D14", "D15", "D16", "D17", "D18", "D19", "D20", "D21",
-    "D22", "D23", "D24", "D25", "D26", "D27", "D28", "D29", "D30", "D31", "FP8", "FP9", "FP10",
-    "FP11", "FP12", "FP13", "FP14", "FP15", "FP16", "FP17", "FP18", "FP19", "FP20", "FP21", "FP22",
-    "FP23", "FP24", "FP25", "FP26", "FP27", "FP28", "FP29", "FP30", "FP31", "V0", "V1", "V2", "V3",
-    "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V13", "V14", "V15", "V16", "V17",
-    "V18", "V19", "V20", "V21", "V22", "V23", "V24", "V25", "V26", "V27", "V28", "V29", "V30",
-    "V31", "E0", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13",
-    "E14", "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23", "B0", "B1", "B2", "B3",
-    "B4", "B5", "B6", "B7", "SFC", "DFC", "VBR", "CACR", "MSP", "ISP", "TC", "ITT0", "ITT1",
-    "DTT0", "DTT1", "MMUSR", "URP", "SRP", "PCR", "CCC", "IEP1", "IEP2", "BPC", "BPW", "DCH",
-    "DCM", "STR", "STC", "IEP3", "STH", "STB", "MWR", "ACC0", "ACC1", "FPCR", "FPSR", "FPIAR",
+    "A8", "A9", "A10", "A11", "A12", "A13", "A14", "A15", "D8", "D9", "D10", "D11", "D12", "D13",
+    "D14", "D15", "D16", "D17", "D18", "D19", "D20", "D21", "D22", "D23", "D24", "D25", "D26",
+    "D27", "D28", "D29", "D30", "D31", "FP8", "FP9", "FP10", "FP11", "FP12", "FP13", "FP14",
+    "FP15", "FP16", "FP17", "FP18", "FP19", "FP20", "FP21", "FP22", "FP23", "FP24", "FP25", "FP26",
+    "FP27", "FP28", "FP29", "FP30", "FP31", "V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8",
+    "V9", "V10", "V11", "V12", "V13", "V14", "V15", "V16", "V17", "V18", "V19", "V20", "V21",
+    "V22", "V23", "V24", "V25", "V26", "V27", "V28", "V29", "V30", "V31", "E0", "E1", "E2", "E3",
+    "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13", "E14", "E15", "E16", "E17",
+    "E18", "E19", "E20", "E21", "E22", "E23", "B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7",
+    "SFC", "DFC", "VBR", "CACR", "MSP", "ISP", "TC", "ITT0", "ITT1", "DTT0", "DTT1", "MMUSR",
+    "URP", "SRP", "PCR", "CCC", "IEP1", "IEP2", "BPC", "BPW", "DCH", "DCM", "STR", "STC", "IEP3",
+    "STH", "STB", "MWR", "ACC0", "ACC1", "FPCR", "FPSR", "FPIAR",
 ];
 
 /// Convert CPU-owned AMMX register spelling to an opaque class/index pair.
@@ -284,11 +285,12 @@ pub fn compile_register_input(register: &str) -> Option<(u16, u16)> {
     let index = suffix.parse::<u16>().ok()?;
     match prefix.to_ascii_uppercase().as_str() {
         "D" if index <= 7 => Some((0, index)),
-        "D" if index < 32 => Some((4, index)),
+        "D" if index < 32 => Some((super::CURRENT_DATA_BANK_CLASS, index)),
         "A" if index <= 7 => Some((1, index)),
+        "A" if index < 16 => Some((super::CURRENT_ADDRESS_BANK_CLASS, index - 8)),
         "V" if index < 32 => Some((super::CURRENT_VECTOR_CLASS, index)),
-        "E" if index <= 23 => Some((4, index + 8)),
-        "B" if index <= 7 => Some((5, index)),
+        "E" if index <= 23 => Some((super::CURRENT_DATA_BANK_CLASS, index + 8)),
+        "B" if index <= 7 => Some((super::CURRENT_ADDRESS_BANK_CLASS, index)),
         _ => None,
     }
 }
@@ -299,20 +301,26 @@ pub fn register_encodings() -> Vec<RegisterEncodingDescriptor> {
         .map(|index| RegisterEncodingDescriptor {
             owner: owner.clone(),
             id: format!("E{index}"),
-            class: 4,
+            class: super::CURRENT_DATA_BANK_CLASS,
             index: index + 8,
         })
         .chain((0_u16..=7).map(|index| RegisterEncodingDescriptor {
             owner: owner.clone(),
             id: format!("B{index}"),
-            class: 5,
+            class: super::CURRENT_ADDRESS_BANK_CLASS,
             index,
         }))
         .collect::<Vec<_>>();
+    encodings.extend((8_u16..16).map(|index| RegisterEncodingDescriptor {
+        owner: owner.clone(),
+        id: format!("A{index}"),
+        class: super::CURRENT_ADDRESS_BANK_CLASS,
+        index: index - 8,
+    }));
     encodings.extend((8_u16..32).map(|index| RegisterEncodingDescriptor {
         owner: owner.clone(),
         id: format!("D{index}"),
-        class: 4,
+        class: super::CURRENT_DATA_BANK_CLASS,
         index,
     }));
     encodings.extend((8_u16..32).map(|index| RegisterEncodingDescriptor {
@@ -1488,7 +1496,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         ("PACKUSWB", "register_register_direct"),
         ("C2P", "register_register|direct_register"),
     ] {
-        for class in [0, 4] {
+        for class in [0, 12] {
             let slot = if mnemonic == "BSEL" { 1 } else { 0 };
             selectors.push(ModeSelectorDescriptor {
                 owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:shape.into(),mode_key:"semantic".into(),
@@ -1550,7 +1558,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "immediate_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_PACKED_THREE_BIT_COUNT}:expr0,reg1.class5{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_PACKED_THREE_BIT_COUNT}:expr0,reg1.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7"
             ),
             priority: priority as u16,
             unstable_widen: false,
@@ -1569,7 +1577,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "immediate_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0,reg1.class5"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0,reg1.class11"
             ),
             priority: 0,
             unstable_widen: false,
@@ -1583,7 +1591,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_CMP_B_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class5,reg1.class0"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_CMP_B_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class11,reg1.class0"
             ),
             priority: 0,
             unstable_widen: false,
@@ -1591,7 +1599,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         });
     }
     for mnemonic in ["MOVE.B", "MOVE.W"] {
-        for inputs in ["reg0.class5,reg1.class0", "reg0.class0,reg1.class5"] {
+        for inputs in ["reg0.class11,reg1.class0", "reg0.class0,reg1.class11"] {
             selectors.push(ModeSelectorDescriptor {
                 owner: owner.clone(),
                 mnemonic: mnemonic.to_string(),
@@ -1613,7 +1621,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class0,reg0.class5{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class0,reg0.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7",
                 0xc180_u32
             ),
             priority: 0,
@@ -1626,7 +1634,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class0,reg0.class5{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class0,reg0.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7",
                 0x1008_u32
             ),
             priority: 0,
@@ -1639,7 +1647,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class5{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7,reg0.class0",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7,reg0.class0",
                 0x1040_u32
             ),
             priority: 1,
@@ -1652,7 +1660,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class5{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7,reg0.class0",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7,reg0.class0",
                 0x1040_u32
             ),
             priority: 0,
@@ -1665,7 +1673,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVE_B_TO_B}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class5,reg1.class5"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVE_B_TO_B}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class11,reg1.class11"
             ),
             priority: 100,
             unstable_widen: false,
@@ -1677,7 +1685,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVEA_B_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class0,reg1.class5"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVEA_B_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class0,reg1.class11"
             ),
             priority: 0,
             unstable_widen: false,
@@ -1689,7 +1697,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVEA_B_TO_B}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class5,reg1.class5"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVEA_B_TO_B}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class11,reg1.class11"
             ),
             priority: 100,
             unstable_widen: false,
@@ -1701,7 +1709,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "direct_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2;encode:{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class1,reg1.class5;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2;encode:{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class1,reg1.class11;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0",
                 0x4168_u32
             ),
             priority: 0,
@@ -1714,7 +1722,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "direct_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class5,reg1.class1",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class11,reg1.class1",
                 0x41c8_u32
             ),
             priority: 1,
@@ -1727,7 +1735,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "direct_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_LEA_B_TO_B}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class5,reg1.class5"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_LEA_B_TO_B}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class11,reg1.class11"
             ),
             priority: 100,
             unstable_widen: false,
@@ -1914,8 +1922,8 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     ] {
         for (ea_operand, pair_operand, direction) in [(0, 1, 0), (1, 0, MOVE2_STORE_BIT)] {
             for ea in current_vector::memory_forms(ea_operand, direction != 0) {
-                for (left_classes, left_address) in [("classes0+4", false), ("class1", true)] {
-                    for (right_classes, right_address) in [("classes0+4", false), ("class1", true)]
+                for (left_classes, left_address) in [("classes0+12", false), ("class1", true)] {
+                    for (right_classes, right_address) in [("classes0+12", false), ("class1", true)]
                     {
                         let left = format!(
                             "{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg0.{left_classes}"
@@ -2069,11 +2077,11 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         let value = MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX;
         let high = direct_fpu::REPEAT_HIGH;
         let low = direct_fpu::REPEAT_LOW;
-        for stride_class in [0, 4] {
+        for stride_class in [0, 12] {
             let stride = format!("{tuple}/t2/r/r{stride_class}");
             let stride_high = format!("{value}{high}:{stride}");
             let stride_low = format!("{value}{low}:{stride}");
-            for register_class in [0, 4] {
+            for register_class in [0, 12] {
                 let register = format!("reg{register_operand}.class{register_class}");
                 let reg_high =
                     format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
@@ -2191,7 +2199,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class5,reg1.class4;encode:{PARAM_BANK_PREFIX}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3,reg1.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class5,reg1.class12;encode:{PARAM_BANK_PREFIX}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class12{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3,reg1.class12{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class12{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7",
                 0x7100_u32, 0x40c0_u32
             ),
             priority: 0,
@@ -2204,7 +2212,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVE_SR_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class5,reg1.class4"
+                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVE_SR_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class5,reg1.class12"
             ),
             priority: 0,
             unstable_widen: false,
@@ -2280,7 +2288,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class4;encode:{PARAM_BANK_PREFIX}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3,reg0.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},reg0.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class12;encode:{PARAM_BANK_PREFIX}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class12{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3,reg0.class12{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},reg0.class12{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7",
                 0x7100_u32
             ),
             priority: 1,
@@ -2292,27 +2300,27 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     for (priority, (left_class, right_class)) in [
         (0_u16, 0_u16),
         (0, 1),
-        (0, 4),
+        (0, 12),
         (1, 0),
         (1, 1),
-        (1, 4),
-        (4, 0),
-        (4, 1),
-        (4, 4),
+        (1, 12),
+        (12, 0),
+        (12, 1),
+        (12, 12),
     ]
     .into_iter()
     .enumerate()
     {
         let source = |operand: usize, class: u16| {
-            if class == 4 {
-                format!("reg{operand}.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7")
+            if class == 12 {
+                format!("reg{operand}.class12{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7")
             } else {
                 format!("reg{operand}.class{class}")
             }
         };
         let bank = |operand: usize, class: u16| {
-            if class == 4 {
-                format!("reg{operand}.class4{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3")
+            if class == 12 {
+                format!("reg{operand}.class12{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}3")
             } else {
                 format!("{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0")
             }
@@ -2321,7 +2329,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         let right = source(2, right_class);
         let left_bank = bank(1, left_class);
         let right_bank = bank(2, right_class);
-        let prefix = if left_class == 4 || right_class == 4 {
+        let prefix = if left_class == 12 || right_class == 12 {
             format!(
                 "encode:{PARAM_BANK_PREFIX}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{left_bank},{right_bank};",
                 0x7100_u32

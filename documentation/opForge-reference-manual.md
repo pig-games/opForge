@@ -4198,15 +4198,21 @@ For example, `MULU.L D17,D31:D19` emits `4C 01 36 9F`.
 The current 68080 provides `VMOVE8` and `VMOVE16`, and the 16-byte
 masked variants `VMOVE16.BM`, `VMOVE16.WM`, `VMOVE16C`,
 `VMOVE16C.BM`, and `VMOVE16C.WM`. Use source, destination, and (for
-counted forms) the final D0–D31 count register. Sources may be V registers, ordinary indirect, postincrement or
-predecrement memory, displacement, scaled brief or full-extension indexed,
-PC-relative or explicit absolute addresses. Destinations are V registers, `(An)`,
-`(An)+`, or `-(An)`. Memory-indirect and 128-bit immediate operands
-are not accepted. Mask suffixes skip zero bytes or transparent
-`$F81F` words; count limits write enables, not normal EA updates. A count
-of zero writes nothing, and counts of 16 or more are clamped to 16 bytes.
-On Core 13020, prefer a displacement or a precomputed address. The tested
-scale-4 indexed VMOVE16 reads differed from the equivalent displacement.
+counted forms) the final D0–D31 count register. Apollo's VMOVE8/16
+reference lists V registers, `(An)`, `(An)+`, `-(An)`, `d16(An)` and
+absolute long sources. The assembler also accepts brief and full-extension
+indexed, PC-relative and explicit absolute short sources. Destinations
+are V registers, `(An)`, `(An)+`, or `-(An)`. Memory-indirect and 128-bit
+immediate operands are not accepted. Mask suffixes skip zero bytes or
+transparent `$F81F` words. The count limits write enables and leaves
+normal EA updates intact. A count of zero writes nothing, and counts of
+16 or more are clamped to 16 bytes.
+
+On Core 13020, direct brief indexed VMOVE16 reads returned unexpected
+data at scales 1, 2, 4 and 8. Use a displacement or compute the address
+first. With A2 available as scratch, `LEA 0(A0,D3.W*4),A2` followed by
+`VMOVE16 (A2),(A1)` copied the expected bytes. The same sequence with
+`D3.L*4` also worked.
 Use low address registers for postincrement. The tested A8/A9 pair
 accessed and updated A0/A1 instead.
 

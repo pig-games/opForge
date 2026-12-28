@@ -57,3 +57,9 @@ See the [matrix](../core13020.md) for all observations.
 | raw_tex | 48 | D1/D17/D5/D21 seeds, four samples at X=3, one at X=4, D1 and D17 at X=5, then one at X=6 |
 | raw_rex | 288 | Same four seed longs, followed by two guarded buffers as in rex_controls. Verify raw_tex and bounds first. |
 | raw_fraction | 52 | Guard, five binary64 stores from immediate loads and arithmetic, guard and total pointer advance. The comments describe the literal operands. The instructions use raw words. |
+| raw_vmove_index | 448 | Eight rows of 14 longs. CCR, D0.W, D2, D6, A2 and A0 relative to source, A1 relative to target, D3, guard, 16-byte target, guard. D0.W depends on relocation. |
+| raw_vmove_sweep | 440 | Eleven rows of 10 longs. CCR, D3, A0 relative to source, A1 relative to its row target, guard, 16-byte target, guard. |
+
+The two VMOVE16 controls use literal words. See the [row order and results](../core13020.md#indexed-vmove16).
+Mode 110 returned data outside the expected source pattern. Keep these cases
+isolated and avoid relying on an indexed source for production copies.

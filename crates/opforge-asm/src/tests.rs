@@ -5076,6 +5076,12 @@ fn m68080_current_vector_pair_mask_splat_words() {
         ("    MERGEW V31,V2,V0", &[0xff, 0x0f, 0x20, 0x23]),
         ("    MERGEL V0,V2,V4", &[0xfe, 0x00, 0x24, 0x24]),
         ("    STOREMASK V3,D17,(A2)", &[0xfe, 0x52, 0x31, 0x04]),
+        ("    STOREMASK V17,D3,(A1)+", &[0xfe, 0x99, 0x13, 0x04]),
+        ("    UNPACKBUSW (A0),V0,V30", &[0xfe, 0x50, 0x0e, 0x21]),
+        ("    MERGEB (A0),V17,V30", &[0xfe, 0xd0, 0x1e, 0x22]),
+        ("    MERGEW (A0),V17,V30", &[0xfe, 0xd0, 0x1e, 0x23]),
+        ("    MERGEL (A0),V17,V30", &[0xfe, 0xd0, 0x1e, 0x24]),
+        ("    PACKUSWB V17,V30,(A0)+", &[0xfe, 0xd8, 0x1e, 0x06]),
         ("    PACKUSWB V16,V31,(A2)+", &[0xfe, 0xda, 0x0f, 0x06]),
         ("    PACKPIX V31,V0,-(A0)", &[0xfe, 0xa0, 0xf0, 0x07]),
         ("    SPLATB D17,V31", &[0xff, 0x41, 0x4f, 0x01]),
@@ -5122,6 +5128,9 @@ fn m68080_current_vmove_words() {
         ("    VMOVE16.BM V8,(A2)", &[0x0e, 0xc0, 0xc5, 0x12]),
         ("    VMOVE16.WM -(A3),V31", &[0x0e, 0xe3, 0xd4, 0xc7]),
         ("    VMOVE16C (A6),(A7),D3", &[0x04, 0xd6, 0x1c, 0x17]),
+        ("    VMOVE16C (A0)+,(A1)+,D3", &[0x04, 0xd8, 0x1c, 0x19]),
+        ("    VMOVE16C.BM (A0)+,(A1)+,D3", &[0x0a, 0xd8, 0x1c, 0x19]),
+        ("    VMOVE16C.WM (A0)+,(A1)+,D3", &[0x0c, 0xd8, 0x1c, 0x19]),
         ("    VMOVE16C.BM V16,V31,D31", &[0x0a, 0xc0, 0xfe, 0xc7]),
         ("    VMOVE16C.WM (A0)+,V8,D8", &[0x0c, 0xd8, 0x44, 0x40]),
     ];
@@ -5250,6 +5259,8 @@ fn m68080_current_behavioral_probes_build_hunk() {
         "texture_banked",
         "clear_blocks",
         "mac_accumulators",
+        "vmove_masks",
+        "vector_pair_lanes",
     ] {
         let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));
         let content = fs::read_to_string(&source).expect("behavioral source");

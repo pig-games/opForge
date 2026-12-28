@@ -1,8 +1,8 @@
 # Current 68080 hardware behavioral probes
 
 These are **execution tests**, not opcode or emulator qualification. The expected
-values are independently chosen IEEE-754 bit patterns, not results from an
-assembler, an emulator, or the new CPU instructions themselves.
+values are independently chosen integer, vector, or IEEE-754 bit patterns, not
+results from an assembler, an emulator, or the new CPU instructions themselves.
 
 Target under qualification: the exact UniCorn revision 12991 image and matching
 ApolloOS configuration. Run only on a confirmed target, in an isolated CLI
@@ -20,6 +20,14 @@ result, launch, or timeout as a hardware pass.
 | `texture_banked` | Independent stride and data register banks, byte access at offset 17 rather than 35, adjacent canaries |
 | `clear_blocks` | Unaligned CLR8/CLR16, 8/16-byte postincrement, preserved CCR and surrounding canaries |
 | `mac_accumulators` | MAAC/MAAAC and MSAC/MSSAC equal-target equivalence, MASAC independent targets and read-clears |
+| `vmove_masks` | COUNT=0 and saturation at 16, distinct low/high count register selectors, unaligned accesses, full postincrement, preserved CCR, byte/word transparency, independent MSB-first store mask and canaries |
+| `vector_pair_lanes` | MERGEB/W/L interleave B before EA, V30:V31 output, UNPACKBUSW unsigned widening, PACKUSWB signed-word saturation and D-before-B byte order |
+
+The VMOVE16C probe deliberately uses distinct D3/D17 and D16/D8 counts.
+The current decoder labels a five-bit count-register field, whereas a
+generated PRM description places the high register bit below the low four.
+The D0-only example cannot distinguish these interpretations; this probe
+can, and the encoding remains subject to real-core validation.
 
 Assemble each fixture with the exact candidate opForge, then transfer the resulting
 Hunk executable to a unique scratch directory. All fixtures declare their own

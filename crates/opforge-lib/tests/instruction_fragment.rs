@@ -106,6 +106,45 @@ fn external_long_immediate_is_an_explicit_host_fixup() {
 }
 
 #[test]
+fn symbolic_memory_and_address_registers_have_one_absolute_long_field() {
+    use libopforge::asm::{encode_68080_fragment, FragmentFixup};
+    for (source, opcode, addend) in [
+        ("move.l _Table,d0", [0x20, 0x39], 0),
+        ("move.l 4+_Table,d7", [0x2e, 0x39], 4),
+        ("move.l d1,_Table-4", [0x23, 0xc1], 0xffff_fffc),
+        ("move.l d7,4+_Table", [0x23, 0xc7], 4),
+        ("movea.l #_Table,a1", [0x22, 0x7c], 0),
+        ("move.l #_Table+4,a2", [0x24, 0x7c], 4),
+        ("movea.l _Table,a3", [0x26, 0x79], 0),
+        ("move.l _Table,a4", [0x28, 0x79], 0),
+        ("lea _Table,a5", [0x4b, 0xf9], 0),
+        ("lea.l _Table,a6", [0x4d, 0xf9], 0),
+        ("lea 4+_Table,a0", [0x41, 0xf9], 4),
+    ] {
+        let fragment = encode_68080_fragment(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        assert_eq!(
+            fragment.bytes,
+            [opcode[0], opcode[1], 0, 0, 0, 0],
+            "{source}"
+        );
+        assert_eq!(
+            fragment.fixup,
+            Some(FragmentFixup::Absolute32Be {
+                offset: 2,
+                symbol: "_Table".into(),
+                addend,
+            }),
+            "{source}"
+        );
+        assert_eq!(
+            encode_68080_instruction(source).unwrap_err().requirement,
+            FragmentRequirement::UnresolvedSymbol,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
     use libopforge::asm::encode_68080_fragment;
     for source in [
@@ -127,14 +166,26 @@ fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
         "move.l #-foo+1,d0",
         "move.l #foo+4-4,d0",
         "move.l #foo+$,d0",
-        "move.l #foo+4,a0",
+        "move.l #foo+4,pc",
         "move.l #d1+4,d0",
         "move.l #foo-bar,d0",
         "move.l #foo.w,d0",
-        "move.l #foo,a0",
+        "move.l #foo,foo",
         "move.w #foo,d0",
         "move.l #d1,d0",
-        "move.l foo,d0",
+        "move.w foo,d0",
+        "move.l foo,bar",
+        "move.l foo,(a0)",
+        "move.l d0,#foo",
+        "move.l d0,foo+bar",
+        "move.l d0,4-foo",
+        "move.l 1234,d0",
+        "movea.l foo,d0",
+        "movea.w foo,a0",
+        "lea #foo,a0",
+        "lea foo,d0",
+        "lea foo(pc),a0",
+        "lea 42,a0",
         "move.l #0,d0",
         "move.l #foo,(a0)",
         "bra foo",

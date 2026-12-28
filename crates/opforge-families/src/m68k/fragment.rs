@@ -44,21 +44,48 @@ fn immediate(expr: &Expr) -> bool {
     }
 }
 
-/// A symbolic long immediate has a fixed extension field. Accept one literal
-/// addend, including GCC's constant-first spelling, but never a second symbol.
-pub fn external_immediate<'a>(
+#[derive(Clone, Copy)]
+pub struct ExternalOperand<'a> {
+    pub mnemonic: &'static str,
+    pub name: &'a str,
+    pub span: Span,
+    pub addend: i32,
+}
+
+/// Select only forms with one absolute long extension. Resolve the MOVE
+/// and LEA spelling aliases here, before asking the package to encode them.
+pub fn external_operand<'a>(
     mnemonic: &str,
     operands: &'a [Expr],
-) -> Result<Option<(&'a str, Span, i32)>, Span> {
-    let [Expr::Immediate(value, _), dst] = operands else {
+) -> Result<Option<ExternalOperand<'a>>, Span> {
+    let [src, dst] = operands else {
         return Ok(None);
     };
-    if !mnemonic.eq_ignore_ascii_case("move.l") || !register(dst, b'D') {
-        return Ok(None);
+    let (mnemonic, value) = match mnemonic.to_ascii_uppercase().as_str() {
+        "MOVE.L" if register(dst, b'D') => ("MOVE.L", source_value(src)),
+        "MOVE.L" if register(src, b'D') => ("MOVE.L", dst),
+        "MOVEA.L" | "MOVE.L" if register(dst, b'A') => ("MOVEA.L", source_value(src)),
+        "LEA" | "LEA.L" if register(dst, b'A') => ("LEA", src),
+        _ => return Ok(None),
+    };
+    external_expression(mnemonic, value)
+}
+
+fn source_value(src: &Expr) -> &Expr {
+    match src {
+        Expr::Immediate(value, _) => value,
+        _ => src,
     }
+}
+
+/// Accept one literal addend, including GCC's constant-first spelling.
+fn external_expression<'a>(
+    mnemonic: &'static str,
+    value: &'a Expr,
+) -> Result<Option<ExternalOperand<'a>>, Span> {
     let (symbol, offset) = if let Expr::Binary {
         op, left, right, ..
-    } = value.as_ref()
+    } = value
     {
         match (op, left.as_ref(), right.as_ref()) {
             (BinaryOp::Add, name, n @ Expr::Number(..))
@@ -76,7 +103,7 @@ pub fn external_immediate<'a>(
             _ => return Ok(None),
         }
     } else {
-        (value.as_ref(), None)
+        (value, None)
     };
     let Expr::Identifier(name, span) = symbol else {
         return Ok(None);
@@ -98,7 +125,12 @@ pub fn external_immediate<'a>(
         }
         _ => return Ok(None),
     };
-    Ok(Some((name, *span, addend)))
+    Ok(Some(ExternalOperand {
+        mnemonic,
+        name,
+        span: *span,
+        addend,
+    }))
 }
 
 pub fn validate(mnemonic: &str, operands: &[Expr]) -> Result<(), (Rejection, Option<Span>)> {

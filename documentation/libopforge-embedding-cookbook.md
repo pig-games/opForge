@@ -80,9 +80,10 @@ If your tool also exposes line-level editing features, pair this with `libopforg
 
 For an assembler that owns layout, use the [single-instruction
 API](libopforge-c-api.md#single-68080-instructions) to obtain the exact
-bytes of a self-contained 68080 instruction. For `move.l #name,Dn` or
-a symbol with a byte offset such as `move.l #4+_Table,d0`, use
-the [symbolic fragment API](libopforge-c-api.md#symbolic-long-immediate)
+bytes of a self-contained 68080 instruction. Use `move.l 4+_Table,d0`
+to read the second longword, `move.l d0,8+_Table` to write the third,
+and `lea 4+_Table,a0` or `movea.l #4+_Table,a0` to obtain the second
+element's address. Call the [symbolic fragment API](libopforge-c-api.md#symbolic-absolute-operands)
 and record the absolute 32-bit fixup and its signed addend in the host
 assembler. Leave the placeholder zero until the host applies the fixup.
 

@@ -334,9 +334,12 @@ typedef struct opforge_fragment_view {
     uint32_t state;
 } opforge_fragment_view;
 
-/* Opt in to one symbolic MOVE.L #name,Dn. The immediate can also be
- * #name+N, #name-N, #N+name or #-N+name for a single numeric literal N
- * and a signed 32-bit byte offset. Same input and ownership rules
+/* Opt in to one symbolic ABS32 operand X, where X is name, name+N,
+ * name-N, N+name or -N+name with a single literal and signed 32-bit
+ * byte offset. Supported forms are MOVE.L #X,Dn, MOVE.L X,Dn,
+ * MOVE.L Dn,X, MOVEA.L #X,An, MOVEA.L X,An and LEA X,An.
+ * MOVE.L to An and LEA.L are aliases. X always uses a full 32-bit
+ * field, even for a nearby local symbol. Same input and ownership rules
  * as opforge_asm_encode_68080_instruction, which still rejects symbols.
  * On success inspect the fragment state before using its bytes. */
 opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t len);

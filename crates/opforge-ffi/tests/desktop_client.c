@@ -26,7 +26,7 @@ static int check_fragment(const char *text, size_t len, uint32_t state) {
     return ok;
 }
 
-static int check_fixup(const char *source, uint32_t addend) {
+static int check_fixup(const char *source, uint16_t opcode, uint32_t addend) {
     char text[257];
     size_t len = strlen(source);
     if (len >= sizeof text) return 0;
@@ -38,7 +38,8 @@ static int check_fixup(const char *source, uint32_t addend) {
     memset(text, 0, sizeof text);
     ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
         && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == 6
-        && view.data && !memcmp(view.data, "\x20\x3c\0\0\0\0", 6)
+        && view.data && view.data[0] == opcode >> 8 && view.data[1] == (opcode & 0xff)
+        && !memcmp(view.data + 2, "\0\0\0\0", 4)
         && field.kind == OPFORGE_FIXUP_ABS32_BE && field.offset == 2 && field.addend == addend
         && field.symbol && !strcmp(field.symbol, "_External");
     opforge_asm_report_free(r);
@@ -53,11 +54,16 @@ static int check_symbolic_fragment(void) {
     int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
         && !view.data && !view.len && !field.symbol && field.kind == OPFORGE_FIXUP_NONE;
     opforge_asm_report_free(r);
-    return ok && check_fixup("move.l #_External,d0", 0)
-        && check_fixup("move.l #_External+4,d0", 4)
-        && check_fixup("move.l #4+_External,d0", 4)
-        && check_fixup("move.l #_External-4,d0", 0xfffffffcU)
-        && check_fixup("move.l #-4+_External,d0", 0xfffffffcU);
+    return ok && check_fixup("move.l #_External,d0", 0x203c, 0)
+        && check_fixup("move.l #_External+4,d0", 0x203c, 4)
+        && check_fixup("move.l #4+_External,d0", 0x203c, 4)
+        && check_fixup("move.l #_External-4,d0", 0x203c, 0xfffffffcU)
+        && check_fixup("move.l #-4+_External,d0", 0x203c, 0xfffffffcU)
+        && check_fixup("move.l 4+_External,d0", 0x2039, 4)
+        && check_fixup("move.l d1,_External-4", 0x23c1, 0xfffffffcU)
+        && check_fixup("movea.l #_External,a1", 0x227c, 0)
+        && check_fixup("movea.l _External,a1", 0x2279, 0)
+        && check_fixup("lea _External+4,a1", 0x43f9, 4);
 }
 
 int main(int argc, char **argv) {

@@ -2,7 +2,7 @@
 //! Origin-free encoding of one instruction. No module, directives, I/O or layout.
 
 use super::*;
-use families::m68k::fragment::{external_immediate, validate, Rejection};
+use families::m68k::fragment::{external_operand, validate, Rejection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FragmentRequirement {
@@ -42,7 +42,8 @@ pub enum FragmentFixup {
     },
 }
 
-/// Like encode_68080_instruction, but allow one symbolic MOVE.L immediate.
+/// Like encode_68080_instruction, but allow one symbolic absolute long
+/// operand in MOVE.L, MOVEA.L or LEA.
 /// A host must apply or record the returned fixup before using the bytes.
 pub fn encode_68080_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
     encode_fragment(source, true)
@@ -149,26 +150,26 @@ fn encode(
         .as_deref()
         .filter(|_| stmt.label.is_none())
         .ok_or_else(|| error(Need::None, "expected an instruction without a label", None))?;
-    let external = allow_fixup
-        .then(|| external_immediate(mnemonic, &stmt.operands))
-        .transpose()
-        .map_err(|span| {
+    let external = if allow_fixup {
+        external_operand(mnemonic, &stmt.operands).map_err(|span| {
             error(
                 Need::None,
                 "expected a signed 32-bit relocation addend",
                 Some(span),
             )
         })?
-        .flatten();
-    if let Some((name, span, _)) = external {
+    } else {
+        None
+    };
+    if let Some(operand) = external {
         // Use the same external binding as XREF, so the package and VM
         // supply the bytes, field location and symbol provenance together.
-        line.bind_external_symbol(name.to_owned(), name, span)
+        line.bind_external_symbol(operand.name.to_owned(), operand.name, operand.span)
             .map_err(|_| {
                 error(
                     Need::UnresolvedSymbol,
                     "cannot bind external symbol",
-                    Some(span),
+                    Some(operand.span),
                 )
             })?;
     } else {
@@ -193,7 +194,7 @@ fn encode(
         .encode_source_instruction_from_exprs_with_effects(
             line.cpu.as_str(),
             None,
-            mnemonic,
+            external.map_or(mnemonic, |operand| operand.mnemonic),
             &stmt.operands,
             line,
         )
@@ -220,12 +221,14 @@ fn encode(
     }
     let fixup = match (external, effects.output_fixups.as_slice()) {
         (None, []) => None,
-        (Some((symbol, _, addend)), [field])
+        (Some(operand), [field])
             if field.kind == vm::fixup_vm::PortableOutputFixupKind::Absolute
                 && field.width == 4
                 && field.endian == EncodingEndian::Big
-                && field.encoded_addend == addend as u32
-                && vm::output_model::external_relocation_symbol(&field.target) == Some(symbol)
+                && field.offset == 2
+                && field.encoded_addend == operand.addend as u32
+                && vm::output_model::external_relocation_symbol(&field.target)
+                    == Some(operand.name)
                 && bytes.get(field.offset as usize..)
                     == Some(&field.encoded_addend.to_be_bytes()) =>
         {
@@ -234,7 +237,7 @@ fn encode(
             bytes[field.offset as usize..].fill(0);
             Some(FragmentFixup::Absolute32Be {
                 offset: field.offset,
-                symbol: symbol.to_owned(),
+                symbol: operand.name.to_owned(),
                 addend: field.encoded_addend,
             })
         }

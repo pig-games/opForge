@@ -91,14 +91,31 @@ bytes are available. The [Rust tests](../crates/opforge-lib/tests/instruction_fr
 and [C and C++ client](../crates/opforge-ffi/tests/desktop_client.c) exercise
 these contracts.
 
-### Symbolic long immediate
+### Symbolic absolute operands
 
 Use `libopforge::asm::encode_68080_fragment` or
 `opforge_asm_encode_68080_fragment` when the host can record a fixup.
-These accept the self-contained forms above plus `move.l #name,Dn` for
-D0–D7. Use a single case-sensitive ASCII symbol matching
+These accept the self-contained forms above and the following instructions.
+Here `X` denotes a symbolic address. Use D0–D7 or A0–A7 as indicated.
+
+| Instruction | Effect |
+|---|---|
+| `move.l #X,Dn` | Load the address into a data register |
+| `move.l X,Dn` | Read a longword at X |
+| `move.l Dn,X` | Write a longword at X |
+| `movea.l #X,An` or `lea X,An` | Load the address into an address register |
+| `movea.l X,An` | Read a longword at X into an address register |
+
+`move.l` with an address register destination and `lea.l` are aliases
+for the corresponding forms above. Each instruction occupies six bytes
+with a single ABS32 field at offset 2, even for a nearby local symbol.
+The host owns symbol resolution and relocation. To compare with ordinary
+Apollo GAS, force absolute-long memory reads with a `.l` operand suffix
+in the GAS reference to prevent PC-relative shortening.
+
+Use a single case-sensitive ASCII symbol matching
 `[A-Za-z_][A-Za-z0-9_]*` and avoid register names. One literal byte offset
-is allowed as `#name+N`, `#name-N`, `#N+name` or `#-N+name`. The resulting
+is allowed as `name+N`, `name-N`, `N+name` or `-N+name`. The resulting
 addend must fit in the signed 32-bit range (−2147483648 to 2147483647).
 For example, Apollo GCC emits `#4+_Table` for `&Table[1]` when each
 element is four bytes. Symbol differences, chained arithmetic, PC-relative
@@ -148,7 +165,7 @@ and `-O2`, the scalar and combined probes stored 32 and returned 33. The
 combined probes also executed `PADD.B D0,D1,D2` and verified independent
 byte wraparound in the low 32 bits.
 
-Two additional probes exercised the [symbolic long immediate](#symbolic-long-immediate)
+Two additional probes exercised the [symbolic long immediate](#symbolic-absolute-operands)
 at `-O0` and `-O2`. GAS recorded a 32-bit absolute relocation for
 `_External`, defined in a separate C translation unit. On the A6000,
 both probes confirmed that the relocated pointer equaled `&External`
@@ -165,7 +182,7 @@ exercise the instruction fragment API separately from the desktop
 On 2026-12-28, the Apollo GCC C probes built with opForge `23db2e73` and
 binutils `b0654a82` passed at `-O0` and `-O2` in FS-UAE and on a physical
 A6000. GCC supplied `#4+_Table` and `#-4+_Table` to the [symbolic fragment
-API](#symbolic-long-immediate) through GAS. The probes checked that the
+API](#symbolic-absolute-operands) through GAS. The probes checked that the
 first address equaled `&Table[1]` and that adding four to the second
 recovered the array base. All four runs exited with code 0 and wrote
 `24 68 AC E0 13 57 9B DF` to `output.bin`.
@@ -174,6 +191,19 @@ FS-UAE emulated a 68040 with a 68040 caller linked to the 68080 probe
 object. On the A6000, both C files and the link targeted the 68080.
 See “Signed addend results” in the companion `gas/README.opforge` for
 the relocation values, AmigaCtl job IDs and verification details.
+
+### Symbolic memory verification
+
+On 2026-12-28 the companion binutils C probes `memory.c` and
+`memory-main.c` passed at `-O0` and `-O2`. The debug objects and linked
+executables matched ordinary Apollo GAS byte for byte with fixed-width
+operands. The probes checked pointer loads, address calculations and a
+store that preserved both neighboring values. All four runs exited with
+code 0 and wrote `11 22 33 44 55 66 77 88 AA 99 88 77`.
+
+FS-UAE used the 68080 probe object with a 68040 caller and link.
+The physical A6000 ran fully 68080 builds. See “Symbolic memory results”
+in the companion `gas/README.opforge` for the AmigaCtl job IDs.
 
 ## Feature-parity checklist
 
@@ -185,7 +215,7 @@ while Rust retains ownership of assembler semantics.
 
 | Host operation | Baseline C | Desktop C v1 |
 |---|---|---|
-| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including one symbolic long immediate |
+| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including one ABS32 operand in MOVE.L, MOVEA.L or LEA |
 | One-shot assembly, checks, reusable sessions | Full | Full, one grouped request |
 | CPU, package path, VM/Rust/lockstep, iteration and macro limits, debug and tabs | Full | Full |
 | Defines, include/module roots, output base | Full | Full |

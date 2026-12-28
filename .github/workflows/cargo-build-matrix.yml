@@ -16,7 +16,7 @@ jobs:
         include:
           - os: ubuntu-latest
             ffi_lib: libopforge.so
-          - os: macos-latest
+          - os: macos-26-intel
             ffi_lib: libopforge.dylib
           - os: windows-latest
             ffi_lib: opforge.dll

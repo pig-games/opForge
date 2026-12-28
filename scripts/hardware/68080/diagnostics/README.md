@@ -128,3 +128,22 @@ Check the full branch span and all source addresses before execution.
 * `vector_pc_forward` (64 bytes) records VAND and VLOADM at $01–$10,
   SPLATL with four copies of $01020304, then D2 and A2 after DATALDM
   and ADDRLDM, each expected to contain $01020304.
+
+## Upper address mode controls
+
+Both arrays have $A5 and $5A guard longs. See the [results and exact
+inputs](../core13020.md#upper-address-mode-comparison).
+
+* `raw_ea_modes` (2088 bytes) has 20 rows of 104 bytes. The groups are
+  VMOVE16, VMOVE8, FLOAD.D/FSTORE.D and VLOADM/VSTOREM. Each starts
+  with lower indirect, then upper indirect, postincrement, predecrement
+  and displaced source. Six longs record initial A10−A2 and A11−A3,
+  then signed changes to A2, A3, A10 and A11. Five 16-byte blocks
+  follow in guard, lower, guard, upper, guard order, initialized to $CC.
+* `raw_fp_modes` (1028 bytes) has 15 rows of 68 bytes. Groups are .L,
+  .S, .D, FADD.D with zero, and repeat 1 double transfers. Each uses
+  low EA/low FP, high EA/low FP and high EA/high FP in order. The first
+  four longs are A2 advance, final A3 relative to row start, A10 advance,
+  and final A11 relative to row start. The lower and upper 16-byte
+  destinations begin at row offsets 28 and 48. Subtract these offsets
+  for the store advances. Bytes 16–27, 44–47 and 64–67 are guards.

@@ -4213,8 +4213,10 @@ data at scales 1, 2, 4 and 8. Use a displacement or compute the address
 first. With A2 available as scratch, `LEA 0(A0,D3.W*4),A2` followed by
 `VMOVE16 (A2),(A1)` copied the expected bytes. The same sequence with
 `D3.L*4` also worked.
-Use low address registers for postincrement. The tested A8/A9 pair
-accessed and updated A0/A1 instead.
+Use A0–A7 for VMOVE memory operands on this core. VMOVE8 and VMOVE16
+with A10/A11 encoded used A2/A3 for indirect, postincrement,
+predecrement and displaced-source tests. The assembler preserves the
+requested bank. VLOADM and VSTOREM used A10/A11 in the same tests.
 
 ```asm
 .cpu 68080
@@ -4333,9 +4335,14 @@ bytes. Current scalar EA encoding accepts ordinary address modes and
 D0–D7 for `.L` or `.S`. Upper address registers A8–A15 (B0–B7)
 can be encoded for indirect, postincrement, predecrement and signed
 16-bit displacement memory operands; multiple-register transfers
-accept upper indirect and update modes. On Core 13020 use A0–A7 for
-postincrement. Tests of `FLOAD.D (A8)+,FP17` and `FSTORE.D FP17,(A9)+`
-accessed and advanced A0 and A1. Use `FSTORERZ.L` for signed and `FSTOREURZ.L` for unsigned
+accept upper indirect and update modes. Use A0–A7 for FPU memory operands
+on Core 13020. With A10/A11 encoded, double transfers used A2/A3 for
+indirect, postincrement, predecrement and displaced-source tests.
+Postincrement also selected the low pointers for .L, .S, FADD.D and
+two-register FLOADM.D and FSTOREM.D. This applies to the address
+registers. Both low and high FP registers were tested.
+
+Use `FSTORERZ.L` for signed and `FSTOREURZ.L` for unsigned
 long conversion rounded toward zero. Ordinary displacement, scaled brief indexed, and non-indirect
 full-extension indexed address forms are supported for scalar memory operands.
 

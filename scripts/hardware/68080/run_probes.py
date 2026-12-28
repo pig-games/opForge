@@ -12,7 +12,7 @@ import uuid
 CORE = "12991"
 IMAGE = "UNICORN_r12991_serial_rom9917_exp4825_s9.jic"
 OS = "9.9.17b1"
-PROBES = ("fp_transfer_roundtrip", "fp_mul_high", "fp_storem_wrap", "vector_storem_wrap", "data_stm_wrap", "move2_banked", "texture_banked")
+PROBES = ("fp_transfer_roundtrip", "fp_mul_high", "fp_storem_wrap", "vector_storem_wrap", "data_stm_wrap", "move2_banked", "texture_banked", "clear_blocks", "mac_accumulators")
 
 
 def sha256(data):

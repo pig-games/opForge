@@ -3995,8 +3995,8 @@ fn m68080_integer_slice() {
         "    MOVEX.L D0,D1",
         "    MOVEH (A0),D3",
         "    MOVE2.W (A0),.pair(D2,D3)",
-        "    MOVZ2.W (A0),.pair(D4,D5)",
-        "    TOUCH (A1)",
+        "    CLR8 (A1)",
+        "    CLR16 (A2)+",
         "    MOVIW.L #$1122,D2",
         "    .apollo on",
         "    MOV3Q #7,D3",
@@ -4016,8 +4016,9 @@ fn m68080_integer_slice() {
         bytes,
         vec![
             0x70, 0x01, 0x06, 0xC0, 0x12, 0x34, 0x4E, 0x01, 0x01, 0x02, 0x0E, 0x80, 0x10, 0x10,
-            0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x24, 0x03, 0x0E, 0x50, 0x41, 0x52, 0xF6, 0x11,
-            0x34, 0x3D, 0x11, 0x22, 0xAE, 0x43, 0x0E, 0x00, 0x10, 0x14, 0x0E, 0x50, 0x20, 0x16,
+            0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x24, 0x03, 0x0E, 0x11, 0x08, 0x1E, 0x0E, 0x5A,
+            0x08, 0x1E, 0x34, 0x3D, 0x11, 0x22, 0xAE, 0x43, 0x0E, 0x00, 0x10, 0x14, 0x0E, 0x50,
+            0x20, 0x16,
         ]
     );
 
@@ -4550,7 +4551,7 @@ fn m68080_integer_extension_slice() {
     let source = [
         ".cpu 68080",
         "    .apollo on",
-        "    CLR.Q D2",
+        "    CLR8 (A2)",
         "    EXTUB.L E8",
         "    EXTUW.L D1",
         "    PERM #$ABC,D0,E1",
@@ -4573,9 +4574,9 @@ fn m68080_integer_extension_slice() {
     assert_eq!(
         bytes,
         vec![
-            0xAE, 0x02, 0x71, 0x0A, 0x4B, 0xC0, 0x4D, 0xC1, 0x71, 0x01, 0x4C, 0xC0, 0x1A, 0xBC,
-            0x4E, 0x7A, 0x08, 0x08, 0x4E, 0x7B, 0x10, 0x0E, 0x4E, 0x7A, 0x20, 0x0C, 0x4E, 0x7B,
-            0x30, 0x0C, 0x71, 0x05, 0x40, 0xC0, 0xF6, 0x19, 0x00, 0x00, 0x12, 0x34,
+            0x0E, 0x12, 0x08, 0x1E, 0x71, 0x0A, 0x4B, 0xC0, 0x4D, 0xC1, 0x71, 0x01, 0x4C, 0xC0,
+            0x1A, 0xBC, 0x4E, 0x7A, 0x08, 0x08, 0x4E, 0x7B, 0x10, 0x0E, 0x4E, 0x7A, 0x20, 0x0C,
+            0x4E, 0x7B, 0x30, 0x0C, 0x71, 0x05, 0x40, 0xC0, 0xF6, 0x19, 0x00, 0x00, 0x12, 0x34,
         ]
     );
 
@@ -4780,6 +4781,127 @@ fn m68080_branch_extension_slice() {
             message.contains("extended-short displacement out of range"),
             "{message}"
         );
+    }
+}
+
+#[test]
+fn m68080_current_oracle_fixtures_match_local_expectations() {
+    // These are local assembler expectations only. The historical vasm
+    // comparison is independently opt-in and requires its executable.
+    let root = workspace_root().join("examples/ab/motorola68000/vasm/68080/documented_divergence");
+    for (name, accepts) in [
+        ("68080_ammx_load_word_immediate.asm", false),
+        ("68080_touch_indexed_core.asm", false),
+        ("68080_touch_core.asm", false),
+        ("68080_move2_core.asm", true),
+        ("68080_fpu_immediate_core.asm", true),
+        ("68080_fpu_core.asm", true),
+        ("68080_ammx_core.asm", true),
+    ] {
+        let source = fs::read_to_string(root.join(name)).unwrap();
+        let mut lines = vec![".cpu 68080"];
+        lines.extend(source.lines());
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&lines, false).unwrap();
+        if accepts {
+            assert!(
+                diagnostics.is_empty() && !entries.is_empty(),
+                "{name}: {diagnostics:?}"
+            );
+        } else {
+            assert!(!diagnostics.is_empty(), "{name}: unexpectedly accepted");
+            if name == "68080_touch_core.asm" {
+                assert_eq!(
+                    crate::normalization::normalize_opforge_diagnostics(&diagnostics.join("\n")),
+                    crate::normalization::NormalizedErrorClass::UnsupportedCpuFeature
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn m68080_current_mac_long_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MAAC D1,D2,ACC0", &[0x4c, 1, 0x20, 0x20]),
+        ("    MSAC.L D31,D16,ACC1", &[0x4c, 7, 0x0f, 0xb1]),
+        ("    MAAAC D8,D9,ACC0,ACC1", &[0x4c, 0, 0x11, 0x70]),
+        ("    MASAC.L (A3)+,D17,ACC1,ACC0", &[0x4c, 0x1b, 0x14, 0xa1]),
+        ("    MSSAC D3,D4,ACC1,ACC1", &[0x4c, 3, 0x4c, 0x31]),
+        ("    MAAC 4(A3),D9,ACC0", &[0x4c, 0x2b, 0x10, 0x60, 0, 4]),
+        (
+            "    MAAC.L #$12345678,D2,ACC0",
+            &[0x4c, 0x3c, 0x20, 0x20, 0x12, 0x34, 0x56, 0x78],
+        ),
+        ("    MOVEC ACC0,D0", &[0x4e, 0x7a, 0x08, 0x1c]),
+        ("    MOVEC D1,ACC1", &[0x4e, 0x7b, 0x18, 0x1d]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MASAC D0,D1,ACC0,ACC0",
+            "    MAAC.W D0,D1,ACC0",
+            "    MAAC D0,D1,V0",
+            "    MAAC D0,A1,ACC0",
+            "    MAAC D0,D1,PCR",
+            "    MAAAC D0,D1,ACC0",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                !diagnostics.is_empty() && entries.is_empty(),
+                "{line}: {entries:?}, {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_block_clear_and_planned_rejections() {
+    for lockstep in [false, true] {
+        for (line, wanted) in [
+            ("    CLR8 (A0)+", &[0x0e, 0x18, 0x08, 0x1e][..]),
+            ("    CLR16 4(A2)", &[0x0e, 0x6a, 0x08, 0x1e, 0, 4][..]),
+            (
+                "    CLR8 $1234.W",
+                &[0x0e, 0x38, 0x08, 0x1e, 0x12, 0x34][..],
+            ),
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    TOUCH (A0)",
+            "    TOUCH 4(A2,D1.W)",
+            "    CLR.Q D0",
+            "    CLR32 (A0)",
+            "    MOVZ2.B (A0),.pair(D1,D2)",
+            "    MOVZ2.W (A0),.pair(D1,D2)",
+            "    CLR8 D0",
+            "    CLR16 #1",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
     }
 }
 
@@ -5126,6 +5248,8 @@ fn m68080_current_behavioral_probes_build_hunk() {
         "data_stm_wrap",
         "move2_banked",
         "texture_banked",
+        "clear_blocks",
+        "mac_accumulators",
     ] {
         let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));
         let content = fs::read_to_string(&source).expect("behavioral source");
@@ -5235,6 +5359,43 @@ fn m68080_current_fload_fstore_words() {
         )
         .unwrap();
         assert!(entries.is_empty() && !diagnostics.is_empty());
+    }
+}
+
+#[test]
+fn m68080_current_fpu_control_transfer_exception() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    FMOVE.L D0,FPCR", &[0xf2, 0, 0x90, 0]),
+        ("    FMOVE.L FPSR,D1", &[0xf2, 1, 0xa8, 0]),
+        ("    FMOVE.L (A0)+,FPIAR", &[0xf2, 0x18, 0x84, 0]),
+        ("    FMOVE.L FPCR,-(A7)", &[0xf2, 0x27, 0xb0, 0]),
+        ("    FMOVE.L #1,FPSR", &[0xf2, 0x3c, 0x88, 0, 0, 0, 0, 1]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    FMOVE.L D0,FP0",
+            "    FMOVE.L FP0,D0",
+            "    FMOVE.L D8,FPCR",
+            "    FMOVE.L FPCR,D16",
+            "    FMOVEM.L (A0),FPCR/FPSR/FPIAR",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                !diagnostics.is_empty() && entries.is_empty(),
+                "{line}: {entries:?}, {diagnostics:?}"
+            );
+        }
     }
 }
 
@@ -5421,8 +5582,11 @@ fn m68080_integer_full_extension_matrix() {
         ("    MOVE2 (A0),.pair(D1,D2)", "requires an explicit"),
         ("    MOVEX D0,D1", "requires an explicit .W or .L"),
         ("    MOVEH.L (A0),D1", "requires .W size"),
-        ("    MOVZ2.L (A0),.pair(D1,D2)", "requires .B or .W"),
-        ("    TOUCH D0", "address-indirect or indexed"),
+        (
+            "    MOVZ2.L (A0),.pair(D1,D2)",
+            "not part of the current m68080 decoder",
+        ),
+        ("    TOUCH D0", "not part of the current m68080 decoder"),
         (
             "    MOVE2.W D0,.pair(D1,D2)",
             "invalid source effective address",

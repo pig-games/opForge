@@ -9,20 +9,20 @@ ADDR    BYTES                    LINE  SOURCE
 ----                                6  
 ----                                7  start
 1000    70 01                       8          MOVEQ #1,D0
-1002    AE 02                       9          CLR.Q D2
-1004    06 C0 10 20                10          ADDIW.L #$1020,D0
-1008    4E 10 11 22                11          CMPIW.L #$1122,(A0)
-100C    71 0A 4B C0                12          EXTUB.L E8
-1010    4D C1                      13          EXTUW.L D1
-1012    71 01 4C C0 1A BC          14          PERM #$0ABC,D0,E1
-1018    4E 7A 08 08                15          MOVEC PCR,D0
-101C    4E 7B 10 0E                16          MOVEC D1,MWR
-1020    71 05 40 C0                17          MOVE SR,E0
-1024    F6 19 00 00 12 34          18          MOVE16 ($1234).L,(A1)
-102A    51 C9 00 85                19          DBRA.L D1,branchExtLoop
-102E    60 03                      20          BRA.S+ branchExtBra
-1030    61 03                      21          BSR.S+ branchExtBsr
-1032    66 03                      22          BNE.S+ branchExtBcc
+1002    0E 12 08 1E                 9          CLR8 (A2)
+1006    06 C0 10 20                10          ADDIW.L #$1020,D0
+100A    4E 10 11 22                11          CMPIW.L #$1122,(A0)
+100E    71 0A 4B C0                12          EXTUB.L E8
+1012    4D C1                      13          EXTUW.L D1
+1014    71 01 4C C0 1A BC          14          PERM #$0ABC,D0,E1
+101A    4E 7A 08 08                15          MOVEC PCR,D0
+101E    4E 7B 10 0E                16          MOVEC D1,MWR
+1022    71 05 40 C0                17          MOVE SR,E0
+1026    F6 19 00 00 12 34          18          MOVE16 ($1234).L,(A1)
+102C    51 C9 00 83                19          DBRA.L D1,branchExtLoop
+1030    60 01                      20          BRA.S+ branchExtBra
+1032    61 01                      21          BSR.S+ branchExtBsr
+1034    66 01                      22          BNE.S+ branchExtBcc
 ----                               23  
 ----    EQU 10B0                   24          .org $10B0
 ----                               25  branchExtLoop
@@ -65,16 +65,16 @@ _68080_full_additional_surface.branchExtBsr  10B4      prv  lbl
 _68080_full_additional_surface.branchExtLoop  10B0      prv  lbl 
 _68080_full_additional_surface.start  1000      prv  lbl 
 
-Total memory is 114 bytes
+Total memory is 116 bytes
 
 GENERATED OUTPUT
 
 ADDR    BYTES
 ------  -----------------------
-1000    70 01 AE 02 06 C0 10 20 4E 10 11 22 71 0A 4B C0
-1010    4D C1 71 01 4C C0 1A BC 4E 7A 08 08 4E 7B 10 0E
-1020    71 05 40 C0 F6 19 00 00 12 34 51 C9 00 85 60 03
-1030    61 03 66 03
+1000    70 01 0E 12 08 1E 06 C0 10 20 4E 10 11 22 71 0A
+1010    4B C0 4D C1 71 01 4C C0 1A BC 4E 7A 08 08 4E 7B
+1020    10 0E 71 05 40 C0 F6 19 00 00 12 34 51 C9 00 83
+1030    60 01 61 01 66 01
 10B0    4E 71 4E 71 4E 75 4E 71 32 3D 55 66 AE 42 FE 10
 10C0    01 03 FE 00 12 10 FE 00 12 14 FE 08 9A 13 FE 00
 10D0    12 16 FE 00 12 28 FE 10 01 07 0E C0 54 01 FC 00

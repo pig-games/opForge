@@ -118,6 +118,8 @@ impl M68KFamilyHandler {
             "IEP3" | "STH" => ControlRegisterKind::Iep3,
             "STB" => ControlRegisterKind::Stb,
             "MWR" => ControlRegisterKind::Mwr,
+            "ACC0" => ControlRegisterKind::Acc0,
+            "ACC1" => ControlRegisterKind::Acc1,
             _ => return None,
         };
         Some((register, span))

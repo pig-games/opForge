@@ -6,7 +6,7 @@
 
 start:
         MOVEQ #1,D0
-        CLR.Q D2
+        CLR8 (A2)
         ADDIW.L #$1020,D0
         CMPIW.L #$1122,(A0)
         EXTUB.L E8

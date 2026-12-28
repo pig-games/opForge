@@ -64,6 +64,8 @@ pub enum ControlRegisterKind {
     Iep3,
     Stb,
     Mwr,
+    Acc0,
+    Acc1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

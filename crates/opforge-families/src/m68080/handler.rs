@@ -8,6 +8,7 @@ use crate::families::m68k::{
     deferred_fpu_message_for_cpu, operand::ControlRegisterKind, parse_fpu_mnemonic,
     parse_m68010_mnemonic, parse_m68080_mnemonic, parse_mnemonic, validate_fpu_target_for_cpu,
     EffectiveAddressKind, M68010MnemonicKind, M68080MnemonicKind, M68KFamilyHandler, MnemonicKind,
+    OperationSize,
 };
 use crate::m68020::M68020CpuHandler;
 use crate::m68040::M68040CpuHandler;
@@ -110,6 +111,9 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
+        if super::unavailable_current_integer(mnemonic) {
+            return EncodeResult::error("instruction is not part of the current m68080 decoder");
+        }
         if super::retired_ammx_name(mnemonic) {
             return EncodeResult::error(
                 "legacy 64-bit AMMX form is not supported on the current m68080 target",
@@ -175,8 +179,23 @@ impl M68080CpuHandler {
                     }
                     return self.encode_cmpiw(operands, ctx);
                 }
-                M68080MnemonicKind::Clrq => {
-                    return self.encode_clr_q(operands, ctx);
+                M68080MnemonicKind::CurrentMac => {
+                    return self.encode_current_mac(
+                        &parsed.display_name,
+                        parsed.size,
+                        operands,
+                        ctx,
+                    );
+                }
+                M68080MnemonicKind::ClearBlock => {
+                    return self.encode_clear_block(mnemonic, operands, ctx);
+                }
+                M68080MnemonicKind::Clrq
+                | M68080MnemonicKind::Movz2
+                | M68080MnemonicKind::Touch => {
+                    return EncodeResult::error(
+                        "instruction is not part of the current m68080 decoder",
+                    );
                 }
                 M68080MnemonicKind::Move2 => {
                     return self.encode_move2(parsed.size, operands, ctx);
@@ -206,12 +225,6 @@ impl M68080CpuHandler {
                 }
                 M68080MnemonicKind::Movz => {
                     return self.encode_movs(true, parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Movz2 => {
-                    return self.encode_movz2(parsed.size, operands, ctx);
-                }
-                M68080MnemonicKind::Touch => {
-                    return self.encode_touch(parsed.size, operands, ctx);
                 }
                 M68080MnemonicKind::Extub => {
                     return self.encode_extu("EXTUB", 0x4BC0, parsed.size, operands);
@@ -702,7 +715,17 @@ impl M68080CpuHandler {
             return result;
         }
 
-        if super::superseded_fpu_form(display_name) {
+        // The current FC format has no control-register transfer. The old
+        // long form remains necessary for exception/task-switch save/restore,
+        // but data-register and floating-point-register FMOVE stay retired.
+        let control_move = mnemonic.eq_ignore_ascii_case("FMOVE.L")
+            && operands.len() == 2
+            && operands
+                .iter()
+                .filter(|operand| matches!(operand, Operand::FpuControlRegister { .. }))
+                .count()
+                == 1;
+        if super::superseded_fpu_form(display_name) && !control_move {
             return EncodeResult::error(
                 "superseded FPU form is not supported on the current m68080 target",
             );
@@ -739,37 +762,115 @@ impl M68080CpuHandler {
         message.replace("m68020", "m68080")
     }
 
-    fn encode_clr_q(
+    fn encode_current_mac(
         &self,
+        mnemonic: &str,
+        size: Option<OperationSize>,
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
-        if let Err(err) = self.require_apollo("CLR.Q", ctx) {
-            return err;
+        if size.is_some_and(|s| s != OperationSize::Long) {
+            return EncodeResult::error("current MAC supports only long operands");
         }
-
-        let [dst] = operands else {
-            return EncodeResult::error("CLR.Q expects one operand");
+        let dual = matches!(mnemonic, "MAAAC" | "MASAC" | "MSSAC");
+        let (source, multiplier, accu_a, accu_b) = match (dual, operands) {
+            (false, [s, m, a]) => (s, m, a, a),
+            (true, [s, m, a, b]) => (s, m, a, b),
+            _ => {
+                return EncodeResult::error(
+                    "MAC requires source,Dn,ACCn and a second accumulator for dual forms",
+                )
+            }
         };
+        let accumulator = |operand: &Operand| match operand {
+            Operand::ControlRegister {
+                register: ControlRegisterKind::Acc0,
+                ..
+            } => Some(0_u16),
+            Operand::ControlRegister {
+                register: ControlRegisterKind::Acc1,
+                ..
+            } => Some(1_u16),
+            _ => None,
+        };
+        let (Some(a), Some(b)) = (accumulator(accu_a), accumulator(accu_b)) else {
+            return EncodeResult::error("MAC destinations must be ACC0 or ACC1");
+        };
+        if mnemonic == "MASAC" && a == b {
+            return EncodeResult::error("MASAC requires distinct accumulator destinations");
+        }
+        let Some((bank, low)) = Self::current_scalar_fields(multiplier) else {
+            return EncodeResult::error("MAC multiplier must be D0-D31");
+        };
+        let (ea_bank, ea_bits, extension) =
+            if let Some((bank, low)) = Self::current_scalar_fields(source) {
+                (bank, low, Vec::new())
+            } else {
+                let ea = match self.base.family().encode_effective_address(
+                    source,
+                    Some(OperationSize::Long),
+                    ctx,
+                ) {
+                    Ok(ea) => ea,
+                    Err(err) => return err,
+                };
+                if !Self::integer_memory_source(ea.kind)
+                    && !matches!(
+                        ea.kind,
+                        EffectiveAddressKind::Immediate | EffectiveAddressKind::AddressRegister
+                    )
+                {
+                    return EncodeResult::error("invalid current MAC source effective address");
+                }
+                (0, ea.bits, ea.extension)
+            };
+        let op = match mnemonic {
+            "MAAC" | "MAAAC" => 0,
+            "MASAC" => 1,
+            "MSAC" | "MSSAC" => 3,
+            _ => unreachable!("MAC mnemonic"),
+        };
+        let mut bytes = Vec::new();
+        Self::emit_word(&mut bytes, 0x4c00 | (ea_bits & 0x3f));
+        Self::emit_word(
+            &mut bytes,
+            (low << 12) | (op << 10) | (ea_bank << 8) | (bank << 6) | 0x20 | (b << 4) | a,
+        );
+        bytes.extend_from_slice(&extension);
+        EncodeResult::ok(bytes)
+    }
 
-        let dst_ea = match self.base.family().encode_effective_address(
-            dst,
-            Some(crate::families::m68k::OperationSize::Long),
-            ctx,
-        ) {
+    fn encode_clear_block(
+        &self,
+        mnemonic: &str,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> EncodeResult<Vec<u8>> {
+        let first = if mnemonic.eq_ignore_ascii_case("CLR8") {
+            0x0e00
+        } else if mnemonic.eq_ignore_ascii_case("CLR16") {
+            0x0e40
+        } else {
+            return EncodeResult::error("instruction is not part of the current m68080 decoder");
+        };
+        let [destination] = operands else {
+            return EncodeResult::error("CLR8/CLR16 require one memory destination");
+        };
+        let ea = match self
+            .base
+            .family()
+            .encode_effective_address(destination, None, ctx)
+        {
             Ok(ea) => ea,
             Err(err) => return err,
         };
-        if !M68KFamilyHandler::data_alterable(dst_ea.kind) {
-            return EncodeResult::error_with_span(
-                "invalid destination effective address for CLR.Q",
-                dst.span(),
-            );
+        if !Self::integer_memory_destination(ea.kind) {
+            return EncodeResult::error("CLR8/CLR16 require one memory destination");
         }
-
         let mut bytes = Vec::new();
-        M68KFamilyHandler::emit_word(&mut bytes, 0xAE00 | (dst_ea.bits & 0x003F));
-        bytes.extend_from_slice(&dst_ea.extension);
+        Self::emit_word(&mut bytes, first | (ea.bits & 0x3f));
+        Self::emit_word(&mut bytes, 0x081e);
+        bytes.extend_from_slice(&ea.extension);
         EncodeResult::ok(bytes)
     }
 
@@ -965,6 +1066,8 @@ impl M68080CpuHandler {
             ControlRegisterKind::Iep3 => Some(0x00C),
             ControlRegisterKind::Stb => Some(0x00D),
             ControlRegisterKind::Mwr => Some(0x00E),
+            ControlRegisterKind::Acc0 => Some(0x81C),
+            ControlRegisterKind::Acc1 => Some(0x81D),
             ControlRegisterKind::Caar => None,
         }
     }
@@ -1641,22 +1744,6 @@ impl M68080CpuHandler {
         }
     }
 
-    fn encode_movz2(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        let (size, _) = match Self::move2_size_bits("MOVZ2", size, false) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let [src, dst_pair] = operands else {
-            return EncodeResult::error("MOVZ2 expects two operands: <ea>,Rn:Rn");
-        };
-        self.encode_move2_direction("MOVZ2", size, src, dst_pair, false, ctx)
-    }
-
     fn encode_move2_direction(
         &self,
         mnemonic: &str,
@@ -1695,7 +1782,7 @@ impl M68080CpuHandler {
         }
 
         let ((left_bank, left_bits), (right_bank, right_bits)) =
-            match Self::integer_register_pair_fields(pair_operand, mnemonic == "MOVE2") {
+            match Self::integer_register_pair_fields(pair_operand) {
                 Ok(bits) => bits,
                 Err(err) => return err,
             };
@@ -1705,56 +1792,13 @@ impl M68080CpuHandler {
             &mut bytes,
             0x0E00 | (M68KFamilyHandler::size_bits(size) << 6) | (ea.bits & 0x3F),
         );
-        let second_word = if mnemonic == "MOVZ2" {
-            (left_bits << 12) | (right_bits << 6) | 0x0012
-        } else {
-            (left_bits << 12)
-                | (u16::from(pair_to_ea) * MOVE2_STORE_BIT)
-                | (left_bank << 6)
-                | (right_bank << 4)
-                | right_bits
-                | MOVE2_EXTENSION_OPCODE
-        };
+        let second_word = (left_bits << 12)
+            | (u16::from(pair_to_ea) * MOVE2_STORE_BIT)
+            | (left_bank << 6)
+            | (right_bank << 4)
+            | right_bits
+            | MOVE2_EXTENSION_OPCODE;
         Self::emit_word(&mut bytes, second_word);
-        bytes.extend_from_slice(&ea.extension);
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_touch(
-        &self,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        if size.is_some() {
-            return EncodeResult::error("TOUCH does not accept a size suffix on m68080");
-        }
-        let [operand] = operands else {
-            return EncodeResult::error("TOUCH expects one operand");
-        };
-
-        let ea = match self
-            .base
-            .family()
-            .encode_effective_address(operand, None, ctx)
-        {
-            Ok(ea) => ea,
-            Err(err) => return err,
-        };
-        if !matches!(
-            operand,
-            Operand::AddressIndirect { .. }
-                | Operand::AddressIndexed { .. }
-                | Operand::FullExtension { .. }
-        ) {
-            return EncodeResult::error_with_span(
-                "TOUCH expects address-indirect or indexed memory syntax",
-                operand.span(),
-            );
-        }
-
-        let mut bytes = Vec::new();
-        Self::emit_word(&mut bytes, 0xF600 | (ea.bits & 0x3F));
         bytes.extend_from_slice(&ea.extension);
         EncodeResult::ok(bytes)
     }
@@ -1936,20 +1980,6 @@ impl M68080CpuHandler {
         );
         Self::emit_word(&mut bytes, word2);
         EncodeResult::ok(bytes)
-    }
-
-    fn require_apollo(
-        &self,
-        mnemonic: &str,
-        ctx: &dyn AssemblerContext,
-    ) -> Result<(), EncodeResult<Vec<u8>>> {
-        if self.apollo_mode_enabled(ctx) {
-            Ok(())
-        } else {
-            Err(EncodeResult::error(format!(
-                "{mnemonic} is Apollo-gated on m68080; enable .apollo on"
-            )))
-        }
     }
 
     fn ammx_data_register_code(&self, operand: &Operand) -> Result<u8, EncodeResult<Vec<u8>>> {
@@ -2411,7 +2441,6 @@ impl M68080CpuHandler {
 
     fn integer_register_pair_fields(
         operand: &Operand,
-        allow_banked: bool,
     ) -> Result<IntegerBankedPair, EncodeResult<Vec<u8>>> {
         let Operand::RegisterPair { left, right, span } = operand else {
             return Err(EncodeResult::error_with_span(
@@ -2423,10 +2452,8 @@ impl M68080CpuHandler {
             if let Some(low) = Self::integer_register_name_field(name) {
                 return Ok((0, low));
             }
-            if allow_banked {
-                if let Some(fields) = Self::banked_data_register_descriptor(name) {
-                    return Ok(fields);
-                }
+            if let Some(fields) = Self::banked_data_register_descriptor(name) {
+                return Ok(fields);
             }
             Err(EncodeResult::error_with_span(
                 "68080 register pair requires supported data or address registers",

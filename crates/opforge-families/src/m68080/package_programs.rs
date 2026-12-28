@@ -46,7 +46,9 @@ use super::{
 
 mod branches;
 mod brief_index;
+mod current_fpu_control;
 mod current_integer;
+mod current_mac;
 mod current_vector;
 mod current_vmove;
 mod direct_fpu;
@@ -77,7 +79,6 @@ const PARAM_FIELDS_0_9: &str = "enc.template.fields-0-9";
 const PARAM_FIELDS_9_0: &str = "enc.template.fields-9-0";
 const PARAM_MOVE2_BANKS: &str = "enc.m68080.move2-banks";
 const PARAM_FIELDS_12_0: &str = "enc.template.fields-12-0";
-const PARAM_FIELDS_12_6_0: &str = "enc.template.fields-12-6-0";
 const PARAM_INDEX_EXTENSION: &str = "enc.template.index-extension";
 const PARAM_SCALAR_WORD: &str = "enc.template.scalar-word";
 const PARAM_SCALAR_LONG: &str = "enc.template.scalar-long";
@@ -106,7 +107,6 @@ const DIAG_MOVIW_IMMEDIATE_RANGE: &str = "encoding.moviw.immediate.range";
 const DIAG_MOV3Q_APOLLO_DISABLED: &str = "encoding.mov3q.apollo-disabled";
 const DIAG_MOVS_APOLLO_DISABLED: &str = "encoding.movs.apollo-disabled";
 const DIAG_MOVZ_APOLLO_DISABLED: &str = "encoding.movz.apollo-disabled";
-const DIAG_CLRQ_APOLLO_DISABLED: &str = "encoding.clrq.apollo-disabled";
 const DIAG_EXTUB_WORD: &str = "encoding.extub.word-size";
 const DIAG_EXTUW_MISSING_LONG: &str = "encoding.extuw.missing-long-size";
 const DIAG_PERM_SELECTOR_RANGE: &str = "encoding.perm.selector-range";
@@ -115,8 +115,6 @@ const DIAG_MOVE_SR_LONG: &str = "encoding.move-sr.long-size";
 const DIAG_MOVE2_MISSING_SIZE: &str = "encoding.move2.missing-size";
 const DIAG_MOVEX_MISSING_SIZE: &str = "encoding.movex.missing-size";
 const DIAG_MOVEH_SIZE: &str = "encoding.moveh.size";
-const DIAG_MOVZ2_LONG_SIZE: &str = "encoding.movz2.long-size";
-const DIAG_TOUCH_ADDRESSING: &str = "encoding.touch.addressing";
 const DIAG_MOVE2_SOURCE: &str = "encoding.move2.source";
 const DIAG_MOVEH_SOURCE: &str = "encoding.moveh.source";
 const DIAG_LONG_COUNTER_DISPLACEMENT: &str = "encoding.m68080.long-counter-displacement";
@@ -143,6 +141,7 @@ const DIAG_FMOVE_D_INVALID_DESTINATION: &str = "encoding.m68080.fmove-d-invalid-
 const DIAG_AMMX_LOAD_IMMEDIATE_SIZE: &str = "encoding.m68080.ammx-load-immediate-size";
 const DIAG_FPU_EXTENDED_LITERAL: &str = "encoding.m68080.fpu-extended-literal";
 const DIAG_FPU_REGISTER_FORM: &str = "encoding.m68080.fpu-register-form";
+const DIAG_UNAVAILABLE_INTEGER: &str = "encoding.m68080.current-integer-unavailable";
 pub(super) const DIAG_RETIRED_AMMX: &str = "encoding.m68080.retired-ammx";
 pub(super) const DIAG_RETIRED_FPU: &str = "encoding.m68080.retired-fpu";
 pub(super) const DIAG_RETIRED_FSAVE: &str = "encoding.m68080.retired-fsave";
@@ -279,7 +278,7 @@ pub const M68080_REGISTER_IDS: &[&str] = &[
     "E14", "E15", "E16", "E17", "E18", "E19", "E20", "E21", "E22", "E23", "B0", "B1", "B2", "B3",
     "B4", "B5", "B6", "B7", "SFC", "DFC", "VBR", "CACR", "MSP", "ISP", "TC", "ITT0", "ITT1",
     "DTT0", "DTT1", "MMUSR", "URP", "SRP", "PCR", "CCC", "IEP1", "IEP2", "BPC", "BPW", "DCH",
-    "DCM", "STR", "STC", "IEP3", "STH", "STB", "MWR",
+    "DCM", "STR", "STC", "IEP3", "STH", "STB", "MWR", "ACC0", "ACC1", "FPCR", "FPSR", "FPIAR",
 ];
 
 /// Convert CPU-owned AMMX register spelling to an opaque class/index pair.
@@ -376,6 +375,26 @@ pub fn register_encodings() -> Vec<RegisterEncodingDescriptor> {
             index,
         }),
     );
+    encodings.extend(
+        [("ACC0", 0x81c), ("ACC1", 0x81d)]
+            .into_iter()
+            .map(|(id, index)| RegisterEncodingDescriptor {
+                owner: owner.clone(),
+                id: id.into(),
+                class: current_mac::ACC_CLASS,
+                index,
+            }),
+    );
+    encodings.extend(
+        [("FPCR", 4), ("FPSR", 2), ("FPIAR", 1)]
+            .into_iter()
+            .map(|(id, index)| RegisterEncodingDescriptor {
+                owner: owner.clone(),
+                id: id.into(),
+                class: current_fpu_control::CONTROL_CLASS,
+                index,
+            }),
+    );
     encodings
 }
 
@@ -424,6 +443,8 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
     let mut programs = direct_fpu::semantic_programs(&owner)?;
     programs.extend(current_vmove::semantic_programs(&owner)?);
     programs.push(current_integer::program(&owner)?);
+    programs.push(current_mac::program(&owner)?);
+    programs.push(current_fpu_control::program(&owner)?);
     programs.extend(current_vector::vector_word_programs(&owner)?);
     programs.push(branches::program(&owner)?);
     programs.extend(pc_relative::programs(&owner)?);
@@ -847,6 +868,8 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         "MOVE2.B",
         "MOVE2.W",
         "MOVE2.L",
+        "MOVZ2",
+        "MOVZ2.B",
         "MOVZ2.W",
         "TOUCH",
         "MOV3Q",
@@ -854,6 +877,19 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         "MOVS.W",
         "MOVZ.B",
         "MOVZ.W",
+        "MAAC",
+        "MAAC.L",
+        "MSAC",
+        "MSAC.L",
+        "MAAAC",
+        "MAAAC.L",
+        "MASAC",
+        "MASAC.L",
+        "MSSAC",
+        "MSSAC.L",
+        "CLR8",
+        "CLR16",
+        "CLR32",
         "CLR.Q",
         "EXTUB.L",
         "EXTUB.W",
@@ -1500,6 +1536,7 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::repeat_value_programs(&owner)?;
     programs.push(current_vector::splat_byte_value(&owner)?);
+    programs.push(current_mac::distinct_value(&owner)?);
     programs.extend([
         branches::alignment(&owner)?,
         ValueProgramDescriptor {
@@ -1572,6 +1609,36 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
 
     selectors.extend(current_vmove::selectors(&owner));
     selectors.extend(current_integer::selectors(&owner));
+    selectors.extend(current_mac::selectors(&owner));
+    selectors.extend(current_fpu_control::selectors(&owner));
+    for (mnemonic, shape) in [
+        ("CLR.Q", "register|direct|immediate"),
+        ("CLR32", "register|direct|immediate"),
+        ("TOUCH", "register|direct|immediate"),
+        (
+            "MOVZ2",
+            "register_direct|direct_direct|direct_register|register_register",
+        ),
+        (
+            "MOVZ2.B",
+            "register_direct|direct_direct|direct_register|register_register",
+        ),
+        (
+            "MOVZ2.W",
+            "register_direct|direct_direct|direct_register|register_register",
+        ),
+        (
+            "MOVZ2.L",
+            "register_direct|direct_direct|direct_register|register_register",
+        ),
+    ] {
+        selectors.push(ModeSelectorDescriptor {
+            owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: shape.into(), mode_key: "semantic".into(),
+            operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_UNAVAILABLE_INTEGER}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}literal:0"),
+            priority: 0, unstable_widen: false, width_rank: 0,
+        });
+    }
+
     selectors.extend(branches::selectors(&owner));
     selectors.extend(immediate_alu::selectors(&owner));
     selectors.extend(pc_relative::selectors());
@@ -2027,32 +2094,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     selectors.extend([
         ModeSelectorDescriptor {
             owner: owner.clone(),
-            mnemonic: "TOUCH".to_string(),
-            shape_key: "direct".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1",
-                0xf610_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVZ2.W".to_string(),
-            shape_key: "direct_direct".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg0.class0,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg1.class0;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1;encode:{PARAM_FIELDS_12_6_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg0.class0,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg1.class0,{MODE_SELECTOR_PLAN_LITERAL_PREFIX}2",
-                0x0e50_u32, 0x0010_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
             mnemonic: "MOV3Q".to_string(),
             shape_key: "immediate_register".to_string(),
             mode_key: "semantic".to_string(),
@@ -2321,19 +2362,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         },
         ModeSelectorDescriptor {
             owner: owner.clone(),
-            mnemonic: "CLR.Q".to_string(),
-            shape_key: "register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.apollo_mode=1?{DIAG_CLRQ_APOLLO_DISABLED};{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class0",
-                0xae00_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
             mnemonic: "EXTUB.L".to_string(),
             shape_key: "register".to_string(),
             mode_key: "semantic".to_string(),
@@ -2457,30 +2485,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         },
         ModeSelectorDescriptor {
             owner: owner.clone(),
-            mnemonic: "MOVZ2.L".to_string(),
-            shape_key: "direct_direct".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVZ2_LONG_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class1,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg0.class0,{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}1.arg1.class0"
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "TOUCH".to_string(),
-            shape_key: "register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_TOUCH_ADDRESSING}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class0"
-            ),
-            priority: 100,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
             mnemonic: "MOVE2.W".to_string(),
             shape_key: "register_direct".to_string(),
             mode_key: "semantic".to_string(),
@@ -2595,6 +2599,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
 
 pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
     vec![
+        DiagnosticDescriptor { code: DIAG_UNAVAILABLE_INTEGER.into(), message_template: "instruction is not part of the current m68080 decoder".into() },
         DiagnosticDescriptor { code: DIAG_RETIRED_AMMX.into(), message_template: "legacy 64-bit AMMX form is not supported on the current m68080 target".into() },
         DiagnosticDescriptor { code: DIAG_RETIRED_FPU.into(), message_template: "superseded FPU form is not supported on the current m68080 target".into() },
         DiagnosticDescriptor { code: DIAG_RETIRED_FSAVE.into(), message_template: "FSAVE is not supported on the current m68080 target".into() },
@@ -2627,10 +2632,6 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
         DiagnosticDescriptor {
             code: DIAG_MOVZ_APOLLO_DISABLED.to_string(),
             message_template: "MOVZ is Apollo-gated on m68080; enable .apollo on".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_CLRQ_APOLLO_DISABLED.to_string(),
-            message_template: "CLR.Q is Apollo-gated on m68080; enable .apollo on".to_string(),
         },
         DiagnosticDescriptor {
             code: DIAG_EXTUB_WORD.to_string(),
@@ -2668,14 +2669,6 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
         DiagnosticDescriptor {
             code: DIAG_MOVEH_SIZE.to_string(),
             message_template: "MOVEH requires .W size on m68080".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_MOVZ2_LONG_SIZE.to_string(),
-            message_template: "MOVZ2 requires .B or .W size on m68080".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_TOUCH_ADDRESSING.to_string(),
-            message_template: "TOUCH expects address-indirect or indexed memory syntax".to_string(),
         },
         DiagnosticDescriptor {
             code: DIAG_MOVE2_SOURCE.to_string(),

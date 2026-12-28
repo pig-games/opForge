@@ -195,6 +195,23 @@ impl CpuModule for M68080CpuModule {
         Ok(programs)
     }
 
+    fn selector_programs(
+        &self,
+    ) -> Result<Vec<package::SelectorProgramDescriptor>, package::OpcpuCodecError> {
+        let aliases = ["MAAC", "MSAC", "MAAAC", "MASAC", "MSSAC"]
+            .into_iter()
+            .map(|name| (format!("{name}.L"), name.to_string()))
+            .collect::<Vec<_>>();
+        Ok(vec![package::SelectorProgramDescriptor {
+            owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into()),
+            id: "current-mac-long-spelling".into(),
+            opcode_version: package::SELECTOR_VM_OPCODE_VERSION_V1,
+            priority: 0,
+            cpu_allow_list: None,
+            program: package::compile_selector_map_program(&aliases)?,
+        }])
+    }
+
     fn operand_source_forms(
         &self,
     ) -> Result<Vec<package::OperandSourceFormDescriptor>, package::OpcpuCodecError> {

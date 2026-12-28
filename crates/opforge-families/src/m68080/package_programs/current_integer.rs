@@ -130,5 +130,14 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             }
         }
     }
+    for (mnemonic, first) in [("CLR8", 0x0e00), ("CLR16", 0x0e40)] {
+        for ea in current_vector::memory_forms(0, true) {
+            selectors.push(ModeSelectorDescriptor {
+                owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: "direct".into(), mode_key: "semantic".into(),
+                operand_plan: format!("{seq}match:_{sep}{};encode:{TRANSFER}{sep}{literal}{},{},{literal}2078,{literal}0,{literal}0,{literal}0{}", ea.matches, first | ea.mode, ea.low, ea.extension),
+                priority: 0, unstable_widen: false, width_rank: 0,
+            });
+        }
+    }
     selectors
 }

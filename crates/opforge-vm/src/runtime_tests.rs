@@ -10514,7 +10514,7 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     register_mos6502_family_stack(&mut registry);
     register_motorola68000_family_stack(&mut registry);
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
-    assert_eq!(chunks.value_programs.len(), 39);
+    assert_eq!(chunks.value_programs.len(), 40);
     assert!(chunks
         .value_programs
         .iter()
@@ -10529,8 +10529,8 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             .iter()
             .filter(|program| matches!(program.owner, ScopedOwner::Cpu(_)))
             .count(),
-        22,
-        "CPU packages own the 68020+ widths, 68080 branch alignment, current repeat/byte constraints, and the 65816 contextual address projections"
+        23,
+        "CPU packages own the 68020+ widths, 68080 branch alignment, current repeat/byte/MAC constraints, and the 65816 contextual address projections"
     );
     let package_bytes =
         encode_hierarchy_chunks_from_chunks(&chunks).expect("value package serialization");
@@ -10549,6 +10549,7 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
         ("value.m68080.repeat-high", 31, 1),
         ("value.m68080.repeat-low", 31, 15),
         ("value.m68080.splat-byte", -1, 255),
+        ("value.m68080.current-mac-distinct", 1, 1),
     ] {
         assert_eq!(
             model
@@ -10557,6 +10558,13 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             expected
         );
     }
+
+    assert!(matches!(
+        model.execute_value_program(&apollo, "value.m68080.current-mac-distinct", &[0]),
+        Err(RuntimeBridgeError::ValueVm(
+            crate::value_vm::ValueVmError::ConstraintViolation { .. }
+        ))
+    ));
 
     assert_eq!(
         model

@@ -2071,6 +2071,16 @@ fn project_runtime_input(
                 return Ok(None);
             }
             project_value(item)?
+        } else if value_program.context.is_none()
+            && projected_source.starts_with(MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX)
+        {
+            // Register identity projections are complete observations, not
+            // provisional scalar expressions. Never fabricate a value when
+            // either register has the wrong class or cannot be resolved.
+            let Some(value) = project_register_input(projected_source, "", input, expr_ctx)? else {
+                return Ok(None);
+            };
+            Some(value)
         } else {
             return Err(format!(
                 "semantic value-program source '{source}' uses an unsupported v1 projection"

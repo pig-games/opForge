@@ -418,7 +418,6 @@ TARGETS = {
         (
             'opforge.packages.format',
             'opforge.assembler.layout.state',
-            'opforge.platform.memory',
             'opforge.vm.prvm.abi',
             'opforge.vm.prvm.packed_branch',
             'opforge.vm.prvm.packed_declaration',
@@ -774,8 +773,8 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.assembler.modules.provider': ('4f9cd506d8f5ae931effe95a33be3992e5c022f00ef9fa7d4bc3267fa97f510f', 31, 18, ('code',), 23),
  'opforge.assembler.output.plan': ('7a48c48825a75d694308d1886149b79387b472f1d2b08473dfe776b638e89a1a', 3, 5, ('code',), 5),
  'opforge.assembler.output.hunk_image': ('1256749b9f1246960896cbb85c9cc4825e3c8032bc80d338374a9f5b6de52d91', 6, 0, ('code', 'hunk_image_code', 'code'), 12),
- 'opforge.packages.loader': ('324a923ac1366385af4626cde4ffa758668eea3848f4d3572babf1819daf2bbb', 10, 8, ('code', 'bss'), 27),
- 'opforge.packages.validation': ('5432c7e277660d49f3f6d451fb53550c72692abf17c7d199acdbe52b22d40c01', 8, 15, ('code',), 13),
+ 'opforge.packages.loader': ('c9759164e113e62e90cc552ac8bf9e15cd40f583446a728dbf75ad797071b488', 10, 8, ('code', 'bss'), 27),
+ 'opforge.packages.validation': ('81f81a9b316cefc7c426e55c9f79ca1eeea4b1aee7d38a0f1cb917af6faa376e', 8, 14, ('code',), 13),
  'opforge.vm.exvm.runtime': ('67ed8e4e328e0e83a0a51b8a4f5848765e7959cea6710053bf7ff5af2c5ed49e', 35, 4, ('code', 'data'), 154),
  'opforge.vm.exprvm.runtime': ('6a1b2e6bdf245b267cb1dee0c213fe916c31bd617d6f0b9c451cf9774059e06c', 5, 1, ('code', 'bss'), 2),
  'opforge.vm.exprvm.i64_math': ('4687693b54bb682fe512ced3f588b5fa689a2f3ae27b629e90a66636f7949269',

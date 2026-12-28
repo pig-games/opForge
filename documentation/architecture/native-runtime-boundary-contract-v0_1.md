@@ -46,6 +46,14 @@ layered DAG. The current retained reverse dependencies are below.
 `packages.validation.validate` owns program/register table geometry: bounded
 counts, aligned offsets, complete descriptors and program spans inside
 `Header.RuntimeBytes`. Callers pass the actual readable full-capsule length.
+The CPU capsule has its own 2 MiB bound, including the compact archive's
+eight-byte shared-dictionary prefix. The generator and loader enforce the
+same limit before validating the internal extents. Ordinary assembler
+work buffers retain their 1 MiB allocation limit. Package acquisition and
+runtime retention reserve only the requested extent rounded to eight bytes,
+not the maximum capsule size; smaller CPU packages therefore retain their
+existing allocation geometry.
+
 Successful admission permits readers to use those immutable offsets directly;
 they do not repeat table-size, addition-overflow or package-end checks.
 

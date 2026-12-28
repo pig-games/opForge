@@ -12,7 +12,8 @@ const RUNTIME_BYTES: usize = 72;
 const COMPACT_DICTIONARY: u32 = 1 << 31;
 const COMMON_REF: u16 = 1 << 15;
 const DICTIONARY_LIMIT: usize = COMMON_REF as usize;
-const MAX_CAPSULE_BYTES: usize = 1 << 20;
+// Bound the CPU catalog independently from ordinary assembler work buffers.
+const MAX_CAPSULE_BYTES: usize = 2 << 20;
 pub(super) const MAX_COMPACT_CAPSULE_BYTES: usize = MAX_CAPSULE_BYTES - 8;
 const COMMON_DESCRIPTOR_BYTES: usize = 12;
 #[cfg(test)]
@@ -274,4 +275,50 @@ pub(super) fn restore_capsule(common_file: &[u8], compact: &[u8]) -> Result<Vec<
         set_field(&mut raw, offset, (raw_end + target - compact_end) as u32);
     }
     Ok(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Minimal dictionary container with a bounded opaque runtime/preparation
+    // payload. The native package validator independently checks that payload.
+    fn empty_dictionary_capsule(size: usize) -> Vec<u8> {
+        let start = HEADER_BYTES.next_multiple_of(2);
+        let mut raw = vec![0; size];
+        raw[..4].copy_from_slice(b"BS54");
+        set_field(&mut raw, BYTES, size as u32);
+        set_field(&mut raw, DICTIONARY, start as u32);
+        set_field(&mut raw, RUNTIME_BYTES, start as u32);
+        for offset in PREPARATION_OFFSETS {
+            set_field(&mut raw, offset, start as u32);
+        }
+        raw
+    }
+
+    #[test]
+    fn capsule_extent_limit_is_independent_of_dictionary_extent() {
+        let raw = empty_dictionary_capsule(MAX_COMPACT_CAPSULE_BYTES - COMPACT_DESCRIPTOR_BYTES);
+        let (common, compact) = compact_family(&[&raw]).unwrap();
+        assert_eq!(compact[0].len(), MAX_COMPACT_CAPSULE_BYTES);
+        assert_eq!(restore_capsule(&common, &compact[0]).unwrap(), raw);
+
+        let mut over_compact = compact[0].clone();
+        over_compact.push(0);
+        let over_compact_size = over_compact.len() as u32;
+        set_field(&mut over_compact, BYTES, over_compact_size);
+        assert_eq!(
+            restore_capsule(&common, &over_compact).unwrap_err(),
+            "invalid compact BS54 capsule"
+        );
+
+        let raw = empty_dictionary_capsule(MAX_CAPSULE_BYTES);
+        assert!(dictionary(&raw).is_ok());
+        assert_eq!(
+            compact_family(&[&raw]).unwrap_err(),
+            "compact BS54 exceeds native capsule size bound"
+        );
+        let raw = empty_dictionary_capsule(MAX_CAPSULE_BYTES + 1);
+        assert_eq!(dictionary(&raw).unwrap_err(), "invalid raw BS54 capsule");
+    }
 }

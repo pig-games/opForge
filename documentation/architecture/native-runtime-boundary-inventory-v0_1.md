@@ -401,13 +401,13 @@ Imports: `amigaos.dos.interface`, `opforge.packages.catalog`, `opforge.packages.
 
 Source: `native/motorola68000/amigaos/packages/validation.asm`
 
-Entry: `validate`. Static routines: 8. Possible imports: 15. Section declarations: `code`.
+Entry: `validate`. Static routines: 8. Possible imports: 14. Section declarations: `code`.
 
 Literal include closure (0 files): (none).
 
 Routines: `validate`, `validateWithCommon`, `qualifierKnown`, `validateMessageTemplate`, `table`, `macro`, `preparationProgram`, `span`.
 
-Imports: `opforge.packages.format`, `opforge.packages.names`, `opforge.assembler.layout.state`, `opforge.platform.memory`, `opforge.vm.tkvm.abi`, `opforge.vm.prvm.abi`, `opforge.vm.prvm.packed_branch`, `opforge.vm.prvm.packed_declaration`, `opforge.vm.prvm.packed_text`, `opforge.vm.prvm.packed_metadata`, `opforge.vm.prvm.statement_abi`, `opforge.vm.prvm.statement_compile`, `opforge.vm.prvm.statement_match`, `opforge.vm.prvm.statement_head`, `opforge.vm.prvm.operand_surface`.
+Imports: `opforge.packages.format`, `opforge.packages.names`, `opforge.assembler.layout.state`, `opforge.vm.tkvm.abi`, `opforge.vm.prvm.abi`, `opforge.vm.prvm.packed_branch`, `opforge.vm.prvm.packed_declaration`, `opforge.vm.prvm.packed_text`, `opforge.vm.prvm.packed_metadata`, `opforge.vm.prvm.statement_abi`, `opforge.vm.prvm.statement_compile`, `opforge.vm.prvm.statement_match`, `opforge.vm.prvm.statement_head`, `opforge.vm.prvm.operand_surface`.
 
 ## `opforge.vm.exvm.runtime`
 

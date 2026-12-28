@@ -7,7 +7,6 @@
 	.use opforge.packages.format as package
 	.use opforge.packages.names as names
 	.use opforge.assembler.layout.state as state
-	.use opforge.platform.memory as memory
 	.use opforge.vm.tkvm.abi as tokenizer_abi
 	.use opforge.vm.prvm.abi as parser_abi
 	.use opforge.vm.prvm.packed_branch as branches
@@ -68,7 +67,7 @@ validateWithCommon	.block
 	move.l d0, d7
 	cmpi.l #package.HEADER_BYTES, d7
 	blo.w bad
-	cmpi.l #memory.LIMIT, d7
+	cmpi.l #package.CAPSULE_LIMIT, d7
 	bhi.w bad
 	move.l a4, d0
 	btst #0, d0

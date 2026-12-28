@@ -65,6 +65,8 @@ DICTIONARY_REFERENCE_MASK = $7fff
 DICTIONARY_REFERENCE_LIMIT = $8000
 CAPSULE_COMMON_POINTER = -4
 CAPSULE_SHARED_PREFIX = 8
+; CPU capsule allocation is independently bounded, not a general block limit.
+CAPSULE_LIMIT = 2*1024*1024
 SharedDictionary	.struct
 CommonBytes	.long ?
 DigestFirst	.long ?

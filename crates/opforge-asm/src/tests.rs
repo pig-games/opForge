@@ -3999,7 +3999,7 @@ fn m68080_integer_slice() {
         "    CLR16 (A2)+",
         "    MOVIW.L #$1122,D2",
         "    .apollo on",
-        "    MOV3Q #7,D3",
+        "    MOVEQ #7,D3",
         "    MOVS.B D0,D1",
         "    MOVZ.W (A0),D2",
     ];
@@ -4017,7 +4017,7 @@ fn m68080_integer_slice() {
         vec![
             0x70, 0x01, 0x06, 0xC0, 0x12, 0x34, 0x4E, 0x01, 0x01, 0x02, 0x0E, 0x80, 0x10, 0x10,
             0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x24, 0x03, 0x0E, 0x11, 0x08, 0x1E, 0x0E, 0x5A,
-            0x08, 0x1E, 0x34, 0x3D, 0x11, 0x22, 0xAE, 0x43, 0x0E, 0x00, 0x10, 0x14, 0x0E, 0x50,
+            0x08, 0x1E, 0x34, 0x3D, 0x11, 0x22, 0x76, 0x07, 0x0E, 0x00, 0x10, 0x14, 0x0E, 0x50,
             0x20, 0x16,
         ]
     );
@@ -4039,19 +4039,21 @@ fn m68080_integer_slice() {
     let gated_line_a_source = [".cpu 68080", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) =
         assemble_source_entries_with_runtime_mode(&gated_line_a_source, false)
-            .expect("m68080 line-A slice should report deterministic Apollo gating diagnostics");
+            .expect("retired Line-A form should report current decoder rejection");
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.contains("MOV3Q is Apollo-gated on m68080; enable .apollo on")),
+            .any(|diag| diag.contains("not part of the current m68080 decoder")),
         "unexpected default-off line-A diagnostics: {diagnostics:?}"
     );
 
     let enabled_source = [".cpu 68080", "    .apollo on", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
-        .expect("Apollo-enabled m68080 integer forms should assemble");
+        .expect("Apollo mode must not re-enable a retired instruction");
     assert!(
-        diagnostics.is_empty(),
+        diagnostics
+            .iter()
+            .any(|d| d.contains("not part of the current m68080 decoder")),
         "unexpected Apollo-enabled integer diagnostics: {diagnostics:?}"
     );
 }
@@ -4118,11 +4120,11 @@ fn m68080_moviw_default_encoding_is_not_apollo_gated() {
     let gated_line_a_source = [".cpu 68080", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) =
         assemble_source_entries_with_runtime_mode(&gated_line_a_source, false)
-            .expect("m68080 line-A slice should report deterministic Apollo gating diagnostics");
+            .expect("retired Line-A form should report current decoder rejection");
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.contains("MOV3Q is Apollo-gated on m68080; enable .apollo on")),
+            .any(|diag| diag.contains("not part of the current m68080 decoder")),
         "unexpected default-off line-A diagnostics: {diagnostics:?}"
     );
 }
@@ -4230,7 +4232,7 @@ fn m68080_package_preserves_apollo_transition_ammx_vea_and_diagnostic_parity() {
     assert!(
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.contains("MOV3Q is Apollo-gated on m68080")),
+            .any(|diagnostic| diagnostic.contains("not part of the current m68080 decoder")),
         "unexpected Apollo-off diagnostics: {diagnostics:?}"
     );
 
@@ -4351,6 +4353,33 @@ fn m68080_ammx_pair_and_group_slice_legacy_forms_are_rejected() {
                     .any(|d| d.starts_with(&format!("{}:", index + 3))),
                 "{line}: {diagnostics:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn m68080_rejects_retired_texture_and_line_a_forms() {
+    for lockstep in [false, true] {
+        for mode in ["", ".apollo on", ".apollo off"] {
+            for instruction in [
+                "MOV3Q #7,D3",
+                "MOV3Q #-1,(A0)",
+                "TEX8.512 (A0,(A1,A2)),D0",
+                "TEX16.256 (A0,(A1,A2)),D1",
+                "TEX24.64 (A0,(A1,A2))*D0,D2",
+                "TEX.B (A0,A1*D3,A2),D4",
+            ] {
+                let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+                    &[".cpu 68080", mode, instruction],
+                    lockstep,
+                )
+                .unwrap();
+                assert!(entries.is_empty(), "{instruction}: {entries:?}");
+                assert!(
+                    diagnostics.iter().any(|d| d.starts_with("3:")),
+                    "{instruction} emitted no diagnostic"
+                );
+            }
         }
     }
 }
@@ -5688,19 +5717,21 @@ fn m68080_integer_full_extension_matrix() {
     let default_off_source = [".cpu 68080", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) =
         assemble_source_entries_with_runtime_mode(&default_off_source, false)
-            .expect("m68080 integer form should report deterministic Apollo gating diagnostics");
+            .expect("retired Line-A form should report current decoder rejection");
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.contains("MOV3Q is Apollo-gated on m68080; enable .apollo on")),
+            .any(|diag| diag.contains("not part of the current m68080 decoder")),
         "unexpected default-off integer diagnostics: {diagnostics:?}"
     );
 
     let enabled_source = [".cpu 68080", "    .apollo on", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
-        .expect("Apollo-enabled m68080 integer forms should assemble");
+        .expect("Apollo mode must not re-enable a retired instruction");
     assert!(
-        diagnostics.is_empty(),
+        diagnostics
+            .iter()
+            .any(|d| d.contains("not part of the current m68080 decoder")),
         "unexpected Apollo-enabled integer diagnostics: {diagnostics:?}"
     );
 }
@@ -8670,23 +8701,13 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (281, "    BNE.S+ $+132", vec![0x66, 0x03]),
                 (
                     384,
-                    "    TEX8.512 (A0,(A1,A2)),D0",
-                    vec![0xFE, 0x30, 0x20, 0x3E, 0x98, 0x60],
+                    "    TEX (A0,A2,A1*D3),D4",
+                    vec![0xFE, 0x28, 0x34, 0x3E, 0x10, 0x02],
                 ),
                 (
                     385,
-                    "    TEX16.256 (A0,(A1,A2)),D1",
-                    vec![0xFE, 0x30, 0x21, 0x3E, 0x9A, 0x51],
-                ),
-                (
-                    386,
-                    "    TEX24.64 (A0,(A1,A2))*D0,D2",
-                    vec![0xFE, 0x30, 0x22, 0x3E, 0x9E, 0x82],
-                ),
-                (
-                    387,
-                    "    TEX.B (A0,A1*D3,A2),D4",
-                    vec![0xFE, 0x30, 0x24, 0x3E, 0x90, 0x30],
+                    "    REX D4,(A0,A2,A1*D3)",
+                    vec![0xFE, 0x28, 0x34, 0x3F, 0x10, 0x02],
                 ),
                 (336, "    ADDQ.L #1,B0", vec![0x52, 0x08]),
                 (337, "    SUBQ.L #8,B7", vec![0x51, 0x0F]),

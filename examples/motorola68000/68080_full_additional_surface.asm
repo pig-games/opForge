@@ -32,7 +32,7 @@ branchExtBcc:
         NOP
 
         MOVIW.L #$5566,D1
-        MOV3Q #7,D2
+        MOVEQ #7,D2
         VLOADM (A0),V0,#1
         VADD.B V0,V1,V2
         VADDUS.B V0,V1,V2

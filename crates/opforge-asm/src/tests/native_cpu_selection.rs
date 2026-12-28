@@ -801,8 +801,8 @@ fn sequential_cpu_cases() -> Vec<super::native_source_cases::Case> {
         (
             "sequential-cpu-state-and-package-name",
             "68020",
-            ".cpu m68020\n.org 0\n.long 68080\n.cpu \"68080\"\n.fpu 68080\n fnop\n.apollo on\n mov3q #1,d0\n.cpu \"68020\"\n.long 68080\n.end\n".into(),
-            Some(vec![0, 1, 9, 0xf0, 0xf2, 0x80, 0, 0, 0xa2, 0x40, 0, 1, 9, 0xf0]),
+            ".cpu m68020\n.org 0\n.long 68080\n.cpu \"68080\"\n.fpu 68080\n fnop\n.apollo on\n moveq #1,d0\n.cpu \"68020\"\n.long 68080\n.end\n".into(),
+            Some(vec![0, 1, 9, 0xf0, 0xf2, 0x80, 0, 0, 0x70, 0x01, 0, 1, 9, 0xf0]),
         ),
         ("sequential-cpu-zero-page-indirect-control", "65c02", ".cpu 65c02\n.org 0\nptr .const $20\n lda (ptr)\n sta (ptr+1)\n".into(), Some(vec![0xb2,0x20,0x92,0x21])),
         ("sequential-cpu-indexed-indirect-jump-control", "65c02", ".cpu 65c02\n.org 0\nptr .const $1234\n jmp (ptr,x)\n".into(), Some(vec![0x7c,0x34,0x12])),
@@ -2208,39 +2208,20 @@ fn native_m68080_register_projections_fs_uae() {
 fn native_m68080_tex_expression_paths_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
         (
-            "tex8",
-            "TEX8.512 (A0,(A1,A2)),D0",
-            Some(&[0xfe, 0x30, 0x20, 0x3e, 0x98, 0x60]),
+            "tex",
+            "TEX (A0,A2,A1*D3),D4",
+            Some(&[0xfe, 0x28, 0x34, 0x3e, 0x10, 0x02]),
         ),
         (
-            "tex16",
-            "TEX16.256 (A0,(A1,A2)),D1",
-            Some(&[0xfe, 0x30, 0x21, 0x3e, 0x9a, 0x51]),
+            "rex",
+            "REX D4,(A0,A2,A1*D3)",
+            Some(&[0xfe, 0x28, 0x34, 0x3f, 0x10, 0x02]),
         ),
-        (
-            "tex24",
-            "TEX24.64 (A0,(A1,A2))*D0,D2",
-            Some(&[0xfe, 0x30, 0x22, 0x3e, 0x9e, 0x82]),
-        ),
-        (
-            "tex24-register-projection",
-            "TEX24.64 (A7,(A6,A5)) * d0,D7",
-            Some(&[0xfe, 0x37, 0x57, 0x3e, 0xee, 0x82]),
-        ),
-        (
-            "texb-address-on-left",
-            "TEX.B (A0,A1*D3,A2),D4",
-            Some(&[0xfe, 0x30, 0x24, 0x3e, 0x90, 0x30]),
-        ),
-        (
-            "texb-address-on-right",
-            "TEX.B (A0,D3*A1,A2),D4",
-            Some(&[0xfe, 0x30, 0x24, 0x3e, 0x90, 0x30]),
-        ),
-        ("tex24-wrong-modifier", "TEX24.64 (A0,(A1,A2))*D1,D2", None),
-        ("tex24-wrong-shape", "TEX24.64 (A0,A1,A2)*D0,D2", None),
-        ("tex24-reversed", "TEX24.64 D0*(A0,(A1,A2)),D2", None),
-        ("tex8-wrong-shape", "TEX8.512 (A0,A1,A2),D0", None),
+        ("retired-tex8", "TEX8.512 (A0,(A1,A2)),D0", None),
+        ("retired-tex16", "TEX16.256 (A0,(A1,A2)),D1", None),
+        ("retired-tex24", "TEX24.64 (A0,(A1,A2))*D0,D2", None),
+        ("retired-texb", "TEX.B (A0,A1*D3,A2),D4", None),
+        ("retired-mov3q", "MOV3Q #7,D3", None),
     ];
     run_motorola_catalog_cases("68080", ".apollo on\n", cases);
 }

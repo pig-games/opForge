@@ -4128,8 +4128,9 @@ accept the shipped `68020+` full-extension addressing forms. `68040`
 additionally accepts `MOVE16` and rejects `CALLM`, `RTM`, and `MOVEC CAAR`.
 
 The `68080` surface includes Apollo integer, AMMX, and FPU instructions,
-E/B register namespaces, and `.fpu 68080`. Instruction availability depends
-on the FPGA core build.
+D0–D31 integer data registers, V0–V31 vector registers, FP0–FP31 floating-point
+registers, and `.fpu 68080`. The target describes the current 128-bit AMMX and
+FC floating-point decoder; it does not select historical core encodings.
 
 Common forms include `moveq #7,d0` for an immediate, `move.l (a0)+,d1`
 for postincrement, and `move.l 4(a0),d1` for a displacement. The mnemonic
@@ -4159,24 +4160,26 @@ On Motorola 68000-family CPUs, `.fpu none` disables optional FPU acceptance,
 .apollo off
 ```
 
-On `68080`, `.cpu 68080` defaults to the Apollo-enabled full profile; `.apollo on`
-is accepted as an explicit no-op, and `.apollo off` is rejected
-deterministically because strict compatibility mode is not implemented in this
-full-profile build.
+On `68080`, both settings are accepted. The CPU selector determines
+instruction availability; `.apollo` does not switch between current and
+historical decoder encodings.
 
 #### 68080 instruction forms
 
-For 68080 `MOVE2.B`, `MOVE2.W`, and `MOVE2.L` address-indirect transfers,
-use `(An)` and a pair of data or address registers. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
+For 68080 `MOVE2.B`, `MOVE2.W`, and `MOVE2.L` transfers, use a
+memory effective address and a pair of data or address registers. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
 and emits `0E 51 24 03`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits
-`0E 51 2C 03`. The extension word uses the current 68080 decoder. Predecrement behavior is undefined.
+`0E 51 2C 03`. Flags follow two consecutive MOVE instructions; predecrement
+behavior is undefined.
 
 The current 68080 provides `VMOVE8` and `VMOVE16`, and the 16-byte
 masked variants `VMOVE16.BM`, `VMOVE16.WM`, `VMOVE16C`,
 `VMOVE16C.BM`, and `VMOVE16C.WM`. Use source, destination, and (for
-counted forms) the final D0–D31 count register. Both vector registers
-and ordinary indirect memory forms are supported by the current
-selector slice. Mask suffixes skip zero bytes or transparent
+counted forms) the final D0–D31 count register. Sources may be V registers, ordinary indirect, postincrement or
+predecrement memory, displacement, scaled brief indexed with an explicit displacement,
+PC-relative or explicit absolute addresses. Destinations are V registers, `(An)`,
+`(An)+`, or `-(An)`. Memory-indirect and 128-bit immediate operands
+are not accepted. Mask suffixes skip zero bytes or transparent
 `$F81F` words; count limits write enables, not normal EA updates.
 
 ```asm
@@ -4189,7 +4192,6 @@ selector slice. Mask suffixes skip zero bytes or transparent
 
 Classic `MOVE16` remains distinct from the current AMMX operation. The
 current decoder does not require source or destination data alignment.
-Physical core qualification remains separate from assembly validation.
 
 `MOVEH D3,(A1)+` stores the high word of `D3` and emits `0E 59 38 13`.
 `MOVEH` uses word size without a suffix. The package supports both directions
@@ -4201,10 +4203,10 @@ loads a texture byte and `REX Dn,(An,Ax,Ay*Dm)` stores one. `Dm` supplies
 the stride. Use A registers for the base and coordinates and D registers
 for the stride and data. For example, `TEX (A0,A2,A1*D3),D4` emits
 `FE 28 34 3E 10 02` and `REX D4,(A0,A2,A1*D3)` emits
-`FE 28 34 3F 10 02`. The legacy `TEX.B` form uses `(An,Ay*Dm,Ax)`
-and its original opcode layout.
+`FE 28 34 3F 10 02`. Coordinates are 16.16 fixed-point address registers;
+only their integer parts are used.
 
-On the **PC edition**, the 68080 long-counter branches `DBcc.L` and
+The 68080 long-counter branches `DBcc.L` and
 `FDBcc.L` use the displacement word as the base: instruction address + 2
 for `DBcc.L`, + 4 for `FDBcc.L` (after the condition word). The encoder
 checks the displacement before setting its low bit. For example, `loop: nop`
@@ -4212,10 +4214,26 @@ followed by `dbra.l d0,loop` emits `4E 71 51 C8 FF FD`. The 68080 form
 `CLR.L A1` emits `42 89`.
 These instruction forms do not require `mot` notation.
 
+`CLR8 (A0)+` and `CLR16 4(A2)` clear 8 and 16 bytes respectively.
+The destination is a writable memory effective address; alignment is not
+required. They preserve the condition codes.
+
+The integer MAC unit provides two 48-bit accumulators, `ACC0` and
+`ACC1`. The two signed 32-bit operands produce a 64-bit product.
+`MAAC <ea>,Dn,ACCn` adds a product and `MSAC <ea>,Dn,ACCn`
+subtracts it. The dual-destination forms `MAAAC`, `MASAC`,
+and `MSSAC` take a second accumulator operand and respectively
+add/add, add/subtract, or subtract/subtract. The multiplier can use a
+postfix `<<` or `>>` to shift the product by one bit. These
+forms accept the optional `.L` suffix. Identical destinations in
+`MAAAC` or `MSSAC` select the single-accumulator operation; identical
+destinations are illegal in `MASAC`. Use `MOVEC ACC0,D0` and
+`MOVEC D1,ACC1` for accumulator transfers; reading an accumulator
+clears it. Write back the value if it must be retained.
+
 On the 68080, classic `MOVE16 (A0)+,(A1)+` emits `F6 20 90 00`.
 Current AMMX operations use independent 128-bit registers `V0`–`V31`,
-not the historical E/D scalar register aliases. Integer data registers
-are D0–D31. Source/middle/destination vector operations use
+separate from integer data registers D0–D31. Source/middle/destination vector operations use
 `VADD.B (ea),Vb,Vd`, `VAND Va,Vb,Vd`, and the other current
 vector mnemonics. Pair-producing `UNPACKPIX`, `UNPACKBUSW`,
 `MERGEB`, `MERGEW`, and `MERGEL` specify the first destination V
@@ -4229,10 +4247,8 @@ V31 followed by V0, with a 32-byte pointer advance. Counts in
 literal repeat field 0–31 (1–32 registers); scalar transfers use
 four bytes per register and vector transfers use sixteen.
 
-Historical 64-bit AMMX instructions such as PADD, PMIN/PMAX, PCMP,
-VPERM, STOREM3 and PACK3216 are not current-target encodings. Migrate
-their operation and register width explicitly, rather than silently
-substituting old opcodes.
+The 68080 target accepts 128-bit vector operations only; it does not
+encode 64-bit AMMX, retired texture variants or historical Line-A forms.
 
 For classic addressing, `MOVE.W` and `MOVE.L` from explicit absolute
 `.w` or `.l` addresses to `An` select `MOVEA`. With a 68020 or later
@@ -4254,19 +4270,23 @@ Use `FLOAD.S (A0)+,FP16` or `FSTORE.D FP20,(A2)` for transfers.
 32 and 3 registers respectively; the literal repeat field is 0–31,
 and register numbering wraps modulo 32. Each register transfers eight
 bytes. Current scalar EA encoding accepts ordinary address modes and
-D0–D7 for `.L` or `.S`. Extended scalar EA and round-zero store modes
-remain subject to core qualification.
+D0–D7 for `.L` or `.S`. Round-zero store modes and extended data-register EA operands are not
+accepted. Ordinary displacement and scaled brief indexed address forms
+are supported.
 
-The current target rejects old `FMOVE`, `FMOVEM`, `FLOADI`,
-`FSTOREI`, `FMOVERZ`, `FMOVEURZ`, superseded two-operand arithmetic,
-and BANK-prefixed FPU forms. Older 68k targets retain their classic FPU
-instructions. FPU arithmetic and transfer immediates use integer
+Use `FMOVE.L` with `FPCR`, `FPSR` or `FPIAR` for control-register
+transfers, for example `FMOVE.L FPSR,D0`. These control registers are
+distinct from the FP data registers. Do not modify FPCR during ordinary
+program execution; control-register state can be saved and restored
+during exception handling or task switching. Floating-point branches
+and supported transcendental operations such as `FSIN` and `FCOS`
+remain available. FP data-register operations use FC encodings,
+not classic `FMOVE`, `FMOVEM`, or two-operand arithmetic. BANK is
+integer-only. FPU arithmetic and transfer immediates use integer
 expressions converted to the specified IEEE-754 format; for example,
 `FMUL.S #2,FP1,FP2` emits `FC 3C 12 2B 40 00 00 00`. **AmigaOS** uses
 signed 32-bit integer expressions for this conversion.
 
-The PRM limits the historical Line-A forms to Core 10280–10904. **opForge**
-still accepts those spellings for software targeting those builds.
 The MOVEC counters `BPC`, `BPW`, `DCH`, `DCM`, `STR`, `STC`, `STB`,
 and `MWR` are absent on some recent cores. `IEP3` and its historical
 alias `STH` use register code `$00C`. Use the current target forms above for FPU transfers.

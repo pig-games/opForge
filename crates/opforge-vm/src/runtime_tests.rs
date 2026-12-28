@@ -10514,7 +10514,13 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     register_mos6502_family_stack(&mut registry);
     register_motorola68000_family_stack(&mut registry);
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
-    assert_eq!(chunks.value_programs.len(), 41);
+    // The current 68080 decoder does not emit MOV3Q, so its two
+    // obsolete immediate-constraint programs must not survive serialization.
+    assert_eq!(chunks.value_programs.len(), 39);
+    assert!(!chunks
+        .value_programs
+        .iter()
+        .any(|program| program.id.starts_with("scalar.mov3q-")));
     assert!(chunks
         .value_programs
         .iter()
@@ -10529,7 +10535,7 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             .iter()
             .filter(|program| matches!(program.owner, ScopedOwner::Cpu(_)))
             .count(),
-        24,
+        22,
         "CPU packages own the 68020+ widths, 68080 branch alignment, current repeat/byte/MAC constraints, and the 65816 contextual address projections"
     );
     let package_bytes =

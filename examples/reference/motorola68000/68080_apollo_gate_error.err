@@ -6,4 +6,4 @@ Assembly failed:
       |                  ^
    10 | 
    11 |         .end
-ERROR: MOV3Q is Apollo-gated on m68080; enable .apollo on
+ERROR: instruction is not part of the current m68080 decoder

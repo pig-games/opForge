@@ -34,8 +34,8 @@ start:
         MOVIW.L #$0303,($00102200).L
 
         .apollo on
-        MOV3Q #5,D4
-        MOV3Q #-1,D5
+        MOVEQ #5,D4
+        MOVEQ #-1,D5
         ADDQ.L #1,B0
         SUBQ.L #8,B7
         CMP.L B2,D3

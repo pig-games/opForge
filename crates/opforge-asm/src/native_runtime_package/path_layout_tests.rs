@@ -89,51 +89,44 @@ fn m68080_tex_paths_lower_and_serialize_both_product_children() {
     let numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
     let programs = Programs::prepare(&numeric).unwrap();
     let wire = prepare_package(&core, &resolved).unwrap();
-    let d0 = numeric.names.iter().position(|name| name == "d0").unwrap() as u16;
-    let [d0_hi, d0_lo] = d0.to_be_bytes();
     let cases = [
         (
-            "tex24",
-            "64",
-            vec![BinaryLeft, Indirect, TupleChild(0), Register(1)],
-            vec![8, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 1],
+            vec![Indirect, TupleChild(0), Register(1)],
+            vec![1, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 1],
         ),
         (
-            "tex24",
-            "64",
-            vec![BinaryRight, NamedRegister(d0)],
-            vec![9, 0, 0, 0, 10, 0, d0_hi, d0_lo],
+            vec![Indirect, TupleChild(1), Register(1)],
+            vec![1, 0, 0, 0, 3, 1, 0, 0, 4, 0, 0, 1],
         ),
         (
-            "tex",
-            "b",
-            vec![Indirect, TupleChild(1), BinaryLeft, Register(1)],
-            vec![1, 0, 0, 0, 3, 1, 0, 0, 8, 0, 0, 0, 4, 0, 0, 1],
+            vec![Indirect, TupleChild(2), BinaryLeft, Register(1)],
+            vec![1, 0, 0, 0, 3, 2, 0, 0, 8, 0, 0, 0, 4, 0, 0, 1],
         ),
         (
-            "tex",
-            "b",
-            vec![Indirect, TupleChild(1), BinaryRight, Register(1)],
-            vec![1, 0, 0, 0, 3, 1, 0, 0, 9, 0, 0, 0, 4, 0, 0, 1],
+            vec![Indirect, TupleChild(2), BinaryRight, Register(0)],
+            vec![1, 0, 0, 0, 3, 2, 0, 0, 9, 0, 0, 0, 4, 0, 0, 0],
+        ),
+        (
+            vec![Indirect, TupleChild(2), BinaryRight, Register(4)],
+            vec![1, 0, 0, 0, 3, 2, 0, 0, 9, 0, 0, 0, 4, 0, 0, 4],
         ),
     ];
-    for (mnemonic, qualifier, operations, expected) in cases {
-        let projection = Projection::ExpressionPath {
-            operand: 0,
-            operations: operations.clone(),
-        };
-        assert!(
-            numeric.candidates.iter().any(|candidate| {
-                numeric.names[usize::from(candidate.mnemonic)] == mnemonic
-                    && candidate
-                        .qualifier
-                        .map(|id| numeric.qualifiers[usize::from(id)].as_str())
-                        == Some(qualifier)
-                    && matches!(&candidate.recipe, CandidateRecipe::SemanticSequence { stages }
-                    if stages.iter().any(|stage| stage.inputs.contains(&projection)))
-            }),
-            "{mnemonic}.{qualifier} must lower to a runnable selector with {operations:?}"
-        );
+    for (operations, expected) in cases {
+        for (mnemonic, operand) in [("tex", 0), ("rex", 1)] {
+            let projection = Projection::ExpressionPath {
+                operand,
+                operations: operations.clone(),
+            };
+            assert!(
+                numeric.candidates.iter().any(|candidate| {
+                    numeric.names[usize::from(candidate.mnemonic)] == mnemonic
+                        && candidate.qualifier.is_none()
+                        && matches!(&candidate.recipe, CandidateRecipe::SemanticSequence { stages }
+                        if stages.iter().any(|stage| stage.inputs.contains(&projection)))
+                }),
+                "{mnemonic} must lower to a runnable selector with {operations:?}"
+            );
+        }
         let (offset, bytes) = programs.paths.get(&operations).unwrap();
         let offset = *offset as usize;
         assert_eq!(bytes, &expected);

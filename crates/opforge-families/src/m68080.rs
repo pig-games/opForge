@@ -165,11 +165,14 @@ fn retired_ammx_name(mnemonic: &str) -> bool {
         .iter()
         .any(|name| name.eq_ignore_ascii_case(base))
 }
-fn unavailable_current_integer(mnemonic: &str) -> bool {
+fn unavailable_current_instruction(mnemonic: &str) -> bool {
     mnemonic.eq_ignore_ascii_case("CLR.Q")
+        || mnemonic.eq_ignore_ascii_case("TEX.B")
         || mnemonic.eq_ignore_ascii_case("CLR32")
         || mnemonic.split('.').next().is_some_and(|base| {
-            base.eq_ignore_ascii_case("TOUCH") || base.eq_ignore_ascii_case("MOVZ2")
+            ["TOUCH", "MOVZ2", "MOV3Q", "TEX8", "TEX16", "TEX24"]
+                .iter()
+                .any(|name| base.eq_ignore_ascii_case(name))
         })
 }
 

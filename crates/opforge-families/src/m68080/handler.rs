@@ -3,7 +3,6 @@
 
 //! Motorola 68080 CPU handler implementation.
 
-use crate::families::m68k::state;
 use crate::families::m68k::{
     deferred_fpu_message_for_cpu, operand::ControlRegisterKind, parse_fpu_mnemonic,
     parse_m68010_mnemonic, parse_m68080_mnemonic, parse_mnemonic, validate_fpu_target_for_cpu,
@@ -37,32 +36,6 @@ struct EncodedAmmxVea {
     a_bit: u16,
     ea_bits: u16,
     extension: Vec<u8>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TexSourceKind {
-    Nested,
-    ExternalScale,
-    ScaledInside,
-    Flat,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct ParsedTexSource {
-    base: u8,
-    v: u8,
-    u: u8,
-    modifier: Option<u8>,
-    kind: TexSourceKind,
-    span: Span,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TexVariant {
-    Tex8x512,
-    Tex16x256,
-    Tex24x64,
-    TexByte,
 }
 
 #[derive(Debug)]
@@ -111,7 +84,7 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
-        if super::unavailable_current_integer(mnemonic) {
+        if super::unavailable_current_instruction(mnemonic) {
             return EncodeResult::error("instruction is not part of the current m68080 decoder");
         }
         if super::retired_ammx_name(mnemonic) {
@@ -192,6 +165,7 @@ impl M68080CpuHandler {
                 }
                 M68080MnemonicKind::Clrq
                 | M68080MnemonicKind::Movz2
+                | M68080MnemonicKind::Mov3q
                 | M68080MnemonicKind::Touch => {
                     return EncodeResult::error(
                         "instruction is not part of the current m68080 decoder",
@@ -211,14 +185,6 @@ impl M68080CpuHandler {
                         return EncodeResult::error("MOVIW requires .L size on m68080");
                     }
                     return self.encode_moviw(operands, ctx);
-                }
-                M68080MnemonicKind::Mov3q => {
-                    if !self.apollo_mode_enabled(ctx) {
-                        return EncodeResult::error(
-                            "MOV3Q is Apollo-gated on m68080; enable .apollo on",
-                        );
-                    }
-                    return self.encode_mov3q(operands, ctx);
                 }
                 M68080MnemonicKind::Movs => {
                     return self.encode_movs(false, parsed.size, operands, ctx);
@@ -288,7 +254,9 @@ impl M68080CpuHandler {
                     return Self::encode_variable_texture(operands, false);
                 }
                 M68080MnemonicKind::Tex => {
-                    return self.encode_tex(mnemonic, parsed.size, operands, ctx);
+                    return EncodeResult::error(
+                        "instruction is not part of the current m68080 decoder",
+                    );
                 }
                 M68080MnemonicKind::Rex => {
                     if !mnemonic.eq_ignore_ascii_case("REX") {
@@ -1378,53 +1346,6 @@ impl M68080CpuHandler {
         EncodeResult::ok(bytes)
     }
 
-    fn encode_mov3q(
-        &self,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        let [src, dst] = operands else {
-            return EncodeResult::error("MOV3Q expects two operands: #<quick>,<ea>");
-        };
-        let Operand::Immediate { expr, .. } = src else {
-            return EncodeResult::error_with_span(
-                "MOV3Q source must be an immediate value",
-                src.span(),
-            );
-        };
-        let value = match M68KFamilyHandler::eval_expr(expr, ctx) {
-            Ok(v) => v,
-            Err(err) => return EncodeResult::error_with_span(err, src.span()),
-        };
-        // PRM: valid immediates are -1 and 1..7; data field encodes -1 as 0
-        let data_field: u16 = match value {
-            -1 => 0,
-            1..=7 => value as u16,
-            _ => {
-                return EncodeResult::error_with_span(
-                    format!("MOV3Q immediate {value} out of range; valid values are -1 and 1..7"),
-                    src.span(),
-                );
-            }
-        };
-        let dst_ea = match self.base.family().encode_effective_address(
-            dst,
-            Some(crate::families::m68k::OperationSize::Long),
-            ctx,
-        ) {
-            Ok(ea) => ea,
-            Err(err) => return err,
-        };
-        let mut bytes = Vec::new();
-        // PRM: 1010 <data:3> 001 <mode><reg>  (Line-A)
-        Self::emit_word(
-            &mut bytes,
-            0xA040 | (data_field << 9) | (dst_ea.bits & 0x3F),
-        );
-        bytes.extend_from_slice(&dst_ea.extension);
-        EncodeResult::ok(bytes)
-    }
-
     fn encode_movs(
         &self,
         zero_extend: bool,
@@ -1920,91 +1841,6 @@ impl M68080CpuHandler {
         ])
     }
 
-    fn encode_tex(
-        &self,
-        mnemonic: &str,
-        size: Option<crate::families::m68k::OperationSize>,
-        operands: &[Operand],
-        _ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        let [src_operand, dst_operand] = operands else {
-            return EncodeResult::error(
-                "TEX expects two operands: texture source and destination Dn",
-            );
-        };
-        let variant = match Self::parse_tex_variant(mnemonic, size) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let src = match self.parse_tex_source_operand(src_operand) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-        let dst = match Self::plain_data_register_number(
-            dst_operand,
-            "TEX destination must be D0-D7 data register",
-        ) {
-            Ok(value) => value,
-            Err(err) => return err,
-        };
-
-        let word2 = match variant {
-            TexVariant::Tex8x512 => {
-                if src.kind != TexSourceKind::Nested {
-                    return EncodeResult::error_with_span(
-                        "TEX8.512 source must use (An,(Av,Au)) syntax",
-                        src.span,
-                    );
-                }
-                Self::tex_standard_word2(src.v, 0, 0, 0, 0b110, 0, 0)
-            }
-            TexVariant::Tex16x256 => {
-                if src.kind != TexSourceKind::Nested {
-                    return EncodeResult::error_with_span(
-                        "TEX16.256 source must use (An,(Av,Au)) syntax",
-                        src.span,
-                    );
-                }
-                Self::tex_standard_word2(src.v, 0, 1, 0, 0b101, 0, 1)
-            }
-            TexVariant::Tex24x64 => {
-                if src.kind != TexSourceKind::ExternalScale || src.modifier != Some(0) {
-                    return EncodeResult::error_with_span(
-                        "TEX24.64 source must use (An,(Av,Au))*D0 syntax",
-                        src.span,
-                    );
-                }
-                Self::tex_standard_word2(src.v, 1, 1, 1, 0b000, 1, 0)
-            }
-            TexVariant::TexByte => {
-                if src.kind != TexSourceKind::ScaledInside
-                    && src.kind != TexSourceKind::ExternalScale
-                {
-                    return EncodeResult::error_with_span(
-                        "TEX.B source must use (An,Av*Dm,Au) syntax",
-                        src.span,
-                    );
-                }
-                let Some(modifier) = src.modifier else {
-                    return EncodeResult::error_with_span(
-                        "TEX.B source must use D0-D7 as the texture step register",
-                        src.span,
-                    );
-                };
-                0x8000 | (u16::from(src.v) << 12) | (u16::from(modifier) << 4)
-            }
-        };
-
-        let mut bytes = Vec::new();
-        Self::emit_word(&mut bytes, 0xFE30 | u16::from(src.base));
-        Self::emit_word(
-            &mut bytes,
-            (u16::from(src.u) << 12) | (u16::from(dst) << 8) | 0x003E,
-        );
-        Self::emit_word(&mut bytes, word2);
-        EncodeResult::ok(bytes)
-    }
-
     fn ammx_data_register_code(&self, operand: &Operand) -> Result<u8, EncodeResult<Vec<u8>>> {
         let Operand::DataRegister { register, .. } = operand else {
             return Err(EncodeResult::error_with_span(
@@ -2053,333 +1889,6 @@ impl M68080CpuHandler {
         Some(8 + value)
     }
 
-    fn parse_tex_variant(
-        mnemonic: &str,
-        size: Option<crate::families::m68k::OperationSize>,
-    ) -> Result<TexVariant, EncodeResult<Vec<u8>>> {
-        let upper = mnemonic.to_ascii_uppercase();
-        match upper.as_str() {
-            "TEX8.512" => Ok(TexVariant::Tex8x512),
-            "TEX16.256" => Ok(TexVariant::Tex16x256),
-            "TEX24.64" => Ok(TexVariant::Tex24x64),
-            _ if upper == "TEX.B"
-                || (upper == "TEX" && size == Some(crate::families::m68k::OperationSize::Byte)) =>
-            {
-                Ok(TexVariant::TexByte)
-            }
-            _ => Err(EncodeResult::error(format!(
-                "unsupported TEX form `{mnemonic}` on m68080"
-            ))),
-        }
-    }
-
-    fn parse_tex_source_operand(
-        &self,
-        operand: &Operand,
-    ) -> Result<ParsedTexSource, EncodeResult<Vec<u8>>> {
-        let Operand::TextureOperand { expr, span } = operand else {
-            return Err(EncodeResult::error_with_span(
-                "TEX source must use a texture addressing form",
-                operand.span(),
-            ));
-        };
-
-        match expr {
-            Expr::Indirect(inner, _) => self.parse_tex_nested_inner(inner, *span),
-            Expr::Binary {
-                op: BinaryOp::Multiply,
-                left,
-                right,
-                ..
-            } => {
-                let mut parsed = match left.as_ref() {
-                    Expr::Indirect(inner, _) => {
-                        let (base, v, u) = self.parse_tex_external_tuple(inner, *span)?;
-                        ParsedTexSource {
-                            base,
-                            v,
-                            u,
-                            modifier: None,
-                            kind: TexSourceKind::Nested,
-                            span: *span,
-                        }
-                    }
-                    _ => {
-                        return Err(EncodeResult::error_with_span(
-                            "TEX source must use (An,(Av,Au))*D0 syntax when scaled externally",
-                            *span,
-                        ))
-                    }
-                };
-                parsed.modifier = Some(Self::plain_data_register_number_expr(
-                    right,
-                    "TEX external scale register must be D0-D7",
-                    *span,
-                )?);
-                parsed.kind = TexSourceKind::ExternalScale;
-                Ok(parsed)
-            }
-            _ => Err(EncodeResult::error_with_span(
-                "TEX source must use (An,(Av,Au)), (An,(Av,Au))*D0, or (An,Av*Dm,Au) syntax",
-                *span,
-            )),
-        }
-    }
-
-    fn parse_tex_nested_inner(
-        &self,
-        inner: &Expr,
-        span: Span,
-    ) -> Result<ParsedTexSource, EncodeResult<Vec<u8>>> {
-        let Expr::Tuple(elements, _) = inner else {
-            return Err(EncodeResult::error_with_span(
-                "TEX source must use a parenthesized texture tuple",
-                span,
-            ));
-        };
-
-        match elements.as_slice() {
-            [base, nested] => {
-                let base_reg = Self::plain_address_register_number_expr(
-                    base,
-                    "TEX base register must be A0-A7 or SP",
-                    span,
-                )?;
-                let Expr::Indirect(coords, _) = nested else {
-                    return Err(EncodeResult::error_with_span(
-                        "TEX source must use nested (Av,Au) coordinate syntax",
-                        span,
-                    ));
-                };
-                let Expr::Tuple(coord_items, _) = coords.as_ref() else {
-                    return Err(EncodeResult::error_with_span(
-                        "TEX source must use nested (Av,Au) coordinate syntax",
-                        span,
-                    ));
-                };
-                let [v, u] = coord_items.as_slice() else {
-                    return Err(EncodeResult::error_with_span(
-                        "TEX coordinate tuple must contain Av and Au",
-                        span,
-                    ));
-                };
-                Ok(ParsedTexSource {
-                    base: base_reg,
-                    v: Self::plain_address_register_number_expr(
-                        v,
-                        "TEX V coordinate must be A0-A7 or SP",
-                        span,
-                    )?,
-                    u: Self::plain_address_register_number_expr(
-                        u,
-                        "TEX U coordinate must be A0-A7 or SP",
-                        span,
-                    )?,
-                    modifier: None,
-                    kind: TexSourceKind::Nested,
-                    span,
-                })
-            }
-            [base, scaled_v, u] => {
-                let base_reg = Self::plain_address_register_number_expr(
-                    base,
-                    "TEX base register must be A0-A7 or SP",
-                    span,
-                )?;
-                let (left, right) = match scaled_v {
-                    Expr::Binary {
-                        op: BinaryOp::Multiply,
-                        left,
-                        right,
-                        ..
-                    }
-                    | Expr::Index {
-                        base: left,
-                        index: right,
-                        ..
-                    } => (left, right),
-                    _ => {
-                        if let (Ok(v), Ok(u_reg)) = (
-                            Self::plain_address_register_number_expr(
-                                scaled_v,
-                                "TEX V coordinate must be A0-A7 or SP",
-                                span,
-                            ),
-                            Self::plain_address_register_number_expr(
-                                u,
-                                "TEX U coordinate must be A0-A7 or SP",
-                                span,
-                            ),
-                        ) {
-                            return Ok(ParsedTexSource {
-                                base: base_reg,
-                                v,
-                                u: u_reg,
-                                modifier: None,
-                                kind: TexSourceKind::Flat,
-                                span,
-                            });
-                        }
-                        return Err(EncodeResult::error_with_span(
-                            "TEX source has an unsupported tuple shape",
-                            span,
-                        ));
-                    }
-                };
-                Ok(ParsedTexSource {
-                    base: base_reg,
-                    v: Self::plain_address_register_number_expr(
-                        left,
-                        "TEX V coordinate must be A0-A7 or SP",
-                        span,
-                    )?,
-                    u: Self::plain_address_register_number_expr(
-                        u,
-                        "TEX U coordinate must be A0-A7 or SP",
-                        span,
-                    )?,
-                    modifier: Some(Self::plain_data_register_number_expr(
-                        right,
-                        "TEX.B texture step register must be D0-D7",
-                        span,
-                    )?),
-                    kind: TexSourceKind::ScaledInside,
-                    span,
-                })
-            }
-            [base, v, dm, u] => Ok(ParsedTexSource {
-                base: Self::plain_address_register_number_expr(
-                    base,
-                    "TEX base register must be A0-A7 or SP",
-                    span,
-                )?,
-                v: Self::plain_address_register_number_expr(
-                    v,
-                    "TEX V coordinate must be A0-A7 or SP",
-                    span,
-                )?,
-                u: Self::plain_address_register_number_expr(
-                    u,
-                    "TEX U coordinate must be A0-A7 or SP",
-                    span,
-                )?,
-                modifier: Some(Self::plain_data_register_number_expr(
-                    dm,
-                    "TEX.B texture step register must be D0-D7",
-                    span,
-                )?),
-                kind: TexSourceKind::ScaledInside,
-                span,
-            }),
-            _ => Err(EncodeResult::error_with_span(
-                "TEX source has an unsupported tuple shape",
-                span,
-            )),
-        }
-    }
-
-    fn parse_tex_external_tuple(
-        &self,
-        inner: &Expr,
-        span: Span,
-    ) -> Result<(u8, u8, u8), EncodeResult<Vec<u8>>> {
-        let Expr::Tuple(elements, _) = inner else {
-            return Err(EncodeResult::error_with_span(
-                "TEX source must use a parenthesized texture tuple",
-                span,
-            ));
-        };
-
-        match elements.as_slice() {
-            [base, nested] => {
-                let base_reg = Self::plain_address_register_number_expr(
-                    base,
-                    "TEX base register must be A0-A7 or SP",
-                    span,
-                )?;
-                let Expr::Indirect(coords, _) = nested else {
-                    return Err(EncodeResult::error_with_span(
-                        "TEX source must use nested (Av,Au) coordinate syntax",
-                        span,
-                    ));
-                };
-                let Expr::Tuple(coord_items, _) = coords.as_ref() else {
-                    return Err(EncodeResult::error_with_span(
-                        "TEX source must use nested (Av,Au) coordinate syntax",
-                        span,
-                    ));
-                };
-                let [v, u] = coord_items.as_slice() else {
-                    return Err(EncodeResult::error_with_span(
-                        "TEX coordinate tuple must contain Av and Au",
-                        span,
-                    ));
-                };
-                Ok((
-                    base_reg,
-                    Self::plain_address_register_number_expr(
-                        v,
-                        "TEX V coordinate must be A0-A7 or SP",
-                        span,
-                    )?,
-                    Self::plain_address_register_number_expr(
-                        u,
-                        "TEX U coordinate must be A0-A7 or SP",
-                        span,
-                    )?,
-                ))
-            }
-            [base, v, u] => Ok((
-                Self::plain_address_register_number_expr(
-                    base,
-                    "TEX base register must be A0-A7 or SP",
-                    span,
-                )?,
-                Self::plain_address_register_number_expr(
-                    v,
-                    "TEX V coordinate must be A0-A7 or SP",
-                    span,
-                )?,
-                Self::plain_address_register_number_expr(
-                    u,
-                    "TEX U coordinate must be A0-A7 or SP",
-                    span,
-                )?,
-            )),
-            _ => Err(EncodeResult::error_with_span(
-                "TEX source has an unsupported tuple shape",
-                span,
-            )),
-        }
-    }
-
-    fn plain_data_register_number(
-        operand: &Operand,
-        message: &str,
-    ) -> Result<u8, EncodeResult<Vec<u8>>> {
-        let Operand::DataRegister { register, .. } = operand else {
-            return Err(EncodeResult::error_with_span(message, operand.span()));
-        };
-        let upper = register.to_ascii_uppercase();
-        M68KFamilyHandler::data_register_number(&upper)
-            .ok_or_else(|| EncodeResult::error_with_span(message, operand.span()))
-    }
-
-    fn plain_data_register_number_expr(
-        expr: &Expr,
-        message: &str,
-        span: Span,
-    ) -> Result<u8, EncodeResult<Vec<u8>>> {
-        match expr {
-            Expr::Register(name, _) | Expr::Identifier(name, _) => {
-                let upper = name.to_ascii_uppercase();
-                M68KFamilyHandler::data_register_number(&upper)
-                    .ok_or_else(|| EncodeResult::error_with_span(message, span))
-            }
-            _ => Err(EncodeResult::error_with_span(message, span)),
-        }
-    }
-
     fn plain_address_register_number_expr(
         expr: &Expr,
         message: &str,
@@ -2393,25 +1902,6 @@ impl M68080CpuHandler {
             }
             _ => Err(EncodeResult::error_with_span(message, span)),
         }
-    }
-
-    fn tex_standard_word2(
-        v: u8,
-        size_10: u16,
-        size_9: u16,
-        size_7: u16,
-        texture: u16,
-        size_1: u16,
-        size_0: u16,
-    ) -> u16 {
-        0x8800
-            | (u16::from(v) << 12)
-            | ((size_10 & 0x1) << 10)
-            | ((size_9 & 0x1) << 9)
-            | ((size_7 & 0x1) << 7)
-            | ((texture & 0x7) << 4)
-            | ((size_1 & 0x1) << 1)
-            | (size_0 & 0x1)
     }
 
     fn movex_size_bits(
@@ -3025,9 +2515,5 @@ impl M68080CpuHandler {
 
     fn emit_word(bytes: &mut Vec<u8>, value: u16) {
         bytes.extend_from_slice(&value.to_be_bytes());
-    }
-
-    fn apollo_mode_enabled(&self, ctx: &dyn AssemblerContext) -> bool {
-        ctx.cpu_state_flag(state::APOLLO_MODE_KEY).unwrap_or(0) != 0
     }
 }

@@ -90,23 +90,15 @@ const PARAM_PERM_SECOND: &str = "enc.m68080.perm-second";
 const PARAM_AMMX_THREE_REGISTER_SECOND: &str = "enc.m68080.ammx-three-register-second";
 const PARAM_AMMX_VEA_BASE_FIRST: &str = "enc.m68080.ammx-vea-base-first";
 const PARAM_MOVE16_COUNT_SECOND: &str = "enc.m68080.move16-count-second";
-const PARAM_TEX_SECOND: &str = "enc.m68080.tex-second";
-const PARAM_TEX_STANDARD: &str = "enc.m68080.tex-standard";
-const PARAM_TEX_BYTE: &str = "enc.m68080.tex-byte";
 const FIXUP_LONG_COUNTER: &str = "fix.m68080.long-counter";
 const FIXUP_FPU_LONG_COUNTER: &str = "fix.m68080.fpu-long-counter";
 const FIXUP_EXTENDED_SHORT: &str = "fix.m68080.extended-short";
 const PARAM_SCALAR_BYTE: &str = "enc.template.scalar-byte";
-const VALUE_MOV3Q_MINUS_ONE: &str = "scalar.mov3q-minus-one";
-const VALUE_MOV3Q_POSITIVE: &str = "scalar.mov3q-positive";
 const VALUE_PERM_SELECTOR: &str = "scalar.m68080.perm-selector";
 const VALUE_PACKED_THREE_BIT_COUNT: &str = "scalar.packed-three-bit-count";
 const DIAG_ADDIW_IMMEDIATE_RANGE: &str = "encoding.addiw.immediate.range";
 const DIAG_CMPIW_IMMEDIATE_RANGE: &str = "encoding.cmpiw.immediate.range";
 const DIAG_MOVIW_IMMEDIATE_RANGE: &str = "encoding.moviw.immediate.range";
-const DIAG_MOV3Q_APOLLO_DISABLED: &str = "encoding.mov3q.apollo-disabled";
-const DIAG_MOVS_APOLLO_DISABLED: &str = "encoding.movs.apollo-disabled";
-const DIAG_MOVZ_APOLLO_DISABLED: &str = "encoding.movz.apollo-disabled";
 const DIAG_EXTUB_WORD: &str = "encoding.extub.word-size";
 const DIAG_EXTUW_MISSING_LONG: &str = "encoding.extuw.missing-long-size";
 const DIAG_PERM_SELECTOR_RANGE: &str = "encoding.perm.selector-range";
@@ -145,10 +137,6 @@ const DIAG_UNAVAILABLE_INTEGER: &str = "encoding.m68080.current-integer-unavaila
 pub(super) const DIAG_RETIRED_AMMX: &str = "encoding.m68080.retired-ammx";
 pub(super) const DIAG_RETIRED_FPU: &str = "encoding.m68080.retired-fpu";
 pub(super) const DIAG_RETIRED_FSAVE: &str = "encoding.m68080.retired-fsave";
-const DIAG_TEX8_NESTED_SHAPE: &str = "encoding.m68080.tex8-nested-shape";
-const DIAG_TEX16_NESTED_SHAPE: &str = "encoding.m68080.tex16-nested-shape";
-const DIAG_TEX_EXTERNAL_D0_SHAPE: &str = "encoding.m68080.tex-external-d0-shape";
-const DIAG_TEX_BYTE_SHAPE: &str = "encoding.m68080.tex-byte-shape";
 
 const EXTENDED_SHORT_BRANCHES: &[(&str, u32)] = &[
     ("BRA.S+", 0x60),
@@ -729,75 +717,6 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
                     ],
                 },
             ])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_TEX_SECOND.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::InputFields {
-                base_input: 0,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
-                        input: 1,
-                        shift: 12,
-                        bits: 3,
-                        min: 0,
-                        max: 7,
-                    },
-                    EncodingFieldSpec {
-                        input: 2,
-                        shift: 8,
-                        bits: 3,
-                        min: 0,
-                        max: 7,
-                    },
-                ],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_TEX_STANDARD.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::InputFields {
-                base_input: 0,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![EncodingFieldSpec {
-                    input: 1,
-                    shift: 12,
-                    bits: 3,
-                    min: 0,
-                    max: 7,
-                }],
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: PARAM_TEX_BYTE.to_string(),
-            kind: SemanticProgramKind::Encoding,
-            program: compile_encoding_program(&[EncodingStep::Fields {
-                base: 0x8000,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![
-                    EncodingFieldSpec {
-                        input: 0,
-                        shift: 12,
-                        bits: 3,
-                        min: 0,
-                        max: 7,
-                    },
-                    EncodingFieldSpec {
-                        input: 1,
-                        shift: 4,
-                        bits: 3,
-                        min: 0,
-                        max: 7,
-                    },
-                ],
-            }])?,
         },
         SemanticProgramDescriptor {
             owner: owner.clone(),
@@ -1479,32 +1398,15 @@ fn rejection_mode_selectors(owner: ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{operand}.value3,{register}");
         selectors.push(reject(mnemonic.to_string(), shape_key, &inputs));
     }
-    for mnemonic in ["TEX8.512", "TEX16.256"] {
-        let inputs = format!(
-            "{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t0/r1,{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/i/t0/r1,{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/i/t1/r1,reg1.class0"
-        );
+    // Keep unavailable texture spellings package-owned on earlier CPUs as
+    // well. No legacy encoding or expression projection is needed to reject.
+    for mnemonic in ["TEX8.512", "TEX16.256", "TEX24.64", "TEX.B"] {
         selectors.push(reject(
             mnemonic.to_string(),
-            "direct_register",
-            inputs.as_str(),
+            "direct_register|register_direct",
+            "literal:0",
         ));
     }
-    let tex24_inputs = format!(
-        "{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/l/i/t0/r1,{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/l/i/t1/i/t0/r1,{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/l/i/t1/i/t1/r1,{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/r/nD0,reg1.class0"
-    );
-    selectors.push(reject(
-        "TEX24.64".to_string(),
-        "direct_register",
-        tex24_inputs.as_str(),
-    ));
-    let tex_byte_inputs = format!(
-        "{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t0/r1,{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/l/r1,{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/r/r0,{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t2/r1,reg1.class0"
-    );
-    selectors.push(reject(
-        "TEX.B".to_string(),
-        "direct_register",
-        tex_byte_inputs.as_str(),
-    ));
     selectors.push(ModeSelectorDescriptor {
         owner: owner.clone(),
         mnemonic: "FMOVE.D".to_string(),
@@ -1540,24 +1442,6 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
     programs.push(current_mac::direction_value(&owner)?);
     programs.extend([
         branches::alignment(&owner)?,
-        ValueProgramDescriptor {
-            owner: owner.clone(),
-            id: VALUE_MOV3Q_MINUS_ONE.to_string(),
-            opcode_version: VALUE_VM_OPCODE_VERSION_V1,
-            program: compile_value_program(
-                ValueProgramSource::Input(0),
-                &[ValueConstraint::InclusiveRange { min: -1, max: -1 }],
-            )?,
-        },
-        ValueProgramDescriptor {
-            owner,
-            id: VALUE_MOV3Q_POSITIVE.to_string(),
-            opcode_version: VALUE_VM_OPCODE_VERSION_V1,
-            program: compile_value_program(
-                ValueProgramSource::Input(0),
-                &[ValueConstraint::InclusiveRange { min: 1, max: 7 }],
-            )?,
-        },
         ValueProgramDescriptor {
             owner: ScopedOwner::Cpu("m68080".to_string()),
             id: VALUE_PERM_SELECTOR.to_string(),
@@ -1613,6 +1497,11 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     selectors.extend(current_mac::selectors(&owner));
     selectors.extend(current_fpu_control::selectors(&owner));
     for (mnemonic, shape) in [
+        ("MOV3Q", "immediate_register|immediate_direct"),
+        ("TEX8.512", "direct_register|register_direct"),
+        ("TEX16.256", "direct_register|register_direct"),
+        ("TEX24.64", "direct_register|register_direct"),
+        ("TEX.B", "direct_register|register_direct"),
         ("CLR.Q", "register|direct|immediate"),
         ("CLR32", "register|direct|immediate"),
         ("TOUCH", "register|direct|immediate"),
@@ -2092,34 +1981,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         });
     }
 
-    selectors.extend([
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOV3Q".to_string(),
-            shape_key: "immediate_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.apollo_mode=1?{DIAG_MOV3Q_APOLLO_DISABLED};{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_MOV3Q_MINUS_ONE}:expr0;encode:{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0,reg1.class0",
-                0xa040_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOV3Q".to_string(),
-            shape_key: "immediate_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.apollo_mode=1?{DIAG_MOV3Q_APOLLO_DISABLED};{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_MOV3Q_POSITIVE}:expr0,reg1.class0",
-                0xa040_u32
-            ),
-            priority: 1,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-    ]);
     selectors.push(ModeSelectorDescriptor {
         owner: owner.clone(),
         mnemonic: "DBRA.L".to_string(),
@@ -2234,117 +2095,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         }
     }
 
-    for (priority, (mnemonic, third_base)) in [("TEX8.512", 0x8860_u32), ("TEX16.256", 0x8a51)]
-        .into_iter()
-        .enumerate()
-    {
-        let base = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t0/r1");
-        let v = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/i/t0/r1");
-        let u = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/i/t1/r1");
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: mnemonic.to_string(),
-            shape_key: "direct_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{base},{v},{u},reg1.class0;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}65072,{base};encode:{PARAM_TEX_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{TEXTURE_LOAD_OPCODE},{u},reg1.class0;encode:{PARAM_TEX_STANDARD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{third_base},{v}"
-            ),
-            priority: priority as u16,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-    }
-    {
-        let base = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/l/i/t0/r1");
-        let v = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/l/i/t1/i/t0/r1");
-        let u = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/l/i/t1/i/t1/r1");
-        let modifier = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/r/nD0");
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "TEX24.64".to_string(),
-            shape_key: "direct_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{base},{v},{u},{modifier},reg1.class0;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}65072,{base};encode:{PARAM_TEX_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{TEXTURE_LOAD_OPCODE},{u},reg1.class0;encode:{PARAM_TEX_STANDARD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}36482,{v}"
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-    }
-    for (priority, (v_side, modifier_side)) in [("l", "r"), ("r", "l")].into_iter().enumerate() {
-        let base = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t0/r1");
-        let v = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/{v_side}/r1");
-        let modifier = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/{modifier_side}/r0");
-        let u = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t2/r1");
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "TEX.B".to_string(),
-            shape_key: "direct_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{base},{v},{modifier},{u},reg1.class0;encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}65072,{base};encode:{PARAM_TEX_SECOND}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{TEXTURE_LOAD_OPCODE},{u},reg1.class0;encode:{PARAM_TEX_BYTE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{v},{modifier}"
-            ),
-            priority: priority as u16,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-    }
-    {
-        let base = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t0/r1");
-        let v = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/r1");
-        let u = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t2/r1");
-        for (priority, (mnemonic, diagnostic)) in [
-            ("TEX8.512", DIAG_TEX8_NESTED_SHAPE),
-            ("TEX16.256", DIAG_TEX16_NESTED_SHAPE),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            selectors.push(ModeSelectorDescriptor {
-                owner: owner.clone(),
-                mnemonic: mnemonic.to_string(),
-                shape_key: "direct_register".to_string(),
-                mode_key: "semantic".to_string(),
-                operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{base},{v},{u},reg1.class0"
-                ),
-                priority: (100 + priority) as u16,
-                unstable_widen: false,
-                width_rank: 0,
-            });
-        }
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "TEX.B".to_string(),
-            shape_key: "direct_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_TEX_BYTE_SHAPE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{base},{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/i/t0/r1,{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/i/t1/i/t1/r1,reg1.class0"
-            ),
-            priority: 100,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-    }
-    {
-        let base = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/l/i/t0/r1");
-        let v = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/l/i/t1/i/t0/r1");
-        let u = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/l/i/t1/i/t1/r1");
-        let modifier = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}0/r/r0");
-        selectors.push(ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "TEX24.64".to_string(),
-            shape_key: "direct_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_TEX_EXTERNAL_D0_SHAPE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{base},{v},{u},{modifier},reg1.class0"
-            ),
-            priority: 100,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-    }
     selectors.extend([
         // Apollo permits CLR.L on address registers. Keep the family's
         // invalid-destination diagnostic for earlier CPUs.
@@ -2623,18 +2373,6 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
                     .to_string(),
         },
         DiagnosticDescriptor {
-            code: DIAG_MOV3Q_APOLLO_DISABLED.to_string(),
-            message_template: "MOV3Q is Apollo-gated on m68080; enable .apollo on".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_MOVS_APOLLO_DISABLED.to_string(),
-            message_template: "MOVS is Apollo-gated on m68080; enable .apollo on".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_MOVZ_APOLLO_DISABLED.to_string(),
-            message_template: "MOVZ is Apollo-gated on m68080; enable .apollo on".to_string(),
-        },
-        DiagnosticDescriptor {
             code: DIAG_EXTUB_WORD.to_string(),
             message_template: "EXTUB does not support .W size".to_string(),
         },
@@ -2777,22 +2515,6 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
         DiagnosticDescriptor {
             code: DIAG_FPU_REGISTER_FORM.to_string(),
             message_template: "FSIN currently supports FP-register forms on m68080".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_TEX8_NESTED_SHAPE.to_string(),
-            message_template: "TEX8.512 source must use (An,(Av,Au)) syntax".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_TEX16_NESTED_SHAPE.to_string(),
-            message_template: "TEX16.256 source must use (An,(Av,Au)) syntax".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_TEX_EXTERNAL_D0_SHAPE.to_string(),
-            message_template: "TEX24.64 source must use (An,(Av,Au))*D0 syntax".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_TEX_BYTE_SHAPE.to_string(),
-            message_template: "TEX.B source must use (An,Av*Dm,Au) syntax".to_string(),
         },
     ]
 }

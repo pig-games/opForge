@@ -32,13 +32,11 @@ documented_divergence_kind = "opforge_success_oracle_error"
 documented_divergence_reason = "opForge accepts MOVIW.L with the regular PRM 68080 encoding, while vasm 68080 does not recognise MOVIW as a valid mnemonic"
 
 [[fixtures]]
-id = "68080-mov3q-core-divergence"
+id = "68080-retired-mov3q"
 cpu = "68080"
-path = "documented_divergence/68080_mov3q_core.asm"
-expected_outcome = "documented_divergence"
-compare_mode = "bytes"
-documented_divergence_kind = "opforge_success_oracle_error"
-documented_divergence_reason = "opForge accepts MOV3Q with PRM-true Line-A encoding, while vasm 68080 rejects MOV3Q as an unsupported CPU feature"
+path = "negative/68080_retired_mov3q.asm"
+expected_outcome = "error"
+compare_mode = "error_class"
 
 [[fixtures]]
 id = "68080-bregister-core-divergence"

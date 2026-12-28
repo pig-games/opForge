@@ -2061,6 +2061,26 @@ fn project_runtime_input(
             // to a resolved register-expression path just as it does to a
             // direct register. Keep the desktop evaluator in lockstep.
             project_expr_path(spec, ExprPathScalar::Exact, input, expr_ctx)?
+        } else if value_program.context.is_none()
+            && matches!(
+                Source::decode(projected_source),
+                Ok(Source::Indirect { .. } | Source::Tuple { .. })
+            )
+        {
+            // The native projection record already supports applying a value program
+            // to wrapped or tuple register observations. Keep the desktop evaluator
+            // aligned without assigning any CPU-specific meaning to register indices.
+            let Some(value) = project_source(
+                &Source::decode(projected_source)?,
+                input,
+                expr_ctx,
+                diagnostic,
+            )?
+            else {
+                // Structural register mismatch is not an unresolved scalar.
+                return Ok(None);
+            };
+            Some(value)
         } else if let Some((index, bracketed)) = indirect_value_source(projected_source) {
             let index = index
                 .parse::<usize>()

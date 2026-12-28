@@ -23,6 +23,21 @@ pub(super) fn splat_byte_value(
         )?,
     })
 }
+pub(super) const VALUE_ADDRESS_LOW: &str = "value.m68080.address-index-low";
+pub(super) fn address_low_value(
+    owner: &ScopedOwner,
+) -> Result<ValueProgramDescriptor, OpcpuCodecError> {
+    Ok(ValueProgramDescriptor {
+        owner: owner.clone(),
+        id: VALUE_ADDRESS_LOW.into(),
+        opcode_version: VALUE_VM_OPCODE_VERSION_V1,
+        program: compile_value_program(
+            ValueProgramSource::Input(0),
+            &[ValueConstraint::ExtractBits { lsb: 0, bits: 3 }],
+        )?,
+    })
+}
+
 const REGISTER_WORDS: &str = "enc.m68080.current-vector-register-words";
 const REGISTER_PAIR_WORDS: &str = "enc.m68080.current-vector-register-pair-words";
 const MEMORY_WORDS: &str = "enc.m68080.current-vector-memory-words";
@@ -281,7 +296,7 @@ pub(super) fn banked_memory_forms(ea: u8) -> Vec<MemoryForm> {
             matches: reg.clone(),
             mode,
             banked: true,
-            low: reg,
+            low: format!("{MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX}{VALUE_ADDRESS_LOW}:{reg}"),
             extension: String::new(),
         });
     }
@@ -294,7 +309,7 @@ pub(super) fn banked_memory_forms(ea: u8) -> Vec<MemoryForm> {
         ),
         mode: 0x28,
         banked: true,
-        low: base,
+        low: format!("{MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX}{VALUE_ADDRESS_LOW}:{base}"),
         extension: format!(
             ";fixup:{}{sep}{displacement}",
             super::direct_fpu::FIXUP_DIRECT_FPU_DISPLACEMENT
@@ -303,7 +318,7 @@ pub(super) fn banked_memory_forms(ea: u8) -> Vec<MemoryForm> {
     forms
 }
 
-fn vector_memory_forms(ea: u8, store: bool) -> impl Iterator<Item = MemoryForm> {
+pub(super) fn vector_memory_forms(ea: u8, store: bool) -> impl Iterator<Item = MemoryForm> {
     memory_forms(ea, store)
         .into_iter()
         .chain(banked_memory_forms(ea))

@@ -151,6 +151,14 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 "",
             );
             add(
+                "register",
+                "reg0.class11",
+                8,
+                &format!("reg0.class11{mask}7"),
+                &format!("{literal}1"),
+                "",
+            );
+            add(
                 "immediate",
                 "immediate0",
                 0x38,
@@ -158,13 +166,13 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 &format!("{literal}0"),
                 &format!(";encode:{PARAM_SCALAR_LONG}{sep}expr0"),
             );
-            for ea in current_vector::memory_forms(0, false) {
+            for ea in current_vector::vector_memory_forms(0, false) {
                 add(
                     "direct",
                     &ea.matches,
                     ea.mode,
                     &ea.low,
-                    &format!("{literal}0"),
+                    &format!("{literal}{}", u16::from(ea.banked)),
                     &ea.extension,
                 );
             }

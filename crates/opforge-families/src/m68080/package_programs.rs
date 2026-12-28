@@ -284,10 +284,10 @@ pub fn compile_register_input(register: &str) -> Option<(u16, u16)> {
         "D" if index <= 7 => Some((0, index)),
         "D" if index < 32 => Some((super::CURRENT_DATA_BANK_CLASS, index)),
         "A" if index <= 7 => Some((1, index)),
-        "A" if index < 16 => Some((super::CURRENT_ADDRESS_BANK_CLASS, index - 8)),
+        "A" if index < 16 => Some((super::CURRENT_ADDRESS_BANK_CLASS, index)),
         "V" if index < 32 => Some((super::CURRENT_VECTOR_CLASS, index)),
         "E" if index <= 23 => Some((super::CURRENT_DATA_BANK_CLASS, index + 8)),
-        "B" if index <= 7 => Some((super::CURRENT_ADDRESS_BANK_CLASS, index)),
+        "B" if index <= 7 => Some((super::CURRENT_ADDRESS_BANK_CLASS, index + 8)),
         _ => None,
     }
 }
@@ -305,14 +305,14 @@ pub fn register_encodings() -> Vec<RegisterEncodingDescriptor> {
             owner: owner.clone(),
             id: format!("B{index}"),
             class: super::CURRENT_ADDRESS_BANK_CLASS,
-            index,
+            index: index + 8,
         }))
         .collect::<Vec<_>>();
     encodings.extend((8_u16..16).map(|index| RegisterEncodingDescriptor {
         owner: owner.clone(),
         id: format!("A{index}"),
         class: super::CURRENT_ADDRESS_BANK_CLASS,
-        index: index - 8,
+        index,
     }));
     encodings.extend((8_u16..32).map(|index| RegisterEncodingDescriptor {
         owner: owner.clone(),
@@ -1448,6 +1448,7 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
     let owner = ScopedOwner::Cpu("m68080".to_string());
     let mut programs = direct_fpu::repeat_value_programs(&owner)?;
     programs.push(current_vector::splat_byte_value(&owner)?);
+    programs.push(current_vector::address_low_value(&owner)?);
     programs.push(current_mac::distinct_value(&owner)?);
     programs.push(current_mac::direction_value(&owner)?);
     programs.extend([
@@ -1630,7 +1631,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "direct_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2;encode:{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class1,reg1.class11;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0",
+                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2;encode:{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class1,reg1.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0",
                 0x4168_u32
             ),
             priority: 0,
@@ -1643,8 +1644,8 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "direct_register".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class11,reg1.class1",
-                0x41c8_u32
+                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_0_9}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},{MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX}{}:{MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX}0.class11,reg1.class1",
+                0x41c8_u32, current_vector::VALUE_ADDRESS_LOW
             ),
             priority: 1,
             unstable_widen: false,
@@ -1842,9 +1843,13 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         ("MOVE2.L", 0x0e80),
     ] {
         for (ea_operand, pair_operand, direction) in [(0, 1, 0), (1, 0, MOVE2_STORE_BIT)] {
-            for ea in current_vector::memory_forms(ea_operand, direction != 0) {
-                for (left_classes, left_address) in [("classes0+12", false), ("class1", true)] {
-                    for (right_classes, right_address) in [("classes0+12", false), ("class1", true)]
+            for ea in current_vector::vector_memory_forms(ea_operand, direction != 0) {
+                // Keep one address-class projection for lower and upper address
+                // registers. Their architectural indices yield BB/CC directly.
+                for (left_classes, left_address) in [("classes0+12", false), ("classes1+11", true)]
+                {
+                    for (right_classes, right_address) in
+                        [("classes0+12", false), ("classes1+11", true)]
                     {
                         let left = format!(
                             "{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg0.{left_classes}"
@@ -1854,6 +1859,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                         );
                         let extension_base = MOVE2_EXTENSION_OPCODE
                             | direction
+                            | (u16::from(ea.banked) << 8)
                             | (u16::from(left_address) << 15)
                             | (u16::from(right_address) << 3);
                         let shift = MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX;

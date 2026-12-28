@@ -33,6 +33,13 @@ struct ScalarTransferForm {
     memory_only: bool,
 }
 
+struct EncodedCurrentEa {
+    bank: u16,
+    bits: u16,
+    extension: Vec<u8>,
+    kind: EffectiveAddressKind,
+}
+
 struct EncodedAmmxVea {
     a_bit: u16,
     ea_bits: u16,
@@ -916,6 +923,45 @@ impl M68080CpuHandler {
         message.replace("m68020", "m68080")
     }
 
+    /// Current integer nEA carries a separate two-bit register bank. For the
+    /// upper address file only canonical simple EAs are currently supported.
+    fn encode_current_nea(
+        &self,
+        operand: &Operand,
+        size: Option<OperationSize>,
+        ctx: &dyn AssemblerContext,
+    ) -> Result<EncodedCurrentEa, EncodeResult<Vec<u8>>> {
+        let mut canonical = operand.clone();
+        let register = match &mut canonical {
+            Operand::AddressRegister { register, .. }
+            | Operand::AddressIndirect { register, .. }
+            | Operand::AddressPostincrement { register, .. }
+            | Operand::AddressPredecrement { register, .. } => Some(register),
+            Operand::AddressDisplacement { base, .. } => Some(base),
+            _ => None,
+        };
+        let bank = if let Some(register) = register {
+            if let Some(index) = Self::ammx_banked_address_register_number(register) {
+                *register = format!("A{index}");
+                1
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let ea = self
+            .base
+            .family()
+            .encode_effective_address(&canonical, size, ctx)?;
+        Ok(EncodedCurrentEa {
+            bank,
+            bits: ea.bits,
+            extension: ea.extension,
+            kind: ea.kind,
+        })
+    }
+
     fn encode_current_long_arithmetic(
         &self,
         mnemonic: &str,
@@ -940,11 +986,7 @@ impl M68080CpuHandler {
         {
             (bank, low, Vec::new())
         } else {
-            let ea = match self.base.family().encode_effective_address(
-                source,
-                Some(OperationSize::Long),
-                ctx,
-            ) {
+            let ea = match self.encode_current_nea(source, Some(OperationSize::Long), ctx) {
                 Ok(ea) => ea,
                 Err(err) => return err,
             };
@@ -953,7 +995,7 @@ impl M68080CpuHandler {
                     "invalid current long arithmetic source effective address",
                 );
             }
-            (0, ea.bits, ea.extension)
+            (ea.bank, ea.bits, ea.extension)
         };
         let name = mnemonic.to_ascii_uppercase();
         let first = if name.starts_with("DIV") {
@@ -1051,11 +1093,7 @@ impl M68080CpuHandler {
             if let Some((bank, low)) = Self::current_scalar_fields(source) {
                 (bank, low, Vec::new())
             } else {
-                let ea = match self.base.family().encode_effective_address(
-                    source,
-                    Some(OperationSize::Long),
-                    ctx,
-                ) {
+                let ea = match self.encode_current_nea(source, Some(OperationSize::Long), ctx) {
                     Ok(ea) => ea,
                     Err(err) => return err,
                 };
@@ -1067,7 +1105,7 @@ impl M68080CpuHandler {
                 {
                     return EncodeResult::error("invalid current MAC source effective address");
                 }
-                (0, ea.bits, ea.extension)
+                (ea.bank, ea.bits, ea.extension)
             };
         let op = match mnemonic {
             "MAAC" | "MAAAC" => 0,
@@ -1119,11 +1157,7 @@ impl M68080CpuHandler {
                 "current instruction does not support memory-indirect effective addresses",
             );
         }
-        let ea = match self
-            .base
-            .family()
-            .encode_effective_address(destination, None, ctx)
-        {
+        let ea = match self.encode_current_nea(destination, None, ctx) {
             Ok(ea) => ea,
             Err(err) => return err,
         };
@@ -1132,7 +1166,7 @@ impl M68080CpuHandler {
         }
         let mut bytes = Vec::new();
         Self::emit_word(&mut bytes, first | (ea.bits & 0x3f));
-        Self::emit_word(&mut bytes, 0x081e);
+        Self::emit_word(&mut bytes, 0x081e | (ea.bank << 8));
         bytes.extend_from_slice(&ea.extension);
         EncodeResult::ok(bytes)
     }
@@ -1638,19 +1672,23 @@ impl M68080CpuHandler {
         let [source, destination] = operands else {
             return EncodeResult::error(format!("{mnemonic} expects two operands: <ea>,Dn"));
         };
-        let Some(fields) = Self::current_scalar_fields(destination) else {
-            return EncodeResult::error(format!("{mnemonic} destination must be D0-D31"));
+        let (ea, fields, store) = if let Some(fields) = Self::current_scalar_fields(destination) {
+            (source, fields, false)
+        } else if let Some(fields) = Self::current_scalar_fields(source) {
+            (destination, fields, true)
+        } else {
+            return EncodeResult::error(format!("{mnemonic} requires a D0-D31 operand"));
         };
         self.encode_current_scalar_transfer(
             ScalarTransferForm {
                 mnemonic,
                 size,
                 selector: if zero_extend { 0x16 } else { 0x14 },
-                memory_only: false,
+                memory_only: store,
             },
-            source,
+            ea,
             fields,
-            false,
+            store,
             ctx,
         )
     }
@@ -1731,45 +1769,40 @@ impl M68080CpuHandler {
                 "current instruction does not support memory-indirect effective addresses",
             );
         }
-        let (ea_bank, ea_bits, extension) = if let Some((bank, low)) =
-            Self::current_scalar_fields(ea_operand)
-        {
-            if memory_only {
-                return EncodeResult::error(format!(
-                    "invalid {} effective address for {mnemonic}",
-                    if store { "destination" } else { "source" }
-                ));
-            }
-            (bank, low, Vec::new())
-        } else {
-            let ea = match self
-                .base
-                .family()
-                .encode_effective_address(ea_operand, Some(size), ctx)
-            {
-                Ok(ea) => ea,
-                Err(err) => return err,
-            };
-            let valid = if memory_only {
-                if store {
-                    Self::integer_memory_destination(ea.kind)
-                } else {
-                    Self::integer_memory_source(ea.kind)
+        let (ea_bank, ea_bits, extension) =
+            if let Some((bank, low)) = Self::current_scalar_fields(ea_operand) {
+                if memory_only {
+                    return EncodeResult::error(format!(
+                        "invalid {} effective address for {mnemonic}",
+                        if store { "destination" } else { "source" }
+                    ));
                 }
-            } else if store {
-                M68KFamilyHandler::move_allows_destination(ea.kind)
-                    && ea.kind != EffectiveAddressKind::AddressRegister
+                (bank, low, Vec::new())
             } else {
-                M68KFamilyHandler::move_allows_source(ea.kind, size)
+                let ea = match self.encode_current_nea(ea_operand, Some(size), ctx) {
+                    Ok(ea) => ea,
+                    Err(err) => return err,
+                };
+                let valid = if memory_only {
+                    if store {
+                        Self::integer_memory_destination(ea.kind)
+                    } else {
+                        Self::integer_memory_source(ea.kind)
+                    }
+                } else if store {
+                    M68KFamilyHandler::move_allows_destination(ea.kind)
+                        && ea.kind != EffectiveAddressKind::AddressRegister
+                } else {
+                    M68KFamilyHandler::move_allows_source(ea.kind, size)
+                };
+                if !valid {
+                    return EncodeResult::error(format!(
+                        "invalid {} effective address for {mnemonic}",
+                        if store { "destination" } else { "source" }
+                    ));
+                }
+                (ea.bank, ea.bits, ea.extension)
             };
-            if !valid {
-                return EncodeResult::error(format!(
-                    "invalid {} effective address for {mnemonic}",
-                    if store { "destination" } else { "source" }
-                ));
-            }
-            (0, ea.bits, ea.extension)
-        };
         let mut bytes = Vec::new();
         Self::emit_word(
             &mut bytes,
@@ -1997,11 +2030,7 @@ impl M68080CpuHandler {
                 "MOVE2 does not support memory-indirect effective addresses",
             );
         }
-        let ea = match self
-            .base
-            .family()
-            .encode_effective_address(ea_operand, Some(size), ctx)
-        {
+        let ea = match self.encode_current_nea(ea_operand, Some(size), ctx) {
             Ok(ea) => ea,
             Err(err) => return err,
         };
@@ -2038,6 +2067,7 @@ impl M68080CpuHandler {
         );
         let second_word = (left_bits << 12)
             | (u16::from(pair_to_ea) * MOVE2_STORE_BIT)
+            | (ea.bank << 8)
             | (left_bank << 6)
             | (right_bank << 4)
             | right_bits
@@ -2267,6 +2297,9 @@ impl M68080CpuHandler {
             }
             if let Some(fields) = Self::banked_data_register_descriptor(name) {
                 return Ok(fields);
+            }
+            if let Some(index) = Self::ammx_banked_address_register_number(name) {
+                return Ok((1, 8 + u16::from(index)));
             }
             Err(EncodeResult::error_with_span(
                 "68080 register pair requires supported data or address registers",

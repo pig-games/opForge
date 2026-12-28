@@ -5077,6 +5077,68 @@ fn m68080_current_scalar_transfer_words() {
 }
 
 #[test]
+fn m68080_current_upper_address_nea_words() {
+    // The current nEA's AA field and the pair's BB/CC are independent.
+    let cases: &[(&str, &[u8])] = &[
+        ("    MOVEX.L A8,D25", &[0x0e, 0x88, 0x11, 0xd0]),
+        ("    MOVEX.W (A9),D17", &[0x0e, 0x51, 0x11, 0x90]),
+        ("    MOVEX.W D17,(A9)", &[0x0e, 0x51, 0x19, 0x90]),
+        ("    MOVEH.W D19,(A9)+", &[0x0e, 0x59, 0x39, 0x93]),
+        ("    MOVS.W D25,(A10)", &[0x0e, 0x52, 0x19, 0xd4]),
+        ("    MOVZ.W D27,4(A12)", &[0x0e, 0x6c, 0x39, 0xd6, 0, 4]),
+        ("    CLR8 (A8)+", &[0x0e, 0x18, 0x09, 0x1e]),
+        ("    CLR16 16(A9)", &[0x0e, 0x69, 0x09, 0x1e, 0, 16]),
+        ("    MAAC (A8)+,D18,ACC0", &[0x4c, 0x18, 0x21, 0xa0]),
+        (
+            "    MOVE2.W (A8)+,.pair(D10,D25)",
+            &[0x0e, 0x58, 0x25, 0x71],
+        ),
+        (
+            "    MOVE2.L .pair(D18,A12),(A9)+",
+            &[0x0e, 0x99, 0x2d, 0x9c],
+        ),
+        (
+            "    MOVE2.L 16(A11),.pair(A13,A14)",
+            &[0x0e, 0xab, 0xd5, 0x5e, 0, 16],
+        ),
+        (
+            "    MOVE2.L 16(B3),.pair(B5,B6)",
+            &[0x0e, 0xab, 0xd5, 0x5e, 0, 16],
+        ),
+        ("    MULS.L (A8),D20", &[0x4c, 0x10, 0x49, 0x80]),
+        ("    DIVS.L 4(A9),D22", &[0x4c, 0x69, 0x69, 0x80, 0, 4]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MOVEX.L D1,A8",
+            "    MOVZ.W D27,A12",
+            "    MOVS.B D25,#3",
+            "    MOVEA.L (A0)+,A8",
+            "    CLR8 A8",
+            "    MOVE2.L (A8),.pair(V1,A9)",
+            "    DIVSL.L (A8),.pair(D5,D6)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn m68080_current_banked_move2_and_texture_words() {
     // Word 2 AA,BB,CC are independent two-bit bank selectors.
     // TEX/REX W1 B,D extend the four-bit scalar fields in W2.

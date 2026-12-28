@@ -58,10 +58,10 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         ("MOVEX.L", 2, 0x10, true, false),
         ("MOVEH", 1, 0x13, true, true),
         ("MOVEH.W", 1, 0x13, true, true),
-        ("MOVS.B", 0, 0x14, false, false),
-        ("MOVS.W", 1, 0x14, false, false),
-        ("MOVZ.B", 0, 0x16, false, false),
-        ("MOVZ.W", 1, 0x16, false, false),
+        ("MOVS.B", 0, 0x14, true, false),
+        ("MOVS.W", 1, 0x14, true, false),
+        ("MOVZ.B", 0, 0x16, true, false),
+        ("MOVZ.W", 1, 0x16, true, false),
     ] {
         for store in [false, true] {
             if store && !store_supported {
@@ -90,13 +90,13 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         priority: 0, unstable_widen: false, width_rank: 0,
                     });
             };
-            for ea in current_vector::memory_forms(ea_slot, store) {
+            for ea in current_vector::vector_memory_forms(ea_slot, store) {
                 add(
                     direct_shape,
                     &ea.matches,
                     ea.mode,
                     &ea.low,
-                    &format!("{literal}0"),
+                    &format!("{literal}{}", u16::from(ea.banked)),
                     &ea.extension,
                 );
             }
@@ -115,6 +115,15 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 if width != 0 {
                     let ea = format!("reg{ea_slot}.class1");
                     add("register_register", &ea, 8, &ea, &format!("{literal}0"), "");
+                    let high = format!("reg{ea_slot}.class11");
+                    add(
+                        "register_register",
+                        &high,
+                        8,
+                        &format!("{high}{mask}7"),
+                        &format!("{literal}1"),
+                        "",
+                    );
                 }
                 let (program, payload) = match width {
                     0 => (
@@ -181,13 +190,13 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             "",
         );
         add("immediate_register", "immediate0", 0x38, &format!("{literal}4"), &format!("{literal}0"), &format!(";encode:{PARAM_SCALAR_LONG}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{}:expr0", crate::families::m68k::package_programs::VALUE_IMMEDIATE_LONG));
-        for ea in current_vector::memory_forms(0, false) {
+        for ea in current_vector::vector_memory_forms(0, false) {
             add(
                 "direct_register",
                 &ea.matches,
                 ea.mode,
                 &ea.low,
-                &format!("{literal}0"),
+                &format!("{literal}{}", u16::from(ea.banked)),
                 &ea.extension,
             );
         }
@@ -230,13 +239,13 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     "",
                 );
                 add("immediate_direct", "immediate0", 0x38, &format!("{literal}4"), &format!("{literal}0"), &format!(";encode:{PARAM_SCALAR_LONG}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{}:expr0", crate::families::m68k::package_programs::VALUE_IMMEDIATE_LONG));
-                for ea in current_vector::memory_forms(0, false) {
+                for ea in current_vector::vector_memory_forms(0, false) {
                     add(
                         "direct_direct",
                         &ea.matches,
                         ea.mode,
                         &ea.low,
-                        &format!("{literal}0"),
+                        &format!("{literal}{}", u16::from(ea.banked)),
                         &ea.extension,
                     );
                 }
@@ -276,10 +285,10 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         }
     }
     for (mnemonic, first) in [("CLR8", 0x0e00), ("CLR16", 0x0e40)] {
-        for ea in current_vector::memory_forms(0, true) {
+        for ea in current_vector::vector_memory_forms(0, true) {
             selectors.push(ModeSelectorDescriptor {
                 owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: "direct".into(), mode_key: "semantic".into(),
-                operand_plan: format!("{seq}match:_{sep}{};encode:{TRANSFER}{sep}{literal}{},{},{literal}2078,{literal}0,{literal}0,{literal}0{}", ea.matches, first | ea.mode, ea.low, ea.extension),
+                operand_plan: format!("{seq}match:_{sep}{};encode:{TRANSFER}{sep}{literal}{},{},{literal}2078,{literal}0,{literal}0,{literal}{}{}", ea.matches, first | ea.mode, ea.low, u16::from(ea.banked), ea.extension),
                 priority: 0, unstable_widen: false, width_rank: 0,
             });
         }

@@ -4172,6 +4172,16 @@ and emits `0E 51 24 03`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits
 `0E 51 2C 03`. Flags follow two consecutive MOVE instructions; predecrement
 behavior is undefined.
 
+For long integer arithmetic, `MULU.L`, `MULS.L`, `DIVU.L`, and
+`DIVS.L` accept D0–D31 as single-result data-register destinations.
+The source is a data register, immediate, or supported ordinary effective
+address. Signed 64-bit multiplication and signed or unsigned 64/32 division
+use a pair written `Dh:Dl` (or `.pair(Dh,Dl)`), for example
+`MULS.L D17,D26:D19` or `DIVU.L D17,D26:D19`. The two registers must
+be physically distinct; `E9` and `D17` are aliases, not separate registers.
+Unsigned 64-bit multiplication and the separate-remainder 32/32
+`DIVUL.L`/`DIVSL.L` forms are not currently accepted for this target.
+
 The current 68080 provides `VMOVE8` and `VMOVE16`, and the 16-byte
 masked variants `VMOVE16.BM`, `VMOVE16.WM`, `VMOVE16C`,
 `VMOVE16C.BM`, and `VMOVE16C.WM`. Use source, destination, and (for

@@ -276,7 +276,8 @@ pub enum Projection {
         operand: u8,
         class: u16,
         argument: u8,
-        // An aligned pair requires arguments 0 and 1 of a specific binary call.
+        // A constrained pair requires arguments 0 and 1 of a specific binary call.
+        // u8::MAX denotes distinct indices; other nonzero values are alignment.
         pair: Option<(u8, u16)>,
         shift: u8,
         mask: u16,
@@ -1583,8 +1584,17 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
         value.strip_prefix(package::MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_SEQUENCE_PREFIX)
     {
         let (operand, rest) = spec.split_once(".arg0.arg1.class")?;
-        let (class, alignment) = rest.split_once(".align")?;
-        let (alignment, callee) = alignment.split_once(".callee=")?;
+        let (class, relation) = rest.split_once('.')?;
+        let (relation, callee) = relation.split_once(".callee=")?;
+        let alignment = if relation == "distinct" {
+            u8::MAX
+        } else {
+            let alignment = relation.strip_prefix("align")?.parse::<u8>().ok()?;
+            if !alignment.is_power_of_two() {
+                return None;
+            }
+            alignment
+        };
         if callee.is_empty()
             || !callee
                 .bytes()
@@ -1592,21 +1602,15 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
         {
             return None;
         }
-        let (operand, class, alignment) = (
-            operand.parse().ok()?,
-            class.parse().ok()?,
-            alignment.parse::<u8>().ok()?,
-        );
-        return (operand <= 2 && class != u16::MAX && alignment.is_power_of_two()).then_some(
-            Projection::CallRegisterIndex {
-                operand,
-                class,
-                argument: 0,
-                pair: Some((alignment, names.id(callee))),
-                shift: 0,
-                mask: u16::MAX,
-            },
-        );
+        let (operand, class) = (operand.parse().ok()?, class.parse().ok()?);
+        return (operand <= 2 && class != u16::MAX).then_some(Projection::CallRegisterIndex {
+            operand,
+            class,
+            argument: 0,
+            pair: Some((alignment, names.id(callee))),
+            shift: 0,
+            mask: u16::MAX,
+        });
     }
     if let Some(rest) = value.strip_prefix("call_arg_value") {
         let (operand, argument) = rest.split_once(".arg")?;

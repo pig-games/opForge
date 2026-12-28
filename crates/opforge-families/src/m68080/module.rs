@@ -239,6 +239,18 @@ impl CpuModule for M68080CpuModule {
                     },
                 }),
         );
+        forms.extend(["muls", "mulu"].into_iter().map(|mnemonic| {
+            package::OperandSourceFormDescriptor {
+                owner: owner.clone(),
+                mnemonic: mnemonic.into(),
+                qualifier: package::OperandSourceQualifier::Any,
+                operand: 1,
+                form: package::OperandSourceForm::OuterSeparatedCall {
+                    separator: 5,
+                    callee: ".pair".into(),
+                },
+            }
+        }));
         Ok(forms)
     }
 
@@ -255,6 +267,15 @@ impl CpuModule for M68080CpuModule {
         // form; do not retain a separate reject for every old EA spelling.
         selectors.retain(|selector| !super::superseded_fpu_form(&selector.mnemonic));
         selectors.retain(|selector| !selector.mnemonic.eq_ignore_ascii_case("FSAVE"));
+        // The current decoder owns all long arithmetic encodings. Never
+        // fall back to a classic pair encoding for unconfirmed forms.
+        selectors.retain(|selector| {
+            !matches!(
+                selector.mnemonic.as_str(),
+                "MULU.L" | "MULS.L" | "DIVU.L" | "DIVS.L" | "DIVUL.L" | "DIVSL.L"
+            )
+        });
+
         selectors.push(package::ModeSelectorDescriptor {
             owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into()),
             mnemonic: "FSAVE".into(),

@@ -4850,6 +4850,99 @@ fn m68080_current_oracle_fixtures_match_local_expectations() {
 }
 
 #[test]
+fn m68080_current_long_arithmetic_single_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MULU.L D17,D19", &[0x4c, 1, 0x32, 0x80]),
+        ("    MULS.L D31,D8", &[0x4c, 7, 0x0b, 0x40]),
+        ("    DIVU.L D17,D19", &[0x4c, 0x41, 0x32, 0x80]),
+        ("    DIVS.L #5,D31", &[0x4c, 0x7c, 0x78, 0xc0, 0, 0, 0, 5]),
+        (
+            "    MULU.L 6(A3,D2.L*4),D27",
+            &[0x4c, 0x33, 0x30, 0xc0, 0x2c, 6],
+        ),
+        ("    DIVS.L (A4),D2", &[0x4c, 0x54, 0x28, 0]),
+    ];
+    let mut source = vec![".cpu 68080"];
+    source.extend(cases.iter().map(|(line, _)| *line));
+    let expected = cases
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let classic = [".cpu 68020", "    MULU.L D1,D3", "    DIVS.L (A4),D2"];
+    let (entries, diagnostics) =
+        assemble_source_entries_with_runtime_mode(&classic, false).unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        [0x4c, 1, 0x30, 3, 0x4c, 0x54, 0x28, 2]
+    );
+}
+
+#[test]
+fn m68080_current_long_arithmetic_pairs() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MULS.L D17,D26:D19", &[0x4c, 1, 0x3e, 0x9a]),
+        ("    DIVU.L D17,D26:D19", &[0x4c, 0x41, 0x36, 0x9a]),
+        (
+            "    DIVS.L #5,D4:D31",
+            &[0x4c, 0x7c, 0x7c, 0xc4, 0, 0, 0, 5],
+        ),
+        ("    DIVS.L (A4),D31:D2", &[0x4c, 0x54, 0x2c, 0x1f]),
+        (
+            "    DIVU.L 6(A3,D2.L*4),D6:D3",
+            &[0x4c, 0x73, 0x34, 6, 0x2c, 6],
+        ),
+    ];
+    for (line, expected) in cases {
+        for lockstep in [false, true] {
+            let (status, msg, bytes) =
+                assemble_line_with_runtime_mode(m68080_cpu_id, line, lockstep);
+            assert_eq!(
+                status,
+                LineStatus::Ok,
+                "{line} lockstep={lockstep}: {msg:?}"
+            );
+            assert_eq!(&bytes, expected, "{line}");
+        }
+    }
+    let mut source = vec![".cpu 68080"];
+    source.extend(cases.iter().map(|(line, _)| *line));
+    let expected = cases
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    for line in [
+        "    DIVU.L D1,D3:D3",
+        "    DIVS.L (A1),D17:E9",
+        "    MULS.L D2,D8:E0",
+        "    MULU.L D1,D3:D2",
+        "    DIVUL.L D1,D3:D2",
+        "    DIVSL.L D1,D3:D2",
+    ] {
+        let (status, msg, _) = assemble_line_with_runtime_mode(m68080_cpu_id, line, true);
+        assert_eq!(status, LineStatus::Error, "{line}: {msg:?}");
+    }
+}
+
+#[test]
 fn m68080_current_mac_long_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    MAAC D1,D2,ACC0", &[0x4c, 1, 0x20, 0x20]),
@@ -5362,6 +5455,8 @@ fn m68080_current_behavioral_probes_build_hunk() {
         "vmove_masks",
         "vector_pair_lanes",
         "fp_data_banks",
+        "long_arithmetic_single",
+        "long_arithmetic_pairs",
     ] {
         let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));
         let content = fs::read_to_string(&source).expect("behavioral source");
@@ -8726,6 +8821,21 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     "    MOVE2.W .pair(D17,A4),6(A3,D2.L*4)",
                     vec![0x0e, 0x73, 0x1c, 0x8c, 0x2c, 6],
                 ),
+                (423, "    MULU.L D17,D19", vec![0x4c, 1, 0x32, 0x80]),
+                (424, "    MULS.L D31,D8", vec![0x4c, 7, 0x0b, 0x40]),
+                (425, "    DIVU.L D17,D19", vec![0x4c, 0x41, 0x32, 0x80]),
+                (
+                    426,
+                    "    DIVS.L #5,D31",
+                    vec![0x4c, 0x7c, 0x78, 0xc0, 0, 0, 0, 5],
+                ),
+                (427, "    MULS.L D17,D26:D19", vec![0x4c, 1, 0x3e, 0x9a]),
+                (428, "    DIVU.L D17,D26:D19", vec![0x4c, 0x41, 0x36, 0x9a]),
+                (
+                    429,
+                    "    DIVS.L #5,D4:D31",
+                    vec![0x4c, 0x7c, 0x7c, 0xc4, 0, 0, 0, 5],
+                ),
                 (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x07]),
                 (280, "    BRA.S+ $+130", vec![0x60, 0x01]),
                 (281, "    BNE.S+ $+132", vec![0x66, 0x03]),
@@ -8818,6 +8928,12 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (332, "    STOREM3 D0,#3,(A0)"),
                 (333, "    STOREM3 D0,D2,(A0)"),
                 (367, "    LOAD (A0),E0"),
+                (430, "    DIVU.L D1,D3:D3"),
+                (431, "    DIVS.L (A1),D17:E9"),
+                (432, "    MULS.L D2,D8:E0"),
+                (433, "    MULU.L D1,D3:D2"),
+                (434, "    DIVUL.L D1,D3:D2"),
+                (435, "    DIVSL.L D1,D3:D2"),
                 (368, "    LOADI (A0),D1"),
                 (369, "    STORE D0,(A1)"),
                 (370, "    STOREI D0,(B1)"),

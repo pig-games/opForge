@@ -10,10 +10,10 @@ fn is_m68k_cas2_mnemonic(name: &str) -> bool {
     base_mnemonic_name(name).eq_ignore_ascii_case("CAS2")
 }
 
-fn is_m68k_long_divide_pair_mnemonic(name: &str) -> bool {
+fn is_m68k_long_arithmetic_pair_mnemonic(name: &str) -> bool {
     matches!(
         base_mnemonic_name(name).to_ascii_uppercase().as_str(),
-        "DIVS" | "DIVU" | "DIVSL" | "DIVUL"
+        "DIVS" | "DIVU" | "DIVSL" | "DIVUL" | "MULS" | "MULU"
     )
 }
 
@@ -424,7 +424,7 @@ fn parse_m68k_statement_operand_tokens(
     }
 
     if (mnemonic.is_some_and(is_m68k_cas2_mnemonic) && operand_index <= 2)
-        || (mnemonic.is_some_and(is_m68k_long_divide_pair_mnemonic) && operand_index == 1)
+        || (mnemonic.is_some_and(is_m68k_long_arithmetic_pair_mnemonic) && operand_index == 1)
     {
         if let Some(colon_index) = find_top_level_token(tokens, TokenKind::Colon) {
             let colon_span = tokens[colon_index].span;

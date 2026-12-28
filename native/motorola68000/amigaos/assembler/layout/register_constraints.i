@@ -18,6 +18,7 @@ bad
 	.bend  ; projectionBoundedRegister
 
 ; Nonzero alignment selects a consecutive pair starting at argument zero.
+; $ff selects distinct physical indices in the same register class.
 ; Check the full indices before selecting the requested bits of the first.
 projectionCallIndex	.block
 	cmpi.b #16, package.CallIndexProjection.Shift(a4)
@@ -54,12 +55,15 @@ lookup
 	moveq #0, d1
 	move.b package.CallIndexProjection.Alignment(a4), d1
 	beq.w transform
+	cmpi.b #package.CALL_INDEX_DISTINCT, d1
+	beq.w secondArgument
 	move.l d1, d0
 	subq.l #1, d1
 	and.l d1, d0
 	bne.w bad
 	and.l d3, d1
 	bne.w bad
+secondArgument
 	move.l d3, -(sp)
 	bsr.w operandSpan
 	bne.w restore
@@ -68,9 +72,15 @@ lookup
 	bne.w restore
 	bsr.w register
 	bne.w restore
+	cmpi.b #package.CALL_INDEX_DISTINCT, package.CallIndexProjection.Alignment(a4)
+	beq.w distinct
 	subq.l #1, d3
 	cmp.l (sp), d3
 	sne d0
+	bra.w restore
+distinct
+	cmp.l (sp), d3
+	seq d0
 restore
 	move.l (sp)+, d3
 	tst.l d0

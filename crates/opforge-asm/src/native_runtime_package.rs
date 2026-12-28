@@ -2433,7 +2433,9 @@ fn write_projection(
         }
         let (alignment, selector) = match *pair {
             Some((alignment, callee))
-                if alignment.is_power_of_two() && *argument == 0 && callee != MISSING =>
+                if (alignment.is_power_of_two() || alignment == u8::MAX)
+                    && *argument == 0
+                    && callee != MISSING =>
             {
                 (alignment, callee)
             }
@@ -4232,6 +4234,9 @@ mod sequence_wire_tests {
         }
         assert!(write_projection(&mut wire, &pair(2, 0x1234), &programs).unwrap());
         assert_eq!(wire, [33, 1, 0, 4, 2, 0, 255, 255, 255, 255, 18, 52]);
+        wire.clear();
+        assert!(write_projection(&mut wire, &pair(u8::MAX, 0x1234), &programs).unwrap());
+        assert_eq!(wire, [33, 1, 0, 4, 255, 0, 255, 255, 255, 255, 18, 52]);
         wire.clear();
         assert!(write_projection(&mut wire, &bounded(1, 3), &programs).unwrap());
         assert_eq!(wire, [34, 2, 0, 0, 0, 1, 0, 3, 255, 255, 0, 0]);

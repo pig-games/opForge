@@ -1487,10 +1487,13 @@ fn project_runtime_input(
                 "semantic call-argument register-sequence source '{source}' requires a register class"
             ));
         };
-        let Some((class, alignment)) = rest.split_once(".align") else {
-            return Err(format!(
-                "semantic call-argument register-sequence source '{source}' requires an alignment"
-            ));
+        let distinct = rest.split_once(".distinct.callee=");
+        let (class, alignment) = if let Some((class, _)) = distinct {
+            (class, "1")
+        } else {
+            rest.split_once(".align").ok_or_else(|| format!(
+                "semantic call-argument register-sequence source '{source}' requires an alignment or distinct relation"
+            ))?
         };
         let index = index.parse::<usize>().map_err(|_| {
             format!(
@@ -1516,6 +1519,7 @@ fn project_runtime_input(
         let (alignment, callee) = alignment
             .split_once(".callee=")
             .map_or((alignment, None), |(n, name)| (n, Some(name)));
+        let callee = distinct.map(|(_, name)| name).or(callee);
         let alignment = alignment.parse::<u16>().map_err(|_| {
             format!(
                 "semantic call-argument register-sequence source '{source}' has an invalid alignment"
@@ -1558,6 +1562,7 @@ fn project_runtime_input(
         let aligned = first.index % alignment == 0;
         let consecutive = second.index == first.index.saturating_add(1);
         let matches_relation = match expected_violation {
+            None if distinct.is_some() => first.index != second.index,
             None => aligned && consecutive,
             Some("alignment") => !aligned && consecutive,
             Some("sequence") => aligned && !consecutive,

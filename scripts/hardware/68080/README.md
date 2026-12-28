@@ -16,6 +16,8 @@ result, launch, or timeout as a hardware pass.
 | `fp_storem_wrap` | FP31/FP0 wrap, +16; 32-register load starting FP7 and predecrement save from FP0, rotated data and 256-byte pointer updates; canaries |
 | `vector_storem_wrap` | V31 and V0, independent values in both halves, +32 and canaries |
 | `data_stm_wrap` | D31 and D0, exact 32-bit values, +8 and canaries |
+| `long_arithmetic_single` | Banked single-register MULU/MULS and DIVU/DIVS, independent positive/negative 32-bit results and low-bank canaries |
+| `long_arithmetic_pairs` | Banked signed 64-bit multiplication and signed/unsigned 64/32 division; separate high/remainder and low/quotient values |
 | `move2_banked` | D17 and D27 load/store, low D1/D3 canaries, +8 updates, scaled source and displacement store without pointer updates |
 | `texture_banked` | Independent stride and data register banks, byte access at offset 17 rather than 35, adjacent canaries |
 | `clear_blocks` | Unaligned CLR8/CLR16, 8/16-byte postincrement, preserved CCR and surrounding canaries |

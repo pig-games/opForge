@@ -310,6 +310,7 @@ PROJECTION_WHOLE_REGISTER_LIST = 30
 PROJECTION_DEFAULT_SCALAR = 31
 PROJECTION_BARE_REGISTER_UPDATE = 32
 PROJECTION_CALL_INDEX = 33
+CALL_INDEX_DISTINCT = $ff
 PROJECTION_BOUNDED_REGISTER = 34
 PROJECTION_CALL_REGISTER_CHOICE = 35
 PROJECTION_CALL_VALUE = 36
@@ -328,11 +329,11 @@ CallIndexProjection	.struct
 Kind	.byte ?
 Operand	.byte ?
 Class	.word ?
-Alignment	.byte ?  ; zero selects a single argument
+Alignment	.byte ?  ; zero selects a single argument, CALL_INDEX_DISTINCT selects distinct indices
 Shift	.byte ?
 Mask	.word ?
 ValueProgram	.word ?
-Selector	.word ?  ; argument index or exact callee ID for an aligned pair
+Selector	.word ?  ; argument index or exact callee ID for a constrained pair
 	.endstruct
 
 BoundedRegisterProjection	.struct

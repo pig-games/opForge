@@ -317,6 +317,56 @@ impl M68080CpuHandler {
             }
         }
 
+        if matches!(
+            mnemonic.to_ascii_uppercase().as_str(),
+            "MULU.L" | "MULS.L" | "DIVU.L" | "DIVS.L" | "DIVUL.L" | "DIVSL.L"
+        ) {
+            if let [source, destination] = operands {
+                if matches!(
+                    mnemonic.to_ascii_uppercase().as_str(),
+                    "DIVUL.L" | "DIVSL.L"
+                ) {
+                    return EncodeResult::error(
+                        "current 68080 32/32 remainder encoding is unconfirmed",
+                    );
+                }
+                if let Some((bank, low)) = Self::current_scalar_fields(destination) {
+                    return self.encode_current_long_arithmetic(
+                        mnemonic,
+                        source,
+                        (bank, low),
+                        None,
+                        ctx,
+                    );
+                }
+                if let Operand::RegisterPair { left, right, .. } = destination {
+                    if mnemonic.eq_ignore_ascii_case("MULU.L") {
+                        return EncodeResult::error("current 68080 unsigned 64-bit multiply high-result field is unconfirmed");
+                    }
+                    if let (Some(high), Some(low)) = (
+                        Self::banked_data_register_descriptor(left),
+                        Self::banked_data_register_descriptor(right),
+                    ) {
+                        if high == low {
+                            return EncodeResult::error(
+                                "current long arithmetic requires distinct data registers",
+                            );
+                        }
+                        return self.encode_current_long_arithmetic(
+                            mnemonic,
+                            source,
+                            low,
+                            Some(high.0 * 8 + high.1),
+                            ctx,
+                        );
+                    }
+                }
+            }
+            return EncodeResult::error(
+                "current long arithmetic requires a source and data-register destination",
+            );
+        }
+
         if let Some(result) = self.try_encode_extended_short_branch(mnemonic, operands, ctx) {
             return result;
         }
@@ -728,6 +778,70 @@ impl M68080CpuHandler {
         }
 
         message.replace("m68020", "m68080")
+    }
+
+    fn encode_current_long_arithmetic(
+        &self,
+        mnemonic: &str,
+        source: &Operand,
+        (bank, low): (u16, u16),
+        high: Option<u16>,
+        ctx: &dyn AssemblerContext,
+    ) -> EncodeResult<Vec<u8>> {
+        if matches!(
+            source,
+            Operand::FullExtension {
+                memory_indirection: Some(_),
+                ..
+            }
+        ) {
+            return EncodeResult::error(
+                "current long arithmetic does not support memory-indirect effective addresses",
+            );
+        }
+        let (ea_bank, ea_bits, extension) = if let Some((bank, low)) =
+            Self::current_scalar_fields(source)
+        {
+            (bank, low, Vec::new())
+        } else {
+            let ea = match self.base.family().encode_effective_address(
+                source,
+                Some(OperationSize::Long),
+                ctx,
+            ) {
+                Ok(ea) => ea,
+                Err(err) => return err,
+            };
+            if !Self::integer_memory_source(ea.kind) && ea.kind != EffectiveAddressKind::Immediate {
+                return EncodeResult::error(
+                    "invalid current long arithmetic source effective address",
+                );
+            }
+            (0, ea.bits, ea.extension)
+        };
+        let name = mnemonic.to_ascii_uppercase();
+        let first = if name.starts_with("DIV") {
+            0x4c40
+        } else {
+            0x4c00
+        };
+        let second = if matches!(name.as_str(), "MULS.L" | "DIVS.L") {
+            0x0800
+        } else {
+            0
+        };
+        let mut bytes = Vec::new();
+        Self::emit_word(&mut bytes, first | ea_bits);
+        Self::emit_word(
+            &mut bytes,
+            second
+                | (low << 12)
+                | (ea_bank << 8)
+                | (bank << 6)
+                | high.map_or(0, |register| 0x0400 | register),
+        );
+        bytes.extend_from_slice(&extension);
+        EncodeResult::ok(bytes)
     }
 
     fn encode_current_mac(

@@ -4,7 +4,11 @@ use super::*;
 
 const TRANSFER: &str = "enc.m68080.current-scalar-transfer";
 
-pub(super) fn program(owner: &ScopedOwner) -> Result<SemanticProgramDescriptor, OpcpuCodecError> {
+const LONG_PAIR: &str = "enc.m68080.current-long-pair";
+
+pub(super) fn programs(
+    owner: &ScopedOwner,
+) -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecError> {
     let field = |input, shift, bits| EncodingFieldSpec {
         input,
         shift,
@@ -12,25 +16,34 @@ pub(super) fn program(owner: &ScopedOwner) -> Result<SemanticProgramDescriptor, 
         min: 0,
         max: (1 << bits) - 1,
     };
-    Ok(SemanticProgramDescriptor {
-        owner: owner.clone(),
-        id: TRANSFER.into(),
-        kind: SemanticProgramKind::Encoding,
-        program: compile_encoding_program(&[
-            EncodingStep::InputFields {
-                base_input: 0,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![field(1, 0, 3)],
-            },
-            EncodingStep::InputFields {
-                base_input: 2,
-                width: 2,
-                endian: EncodingEndian::Big,
-                fields: vec![field(3, 12, 3), field(4, 6, 2), field(5, 8, 2)],
-            },
-        ])?,
-    })
+    [(TRANSFER, false), (LONG_PAIR, true)]
+        .into_iter()
+        .map(|(id, pair)| {
+            let mut fields = vec![field(3, 12, 3), field(4, 6, 2), field(5, 8, 2)];
+            if pair {
+                fields.push(field(6, 0, 5));
+            }
+            Ok(SemanticProgramDescriptor {
+                owner: owner.clone(),
+                id: id.into(),
+                kind: SemanticProgramKind::Encoding,
+                program: compile_encoding_program(&[
+                    EncodingStep::InputFields {
+                        base_input: 0,
+                        width: 2,
+                        endian: EncodingEndian::Big,
+                        fields: vec![field(1, 0, 3)],
+                    },
+                    EncodingStep::InputFields {
+                        base_input: 2,
+                        width: 2,
+                        endian: EncodingEndian::Big,
+                        fields,
+                    },
+                ])?,
+            })
+        })
+        .collect()
 }
 
 pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
@@ -128,6 +141,138 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     &format!(";encode:{program}{sep}{payload}"),
                 );
             }
+        }
+    }
+    // Current long arithmetic uses the same AA/LL banking as scalar
+    // transfers, with the low six bits reserved for single-result forms.
+    for (mnemonic, first, second) in [
+        ("MULU.L", 0x4c00, 0),
+        ("MULS.L", 0x4c00, 0x0800),
+        ("DIVU.L", 0x4c40, 0),
+        ("DIVS.L", 0x4c40, 0x0800),
+    ] {
+        let reg = "reg1.classes0+4";
+        let reg_low = format!("{reg}{mask}7");
+        let reg_bank = format!("{reg}{shift}3");
+        let mut add = |shape: &str,
+                       ea_match: &str,
+                       mode: u16,
+                       ea_low: &str,
+                       ea_bank: &str,
+                       extension: &str| {
+            let prefix = if extension.is_empty() {
+                MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX.to_string()
+            } else {
+                format!("{seq}match:_{sep}{ea_match};encode:")
+            };
+            selectors.push(ModeSelectorDescriptor {
+                owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: shape.into(), mode_key: "semantic".into(),
+                operand_plan: format!("{prefix}{TRANSFER}{sep}{literal}{},{ea_low},{literal}{second},{reg_low},{reg_bank},{ea_bank}{extension}", first|mode),
+                priority: 0, unstable_widen: false, width_rank: 0,
+            });
+        };
+        let ea = "reg0.classes0+4";
+        add(
+            "register_register",
+            ea,
+            0,
+            &format!("{ea}{mask}7"),
+            &format!("{ea}{shift}3"),
+            "",
+        );
+        add("immediate_register", "immediate0", 0x38, &format!("{literal}4"), &format!("{literal}0"), &format!(";encode:{PARAM_SCALAR_LONG}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{}:expr0", crate::families::m68k::package_programs::VALUE_IMMEDIATE_LONG));
+        for ea in current_vector::memory_forms(0, false) {
+            add(
+                "direct_register",
+                &ea.matches,
+                ea.mode,
+                &ea.low,
+                &format!("{literal}0"),
+                &ea.extension,
+            );
+        }
+    }
+    // Current signed 64-bit multiplication and 64/32 division. The decoder's
+    // unsigned multiply high field and 32/32 remainder form are unresolved.
+    for (mnemonic, first, second) in [
+        ("MULS.L", 0x4c00, 0x0c00),
+        ("DIVU.L", 0x4c40, 0x0400),
+        ("DIVS.L", 0x4c40, 0x0c00),
+    ] {
+        for high_class in [0, 4] {
+            for low_class in [0, 4] {
+                let high = format!("call_arg_register1.arg0.class{high_class}");
+                let low = format!("call_arg_register1.arg1.class{low_class}");
+                let guard = if high_class == low_class {
+                    format!("call_arg_register_sequence1.arg0.arg1.class{high_class}.distinct.callee=pair")
+                } else {
+                    format!("{high},{low}")
+                };
+                let mut add = |shape: &str,
+                               ea_match: &str,
+                               mode: u16,
+                               ea_low: &str,
+                               ea_bank: &str,
+                               extension: &str| {
+                    selectors.push(ModeSelectorDescriptor {
+                        owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: shape.into(), mode_key: "semantic".into(),
+                        operand_plan: format!("{seq}match:_{sep}{ea_match},{guard};encode:{LONG_PAIR}{sep}{literal}{},{ea_low},{literal}{second},{low}{mask}7,{low}{shift}3,{ea_bank},{high}{extension}", first|mode),
+                        priority: 0, unstable_widen: false, width_rank: 0,
+                    });
+                };
+                let ea = "reg0.classes0+4";
+                add(
+                    "register_direct",
+                    ea,
+                    0,
+                    &format!("{ea}{mask}7"),
+                    &format!("{ea}{shift}3"),
+                    "",
+                );
+                add("immediate_direct", "immediate0", 0x38, &format!("{literal}4"), &format!("{literal}0"), &format!(";encode:{PARAM_SCALAR_LONG}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{}:expr0", crate::families::m68k::package_programs::VALUE_IMMEDIATE_LONG));
+                for ea in current_vector::memory_forms(0, false) {
+                    add(
+                        "direct_direct",
+                        &ea.matches,
+                        ea.mode,
+                        &ea.low,
+                        &format!("{literal}0"),
+                        &ea.extension,
+                    );
+                }
+            }
+        }
+    }
+    for mnemonic in ["MULS.L", "DIVU.L", "DIVS.L", "MULU.L", "DIVUL.L", "DIVSL.L"] {
+        let unconfirmed = matches!(mnemonic, "MULU.L" | "DIVUL.L" | "DIVSL.L");
+        let diagnostic = if unconfirmed {
+            DIAG_UNCONFIRMED_LONG_PAIR
+        } else {
+            DIAG_CURRENT_LONG_PAIR
+        };
+        selectors.push(ModeSelectorDescriptor {
+            owner: owner.clone(),
+            mnemonic: mnemonic.into(),
+            shape_key: "register_direct|direct_direct|immediate_direct".into(),
+            mode_key: "semantic".into(),
+            operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{sep}call_arg_register1.arg0.classes0+4,call_arg_register1.arg1.classes0+4"),
+            priority: 100,
+            unstable_widen: false,
+            width_rank: 0,
+        });
+        if matches!(mnemonic, "DIVUL.L" | "DIVSL.L") {
+            selectors.push(ModeSelectorDescriptor {
+                owner: owner.clone(),
+                mnemonic: mnemonic.into(),
+                shape_key: "register_register|direct_register|immediate_register".into(),
+                mode_key: "semantic".into(),
+                operand_plan: format!(
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{sep}{literal}0"
+                ),
+                priority: 100,
+                unstable_widen: false,
+                width_rank: 0,
+            });
         }
     }
     for (mnemonic, first) in [("CLR8", 0x0e00), ("CLR16", 0x0e40)] {

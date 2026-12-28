@@ -4169,7 +4169,11 @@ historical decoder encodings.
 The upper address registers `A8`–`A15` also have the aliases `B0`–`B7`.
 The current decoder defines `LEA`, long `ADDQ`/`SUBQ`, and long `CMP`
 forms for these registers, not the historical direct `MOVE.L` or `MOVEA.L`
-forms. The assembler rejects those direct transfers. Current vector
+forms. The assembler rejects those direct transfers. For a scaled brief
+index, `LEA 16(A4,D2.L*4),A15` emits `4F 74 2C 10`. Specify the scale
+explicitly, including `*1` for an unscaled index. The base and index use
+low registers. `CMP.L A15,D24` emits `71 0F C1 87`, including the BANK
+prefix for the upper data register. Current vector
 arithmetic, splat, pack, and multiple-register operations can use upper
 address registers in indirect, postincrement, predecrement, and signed
 16-bit displacement memory operands. Hardware qualification is separate.

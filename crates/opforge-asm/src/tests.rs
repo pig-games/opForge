@@ -1,6 +1,9 @@
 #[path = "tests/tkvm_abi_wire.rs"]
 mod tkvm_abi_wire;
 
+#[path = "tests/m68080_address_integer.rs"]
+mod m68080_address_integer;
+
 #[path = "tests/conditional_short_circuit.rs"]
 mod conditional_short_circuit;
 #[path = "tests/native_api_surface.rs"]
@@ -5908,6 +5911,7 @@ fn m68080_current_fpu_unary_words() {
 #[test]
 fn m68080_current_behavioral_probes_build_hunk() {
     for name in [
+        "indexed_upper_compare",
         "fp_transfer_roundtrip",
         "fp_mul_high",
         "fp_storem_wrap",

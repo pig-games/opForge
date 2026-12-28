@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 014c076b8b22960a065a1da47b3b444e74c622eba93ac0a14e2b8e8f705e014a
+@remark Markdown SHA-256 51a2a52c2b433a408faafdfc1a25a6448e7288d87b3ee5940cc5b58bb279c48c
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -5598,10 +5598,14 @@ historical decoder encodings.
 The upper address registers A8-A15 also have the aliases B0-B7. The
 current decoder defines LEA, long ADDQ/SUBQ, and long CMP forms for these
 registers, not the historical direct MOVE.L or MOVEA.L forms. The
-assembler rejects those direct transfers. Current vector arithmetic,
-splat, pack, and multiple-register operations can use upper address
-registers in indirect, postincrement, predecrement, and signed 16-bit
-displacement memory operands. Hardware qualification is separate.
+assembler rejects those direct transfers. For a scaled brief index, LEA
+16(A4,D2.L*4),A15 emits 4F 74 2C 10. Specify the scale explicitly,
+including *1 for an unscaled index. The base and index use low registers.
+CMP.L A15,D24 emits 71 0F C1 87, including the BANK prefix for the upper
+data register. Current vector arithmetic, splat, pack, and
+multiple-register operations can use upper address registers in indirect,
+postincrement, predecrement, and signed 16-bit displacement memory
+operands. Hardware qualification is separate.
 
 For 68080 MOVE2.B, MOVE2.W, and MOVE2.L transfers, use a memory effective
 address and a pair of data or address registers. MOVE2.W (A1),.pair(D2,D3)

@@ -4,7 +4,10 @@ These are **execution tests**, not opcode or emulator qualification. The expecte
 values are independently chosen integer, vector, or IEEE-754 bit patterns, not
 results from an assembler, an emulator, or the new CPU instructions themselves.
 
-Target under qualification: UniCorn Core 13018 with ApolloOS 9.9.19, using
+The current A6000 qualification uses Core 13020 with ApolloOS 9.9.19 beta
+and the paired AmigaCtl build 10 trusted fixture session. See the
+[Core 13020 matrix](core13020.md) for exact identities and results.
+The separate CLI runner below targets UniCorn Core 13018 with ApolloOS 9.9.19, using
 the operator-confirmed installed image filename. The prior 12991 receipts do not
 qualify this core. Run only on a confirmed target, in an isolated CLI
 session, one executable at a time. Never interpret a completed upload, emulator
@@ -69,8 +72,15 @@ or incomplete result. Do not retry an uncertain execution blindly.
 No hardware execution or hardware validation is implied by a host assembly test.
 Do not execute the probes against an older core with different opcode definitions.
 
-For the explicitly confirmed target image and OS, the opt-in runner can perform
-these checks through AmigaCtl. It requires the already-built Hunk files, not a
+The additional trusted fixture `indexed_upper_compare` checks the computed
+address $101C and unsigned equal, below and above comparisons with a D0 decoy.
+It writes a PASS marker to `output.bin` in the job directory. Keep this probe
+separate from the original sixteen and their manifest.
+
+### Legacy Core 13018 CLI runner
+
+This runner uses a different transport with remote shell support and cannot
+drive the paired Mac app. It requires the already-built Hunk files, not a
 particular local assembler installation. Example (replace placeholders):
 
 ```sh

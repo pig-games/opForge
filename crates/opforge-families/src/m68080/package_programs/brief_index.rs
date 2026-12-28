@@ -75,6 +75,14 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     opcode,
                     format!("reg1.class{}", if address_destination { 1 } else { 0 }),
                 )];
+                if mnemonic == "LEA" {
+                    // The current B-bank LEA uses mode 101 in the opcode;
+                    // the brief index extension retains its ordinary layout.
+                    destinations.push((
+                        0x4170,
+                        format!("reg1.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7"),
+                    ));
+                }
                 if mnemonic.starts_with("MOVE.") {
                     for (bits, plan) in [
                         (0x80, "indirect_reg1.class1"),

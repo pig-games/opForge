@@ -104,6 +104,19 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         );
     }
     let dest_prefix = prefix(&bank(1, 12), &bank(1, 12));
+    // CMP.L Bn,Dn has only one banked data-register field: BANK mirrors
+    // that destination into AA/BB, while the opcode selects the B source.
+    add(
+        "CMP.L",
+        "register_register",
+        &format!("{},{}", reg(0, 11), reg(1, 12)),
+        &format!(
+            "{dest_prefix}encode:{PARAM_FIELDS_0_9}{sep}{lit}{},{},{}",
+            0xc180,
+            low(0, 11),
+            low(1, 12)
+        ),
+    );
     add("MOVEQ","immediate_register",&format!("expr0,{}",reg(1,12)),&format!("{dest_prefix}encode:{ENCODING_MOVEQ}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_NORMALIZED_INPUT}:expr0,{}",low(1,12)));
     for (name, base, field) in [
         ("ADDIW.L", 0x06c0, 0),

@@ -3835,7 +3835,7 @@ fn compact_mode_selector_chunk_is_versioned_lossless_and_size_triggered() {
     );
 
     let mut unsupported = compact.clone();
-    unsupported[..2].copy_from_slice(&(COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8 + 1).to_le_bytes());
+    unsupported[..2].copy_from_slice(&(COMPACT_MODE_SELECTOR_CHUNK_VERSION_V9 + 1).to_le_bytes());
     assert!(matches!(
         decode_compact_msel_chunk(&unsupported),
         Err(OpcpuCodecError::InvalidChunkFormat { ref chunk, .. }) if chunk == "CMSE"

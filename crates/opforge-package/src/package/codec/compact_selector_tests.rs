@@ -87,6 +87,45 @@ fn pooled_inputs_reduce_repeated_stages_without_changing_rows() {
 }
 
 #[test]
+fn compressed_selector_chunk_roundtrips_and_rejects_bad_streams() {
+    let rows = (0..15_000)
+        .map(|i| ModeSelectorDescriptor {
+            owner: ScopedOwner::Cpu("large".into()),
+            mnemonic: format!("operation{i:05}"),
+            shape_key: "direct_register".into(),
+            mode_key: "semantic".into(),
+            operand_plan: "semv.inputs.v1:encode@reg1.class0,indirect_tuple_value0.item0".into(),
+            priority: (i % 5) as u16,
+            unstable_widen: i % 2 == 0,
+            width_rank: (i % 7) as u8,
+        })
+        .collect::<Vec<_>>();
+    let raw = compact_msel_with_plan(&rows, &vec![false; rows.len()], true).unwrap();
+    let encoded = encode_compact_msel_chunk(&rows).unwrap();
+    assert_eq!(
+        u16::from_le_bytes(encoded[..2].try_into().unwrap()),
+        COMPACT_MODE_SELECTOR_CHUNK_VERSION_V9
+    );
+    assert!(encoded.len() < raw.len());
+    assert_eq!(decode_compact_msel_chunk(&encoded).unwrap(), rows);
+    assert_eq!(encode_compact_msel_chunk(&rows).unwrap(), encoded);
+    let size = u32::from_le_bytes(encoded[2..6].try_into().unwrap());
+    for wrong in [0, size - 1, size + 1, u32::MAX] {
+        let mut malformed = encoded.clone();
+        malformed[2..6].copy_from_slice(&wrong.to_le_bytes());
+        assert!(decode_compact_msel_chunk(&malformed).is_err());
+    }
+    let mut trailing = encoded.clone();
+    trailing.push(0);
+    assert!(decode_compact_msel_chunk(&trailing).is_err());
+    let mut corrupted = encoded.clone();
+    *corrupted.last_mut().unwrap() ^= 1;
+    assert!(decode_compact_msel_chunk(&corrupted).is_err());
+    assert!(decode_compact_msel_chunk(&encoded[..encoded.len() - 1]).is_err());
+    assert!(decode_compact_msel_chunk(&encoded[..5]).is_err());
+}
+
+#[test]
 fn pooled_input_reference_is_bounded_and_nonempty() {
     let mut plan = String::new();
     let strings = vec!["".to_string(), "a,b".to_string(), "a,,b".to_string()];

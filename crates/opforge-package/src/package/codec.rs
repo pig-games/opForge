@@ -2410,6 +2410,21 @@ pub(super) fn encode_compact_msel_chunk(
             best = candidate;
         }
     }
+    // Compress only a large, already compact representation. The wrapper
+    // does not change any descriptor or semantic program, and a bounded
+    // decoder checks the exact stream length before parsing the inner chunk.
+    if (COMPACT_MODE_SELECTOR_THRESHOLD_BYTES..=COMPACT_MODE_SELECTOR_MAX_INFLATED_BYTES)
+        .contains(&best.len())
+    {
+        let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&best, 3);
+        if compressed.len() + 6 < best.len() {
+            let mut out = Vec::with_capacity(compressed.len() + 6);
+            write_u16(&mut out, COMPACT_MODE_SELECTOR_CHUNK_VERSION_V9);
+            write_u32(&mut out, best.len() as u32);
+            out.extend_from_slice(&compressed);
+            return Ok(out);
+        }
+    }
     Ok(best)
 }
 
@@ -2747,6 +2762,61 @@ fn decode_compact_selector_plan(
 mod compact_selector_tests;
 
 pub(super) fn decode_compact_msel_chunk(
+    bytes: &[u8],
+) -> Result<Vec<ModeSelectorDescriptor>, OpcpuCodecError> {
+    let mut cur = Decoder::new(bytes, "CMSE");
+    let version = cur.read_u16()?;
+    if version == COMPACT_MODE_SELECTOR_CHUNK_VERSION_V9 {
+        return decode_compressed_msel_chunk(bytes);
+    }
+    decode_uncompressed_msel_chunk(bytes)
+}
+
+fn decode_compressed_msel_chunk(
+    bytes: &[u8],
+) -> Result<Vec<ModeSelectorDescriptor>, OpcpuCodecError> {
+    use miniz_oxide::inflate::{
+        core::{decompress, inflate_flags, DecompressorOxide},
+        TINFLStatus,
+    };
+    let invalid = |detail: &str| OpcpuCodecError::InvalidChunkFormat {
+        chunk: "CMSE".into(),
+        detail: detail.into(),
+    };
+    let mut cur = Decoder::new(bytes, "CMSE");
+    cur.read_u16()?;
+    let size = usize::try_from(cur.read_u32()?).map_err(|_| invalid("invalid inflated size"))?;
+    if !(COMPACT_MODE_SELECTOR_THRESHOLD_BYTES..=COMPACT_MODE_SELECTOR_MAX_INFLATED_BYTES)
+        .contains(&size)
+    {
+        return Err(invalid("inflated mode-selector size exceeds bounds"));
+    }
+    let input = bytes
+        .get(6..)
+        .ok_or_else(|| invalid("missing compressed selector stream"))?;
+    if input.is_empty() || input.len() + 6 >= size {
+        return Err(invalid("invalid compressed selector size"));
+    }
+    let mut raw = vec![0; size];
+    let (status, consumed, written) = decompress(
+        &mut DecompressorOxide::default(),
+        input,
+        &mut raw,
+        0,
+        inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
+            | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+    );
+    if status != TINFLStatus::Done || consumed != input.len() || written != raw.len() {
+        return Err(invalid(
+            "invalid compressed selector stream or decoded length",
+        ));
+    }
+    // Call the non-wrapper decoder directly: nested compressed chunks are
+    // invalid, even if they would eventually inflate to valid descriptors.
+    decode_uncompressed_msel_chunk(&raw)
+}
+
+fn decode_uncompressed_msel_chunk(
     bytes: &[u8],
 ) -> Result<Vec<ModeSelectorDescriptor>, OpcpuCodecError> {
     let mut cur = Decoder::new(bytes, "CMSE");

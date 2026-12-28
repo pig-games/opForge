@@ -351,9 +351,6 @@ impl M68080CpuHandler {
                     );
                 }
                 if let Operand::RegisterPair { left, right, .. } = destination {
-                    if mnemonic.eq_ignore_ascii_case("MULU.L") {
-                        return EncodeResult::error("current 68080 unsigned 64-bit multiply high-result field is unconfirmed");
-                    }
                     if let (Some(high), Some(low)) = (
                         Self::banked_data_register_descriptor(left),
                         Self::banked_data_register_descriptor(right),
@@ -2414,7 +2411,8 @@ impl M68080CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
-        let Some(&(_, opcode, vector, store)) = super::CURRENT_MULTIPLE_OPCODES
+        use super::MultipleFile;
+        let Some(&(_, opcode, file, store)) = super::CURRENT_MULTIPLE_OPCODES
             .iter()
             .find(|(name, _, _, _)| name.eq_ignore_ascii_case(mnemonic))
         else {
@@ -2430,21 +2428,16 @@ impl M68080CpuHandler {
         } else {
             (first, second, third)
         };
-        let code = if vector {
-            match register {
-                Operand::VectorRegister { register, .. } => register
-                    .strip_prefix('V')
-                    .and_then(|n| n.parse::<u8>().ok())
-                    .filter(|n| *n < 32),
-                _ => None,
+        let code = match (file, register) {
+            (MultipleFile::Vector, _) => Self::current_vector_code(register),
+            (MultipleFile::Data, Operand::DataRegister { register, .. }) => {
+                Self::ammx_data_register_name_code(register)
             }
-        } else {
-            match register {
-                Operand::DataRegister { register, .. } => {
-                    Self::ammx_data_register_name_code(register)
-                }
-                _ => None,
+            (MultipleFile::Address, Operand::AddressRegister { register, .. }) => {
+                Self::ammx_address_register_number(register)
+                    .map(|(bank, low)| (bank as u8) * 8 + low)
             }
+            _ => None,
         };
         let Some(code) = code else {
             return EncodeResult::error("multiple transfer has wrong register file");

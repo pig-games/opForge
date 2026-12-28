@@ -4187,13 +4187,13 @@ behavior is undefined.
 For long integer arithmetic, `MULU.L`, `MULS.L`, `DIVU.L`, and
 `DIVS.L` accept D0–D31 as single-result data-register destinations.
 The source is a data register, immediate, or supported ordinary effective
-address. Signed 64-bit multiplication and signed or unsigned 64/32 division
+address. Signed and unsigned 64-bit multiplication and 64/32 division
 use a pair written `Dh:Dl` (or `.pair(Dh,Dl)`), for example
 `MULS.L D17,D26:D19` or `DIVU.L D17,D26:D19`. The two registers must
 be physically distinct; `E9` and `D17` are aliases, not separate registers.
 `DIVUL.L` and `DIVSL.L` divide a 32-bit dividend and return a separate
 remainder and quotient in `Dr:Dq`. The two data registers must be distinct.
-Unsigned 64-bit multiplication remains unsupported.
+For example, `MULU.L D17,D31:D19` emits `4C 01 36 9F`.
 
 The current 68080 provides `VMOVE8` and `VMOVE16`, and the 16-byte
 masked variants `VMOVE16.BM`, `VMOVE16.WM`, `VMOVE16C`,
@@ -4205,6 +4205,10 @@ PC-relative or explicit absolute addresses. Destinations are V registers, `(An)`
 are not accepted. Mask suffixes skip zero bytes or transparent
 `$F81F` words; count limits write enables, not normal EA updates. A count
 of zero writes nothing, and counts of 16 or more are clamped to 16 bytes.
+On Core 13020, prefer a displacement or a precomputed address. The tested
+scale-4 indexed VMOVE16 reads differed from the equivalent displacement.
+Use low address registers for postincrement. The tested A8/A9 pair
+accessed and updated A0/A1 instead.
 
 ```asm
 .cpu 68080
@@ -4236,7 +4240,9 @@ the stride. Use A0–A15 for the base, A0–A7 for the coordinates,
 and D0–D31 for the stride and data. For example, `TEX (A0,A2,A1*D3),D4` emits
 `FE 30 34 3E 90 0A` and `REX D4,(A0,A2,A1*D3)` emits
 `FE 30 34 3F 90 0A`. Coordinates are 16.16 fixed-point address registers;
-only their integer parts are used.
+only their integer parts are used. On Core 13020 use low registers for
+base, stride and data. In tests, D21 stride followed D5, REX with D17
+stored D1, and the A10 base omitted the stride contribution.
 
 The 68080 long-counter branches `DBcc.L` and
 `FDBcc.L` use the displacement word as the base: instruction address + 2
@@ -4261,7 +4267,10 @@ forms accept the optional `.L` suffix. Identical destinations in
 `MAAAC` or `MSSAC` select the single-accumulator operation; identical
 destinations are illegal in `MASAC`. Use `MOVEC ACC0,D0` and
 `MOVEC D1,ACC1` for accumulator transfers; reading an accumulator
-clears it. Write back the value if it must be retained.
+clears it. A read followed by a write does not establish a lossless
+save and restore. When initializing a multiplier or transfer count,
+remember that `MOVEX.L` reverses byte order. Use `DATALDM` to load
+an unchanged long from memory.
 
 On the 68080, classic `MOVE16 (A0)+,(A1)+` emits `F6 20 90 00`.
 Current AMMX operations use independent 128-bit registers `V0`–`V31`,
@@ -4275,9 +4284,11 @@ register; it must be even. The second is the next register.
 register mask controls the 16 byte lanes, bit 15 corresponding to
 byte zero, and set bits enable writes. `VSTOREM V31,#1,(A2)+` transfers
 V31 followed by V0, with a 32-byte pointer advance. Counts in
-`VLOADM`, `VSTOREM`, `DATASTM`, and `DATALDM` are encoded as a
+`VLOADM`, `VSTOREM`, `DATASTM`, `DATALDM`, `ADDRSTM` and `ADDRLDM` use a
 literal repeat field 0–31 (1–32 registers); scalar transfers use
 four bytes per register and vector transfers use sixteen.
+`ADDRSTM A2,#1,(A0)+` stores A2 and A3. `ADDRLDM (A0)+,A10,#1`
+loads A10 and A11. Both advance A0 by eight bytes.
 
 The 68080 target accepts 128-bit vector operations only; it does not
 encode 64-bit AMMX, retired texture variants or historical Line-A forms.
@@ -4305,9 +4316,11 @@ both spellings select a binary64 FP-register source.
 and register numbering wraps modulo 32. Each register transfers eight
 bytes. Current scalar EA encoding accepts ordinary address modes and
 D0–D7 for `.L` or `.S`. Upper address registers A8–A15 (B0–B7)
-are supported for indirect, postincrement, predecrement and signed
+can be encoded for indirect, postincrement, predecrement and signed
 16-bit displacement memory operands; multiple-register transfers
-accept upper indirect and update modes. Use `FSTORERZ.L` for signed and `FSTOREURZ.L` for unsigned
+accept upper indirect and update modes. On Core 13020 use A0–A7 for
+postincrement. Tests of `FLOAD.D (A8)+,FP17` and `FSTORE.D FP17,(A9)+`
+accessed and advanced A0 and A1. Use `FSTORERZ.L` for signed and `FSTOREURZ.L` for unsigned
 long conversion rounded toward zero. Extended data-register EA operands
 are not accepted. Ordinary displacement, scaled brief indexed, and non-indirect
 full-extension indexed address forms are supported for scalar memory operands.

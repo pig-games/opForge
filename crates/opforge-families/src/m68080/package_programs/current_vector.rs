@@ -540,16 +540,17 @@ pub(super) fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescrip
     let mask = MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX;
     let value = package::MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX;
     let mut selectors = Vec::new();
-    for &(mnemonic, opcode, vector, store) in crate::m68080::CURRENT_MULTIPLE_OPCODES {
+    use crate::m68080::MultipleFile;
+    for &(mnemonic, opcode, file, store) in crate::m68080::CURRENT_MULTIPLE_OPCODES {
         let (ea, reg, count, shape) = if store {
             (2, 0, 1, "register_immediate_direct")
         } else {
             (0, 1, 2, "direct_register_immediate")
         };
-        let register = if vector {
-            format!("reg{reg}.class{CURRENT_VECTOR_CLASS}")
-        } else {
-            format!("reg{reg}.classes0+12")
+        let register = match file {
+            MultipleFile::Vector => format!("reg{reg}.class{CURRENT_VECTOR_CLASS}"),
+            MultipleFile::Data => format!("reg{reg}.classes0+12"),
+            MultipleFile::Address => format!("reg{reg}.classes1+11"),
         };
         let high_count = format!("{value}{}:expr{count}", super::direct_fpu::REPEAT_HIGH);
         let low_count = format!("{value}{}:expr{count}", super::direct_fpu::REPEAT_LOW);

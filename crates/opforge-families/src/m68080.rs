@@ -68,11 +68,21 @@ pub(crate) fn extended_scalar_bank(name: &str) -> Option<(u16, u16)> {
     };
     Some((u16::from(index / 8), u16::from(index % 8)))
 }
-const CURRENT_MULTIPLE_OPCODES: &[(&str, u16, bool, bool)] = &[
-    ("DATASTM", 0, false, true),
-    ("DATALDM", 2, false, false),
-    ("VLOADM", 3, true, false),
-    ("VSTOREM", 5, true, true),
+#[derive(Clone, Copy)]
+enum MultipleFile {
+    Data,
+    Address,
+    Vector,
+}
+
+// Mnemonic, extension opcode, starting register file, store direction.
+const CURRENT_MULTIPLE_OPCODES: &[(&str, u16, MultipleFile, bool)] = &[
+    ("DATASTM", 0, MultipleFile::Data, true),
+    ("DATALDM", 2, MultipleFile::Data, false),
+    ("ADDRSTM", 0x80, MultipleFile::Address, true),
+    ("ADDRLDM", 0x82, MultipleFile::Address, false),
+    ("VLOADM", 3, MultipleFile::Vector, false),
+    ("VSTOREM", 5, MultipleFile::Vector, true),
 ];
 pub(crate) const CURRENT_VECTOR_THREE_OPCODES: &[(&str, u16)] = &[
     ("VAND", 0x08),

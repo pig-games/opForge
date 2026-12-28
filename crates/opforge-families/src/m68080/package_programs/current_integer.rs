@@ -244,10 +244,10 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             );
         }
     }
-    // 64-bit signed multiplication, 64/32 division, and 32/32 division
-    // with an independent remainder register. The unsigned multiply high
-    // field remains unresolved.
+    // Core 13020 selects Dh with all five low bits for both multiplies.
+    // The same field selects the independent remainder for division.
     for (mnemonic, first, second) in [
+        ("MULU.L", 0x4c00, 0x0400),
         ("MULS.L", 0x4c00, 0x0c00),
         ("DIVU.L", 0x4c40, 0x0400),
         ("DIVS.L", 0x4c40, 0x0c00),
@@ -291,18 +291,12 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         }
     }
     for mnemonic in ["MULS.L", "DIVU.L", "DIVS.L", "MULU.L", "DIVUL.L", "DIVSL.L"] {
-        let unconfirmed = mnemonic == "MULU.L";
-        let diagnostic = if unconfirmed {
-            DIAG_UNCONFIRMED_LONG_PAIR
-        } else {
-            DIAG_CURRENT_LONG_PAIR
-        };
         selectors.push(ModeSelectorDescriptor {
             owner: owner.clone(),
             mnemonic: mnemonic.into(),
             shape_key: "register_direct|direct_direct|immediate_direct".into(),
             mode_key: "semantic".into(),
-            operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{sep}call_arg_register1.arg0.classes0+12,call_arg_register1.arg1.classes0+12"),
+            operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_CURRENT_LONG_PAIR}{sep}call_arg_register1.arg0.classes0+12,call_arg_register1.arg1.classes0+12"),
             priority: 100,
             unstable_widen: false,
             width_rank: 0,
@@ -314,7 +308,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 shape_key: "register_register|direct_register|immediate_register".into(),
                 mode_key: "semantic".into(),
                 operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{sep}{literal}0"
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_CURRENT_LONG_PAIR}{sep}{literal}0"
                 ),
                 priority: 100,
                 unstable_widen: false,

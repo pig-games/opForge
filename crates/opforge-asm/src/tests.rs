@@ -4886,6 +4886,14 @@ fn m68080_current_long_arithmetic_single_words() {
 #[test]
 fn m68080_current_long_arithmetic_pairs() {
     let cases: &[(&str, &[u8])] = &[
+        ("    MULU.L D1,D3:D2", &[0x4c, 1, 0x24, 3]),
+        ("    MULU.L D17,D31:D19", &[0x4c, 1, 0x36, 0x9f]),
+        ("    MULU.L D6,.pair(D8,D7)", &[0x4c, 6, 0x74, 8]),
+        ("    MULU.L (A4),D16:D7", &[0x4c, 0x14, 0x74, 0x10]),
+        (
+            "    MULU.L #3,D26:D19",
+            &[0x4c, 0x3c, 0x34, 0x9a, 0, 0, 0, 3],
+        ),
         ("    MULS.L D17,D26:D19", &[0x4c, 1, 0x3e, 0x9a]),
         ("    DIVU.L D17,D26:D19", &[0x4c, 0x41, 0x36, 0x9a]),
         ("    DIVUL.L D1,D3:D2", &[0x4c, 0x41, 0x20, 0x03]),
@@ -4940,7 +4948,10 @@ fn m68080_current_long_arithmetic_pairs() {
         "    DIVU.L D1,D3:D3",
         "    DIVS.L (A1),D17:E9",
         "    MULS.L D2,D8:E0",
-        "    MULU.L D1,D3:D2",
+        "    MULU.L D1,D3:D3",
+        "    MULU.L (A0),D17:E9",
+        "    MULU.L D1,D32:D2",
+        "    MULU.L D1,A1:D2",
         "    DIVUL.L D1,D3:D3",
         "    DIVSL.L D1,D8:E0",
         "    DIVUL.L D1,D2",
@@ -5832,6 +5843,12 @@ fn m68080_current_vector_and_data_multiple_words() {
         ("    DATALDM (A3)+,D16,#0", &[0xfe, 0x9b, 0x00, 0x02]),
         ("    DATASTM D31,#31,(A1)+", &[0xfe, 0xd9, 0xff, 0x00]),
         ("    DATASTM D8,#0,(A0)", &[0xfe, 0x10, 0x80, 0x00]),
+        ("    ADDRSTM A2,#1,(A0)+", &[0xfe, 0x18, 0x21, 0x80]),
+        ("    ADDRSTM A10,#1,(A1)+", &[0xfe, 0x19, 0xa1, 0x80]),
+        ("    ADDRLDM (A0)+,A2,#1", &[0xfe, 0x18, 0x21, 0x82]),
+        ("    ADDRLDM (A0)+,B2,#1", &[0xfe, 0x18, 0xa1, 0x82]),
+        ("    ADDRSTM A15,#0,(A0)", &[0xfe, 0x10, 0xf0, 0x80]),
+        ("    ADDRLDM 4(A3),A0,#31", &[0xfe, 0x6b, 0x0f, 0x82, 0, 4]),
     ];
     for lockstep in [false, true] {
         for (line, wanted) in cases {
@@ -5851,6 +5868,13 @@ fn m68080_current_vector_and_data_multiple_words() {
             "    DATALDM (A0),D32,#0",
             "    VLOADM (A0),V0,#-1",
             "    DATASTM D0,D1,(A0)",
+            "    ADDRSTM D2,#1,(A0)+",
+            "    ADDRLDM (A0),V3,#0",
+            "    ADDRSTM A16,#1,(A0)",
+            "    ADDRLDM (A1),A4,#32",
+            "    ADDRSTM B0,#-1,(A2)",
+            "    ADDRSTM A3,#1,4(PC)",
+            "    ADDRLDM A3,#0,(A1)",
         ] {
             let (entries, diagnostics) =
                 assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
@@ -9377,6 +9401,7 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     "    DIVS.L #5,D31",
                     vec![0x4c, 0x7c, 0x78, 0xc0, 0, 0, 0, 5],
                 ),
+                (616, "    MULU.L D17,D31:D19", vec![0x4c, 1, 0x36, 0x9f]),
                 (427, "    MULS.L D17,D26:D19", vec![0x4c, 1, 0x3e, 0x9a]),
                 (428, "    DIVU.L D17,D26:D19", vec![0x4c, 0x41, 0x36, 0x9a]),
                 (434, "    DIVUL.L D1,D3:D2", vec![0x4c, 0x41, 0x20, 0x03]),
@@ -9558,7 +9583,7 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (430, "    DIVU.L D1,D3:D3"),
                 (431, "    DIVS.L (A1),D17:E9"),
                 (432, "    MULS.L D2,D8:E0"),
-                (433, "    MULU.L D1,D3:D2"),
+                (433, "    MULU.L D1,D3:D3"),
                 (368, "    LOADI (A0),D1"),
                 (369, "    STORE D0,(A1)"),
                 (370, "    STOREI D0,(B1)"),

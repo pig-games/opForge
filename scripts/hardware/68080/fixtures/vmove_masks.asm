@@ -10,14 +10,20 @@ CloseLibrary = -414
 PutStr = -948
 start:
         MOVEM.L D2-D6/A2/A6,-(SP)
+        MOVEQ #0,D4
         ; Hardware-proven split: W2 high nibble is low register bits,
         ; bit 11 is the high bit. An incorrect contiguous decoder would
         ; select D6 for D3, D1 for D16, and D9 for D20.
-        MOVEX.L D16,D4
-        MOVEX.L D20,D5
+        ; MOVEX.L would reverse the bytes of these counts.
+        LEA saved_counts,A0
+        DATASTM D16,#0,(A0)+
+        DATASTM D20,#0,(A0)+
+        DATASTM D9,#0,(A0)
+        LEA counts,A0
+        DATALDM (A0)+,D16,#0
+        DATALDM (A0)+,D20,#0
+        DATALDM (A0),D9,#0
         MOVEQ #2,D6
-        MOVEQ #20,D0
-        MOVEX.L D0,D16
         ; COUNT=0 writes nothing, but advances both EAs by the full 16 bytes.
         LEA byte_seed,A0
         LEA zero_result,A1
@@ -55,13 +61,7 @@ start:
         ; D20 count = 2. A wrong contiguous decoder selects D9 instead.
         LEA byte_seed,A0
         LEA two_result,A1
-        MOVEQ #2,D0
-        MOVEX.L D0,D20
-        MOVEQ #16,D0
-        MOVEX.L D9,D3
-        MOVEX.L D0,D9
         VMOVE16C (A0)+,(A1)+,D20
-        MOVEX.L D3,D9
         LEA byte_seed_end,A2
         CMPA.L A2,A0
         BNE failed
@@ -102,6 +102,10 @@ start:
         ; Independent 16-bit mask: bit 15=byte0, bit12=byte3, bit0=byte15.
         LEA byte_seed,A0
         VMOVE16 (A0),V17
+        LEA vector_control,A0
+        VMOVE16 V17,(A0)
+        LEA byte_seed,A1
+        BSR check16
         LEA mask_result,A1
         MOVE.L #$9001,D3
         STOREMASK V17,D3,(A1)+
@@ -113,6 +117,7 @@ start:
         BSR check16
         ; A scaled source must select the known second half, not ignore
         ; the scale or modify the base register.
+        MOVEQ #1,D4
         LEA indexed_seed,A0
         LEA indexed_result,A1
         MOVEQ #4,D3
@@ -148,6 +153,9 @@ check_failed:
 failed:
         MOVEQ #10,D2
         LEA fail_msg,A2
+        TST.L D4
+        BEQ report
+        LEA indexed_fail,A2
 report:
         LEA dos_name,A1
         MOVEQ #36,D0
@@ -165,15 +173,28 @@ report:
 no_dos:
         MOVEQ #20,D2
 exit:
-        MOVEX.L D4,D16
-        MOVEX.L D5,D20
+        LEA saved_counts,A0
+        DATALDM (A0)+,D16,#0
+        DATALDM (A0)+,D20,#0
+        DATALDM (A0),D9,#0
         MOVE.L D2,D0
         MOVEM.L (SP)+,D2-D6/A2/A6
         RTS
+        .align 4
+counts:
+        .long 20,2,16
+saved_counts:
+        .long 0,0,0
+        .byte $a5
+vector_control:
+        .long 0,0,0,0
+        .byte $5a
 dos_name:
         .byte "dos.library",0
 pass_msg:
         .byte "PASS vmove_masks",10,0
+indexed_fail:
+        .byte "FAIL vmove_masks",10,"stage indexed",10,0
 fail_msg:
         .byte "FAIL vmove_masks",10,0
         .align 2

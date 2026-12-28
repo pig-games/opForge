@@ -21,6 +21,12 @@ start:
         LEA result,A0
         DATASTM D26,#0,(A0)+
         DATASTM D19,#0,(A0)+
+        ; Same 32-bit operands, unsigned product $0000000180000009.
+        LEA mul_seed,A1
+        DATALDM (A1),D19,#0
+        MULU.L D17,D26:D19
+        DATASTM D26,#0,(A0)+
+        DATASTM D19,#0,(A0)+
         LEA five,A1
         DATALDM (A1),D17,#0
         LEA unsigned_high,A1
@@ -65,6 +71,10 @@ start:
         CMPI.L #$11223344,(A0)+
         BNE failed
         CMPI.L #$fffffffe,(A0)+
+        BNE failed
+        CMPI.L #$80000009,(A0)+
+        BNE failed
+        CMPI.L #1,(A0)+
         BNE failed
         CMPI.L #$80000009,(A0)+
         BNE failed
@@ -138,7 +148,7 @@ zero_high:
 guard_before:
         .long $11223344
 result:
-        .long 0,0,0,0,0,0,0,0,0,0
+        .long 0,0,0,0,0,0,0,0,0,0,0,0
 guard_after:
         .long $c0decafe
         .endsection

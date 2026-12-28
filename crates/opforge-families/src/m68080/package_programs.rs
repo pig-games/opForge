@@ -135,7 +135,6 @@ const DIAG_UNAVAILABLE_INTEGER: &str = "encoding.m68080.current-integer-unavaila
 pub(super) const DIAG_RETIRED_AMMX: &str = "encoding.m68080.retired-ammx";
 pub(super) const DIAG_RETIRED_FPU: &str = "encoding.m68080.retired-fpu";
 const DIAG_CURRENT_LONG_PAIR: &str = "encoding.m68080.current-long-pair";
-const DIAG_UNCONFIRMED_LONG_PAIR: &str = "encoding.m68080.unconfirmed-long-pair";
 pub(super) const DIAG_RETIRED_FSAVE: &str = "encoding.m68080.retired-fsave";
 
 const EXTENDED_SHORT_BRANCHES: &[(&str, u32)] = &[
@@ -2343,7 +2342,6 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
         DiagnosticDescriptor { code: DIAG_RETIRED_AMMX.into(), message_template: "legacy 64-bit AMMX form is not supported on the current m68080 target".into() },
         DiagnosticDescriptor { code: DIAG_RETIRED_FPU.into(), message_template: "superseded FPU form is not supported on the current m68080 target".into() },
         DiagnosticDescriptor { code: DIAG_CURRENT_LONG_PAIR.into(), message_template: "current long arithmetic requires distinct data registers and a supported effective address".into() },
-        DiagnosticDescriptor { code: DIAG_UNCONFIRMED_LONG_PAIR.into(), message_template: "current 68080 long arithmetic pair encoding is not confirmed".into() },
         DiagnosticDescriptor { code: DIAG_RETIRED_FSAVE.into(), message_template: "FSAVE is not supported on the current m68080 target".into() },
         DiagnosticDescriptor {
             code: DIAG_ADDIW_IMMEDIATE_RANGE.to_string(),

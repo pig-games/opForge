@@ -10,7 +10,7 @@ digest mismatch is a failed capture. Do not retry an uncertain execution blindly
 Assemble each file using the exact candidate assembler, retain its source and
 Hunk hashes, and run in a fresh isolated fixture working directory where
 writing `output.bin` is authorized. Confirm the live core before execution.
-The original qualification probes remain separate and unchanged.
+Keep the original candidate and its qualification receipts separate.
 
 Each output consists of big-endian unsigned 32-bit words. The order follows
 the labels in the respective source.
@@ -21,7 +21,7 @@ the labels in the respective source.
   coordinates, stride and destination banks, and upper address base. All
   candidate stride registers D2/D10/D18/D26 contain small safe values; the
   coordinate decoys distinguish address and data register selection.
-  REX is deliberately not executed until these reads are characterized.
+  Run the read-only controls before considering REX writes.
 * `mac_diagnostic`: 12 rows of 4 words (192 bytes), first and second
   reads of ACC0, first and second reads of ACC1. Each row initializes both
   accumulators independently. The product patterns and equivalent shifts
@@ -37,3 +37,19 @@ These fixtures must not replace the independently checked qualification probes
 or be used to weaken their expected values. Diagnose discrepancies against
 the confirmed decoder and current hardware, then update implementation or
 test assumptions only with evidence.
+
+## Follow-up captures
+
+Keep `capture.i` beside these sources when assembling. The shared writer
+produces the same bytes as the standalone versions used for checkpoint 53.
+See the [matrix](../core13020.md) for all observations.
+
+| Fixture | Bytes | Contents in order |
+| --- | ---: | --- |
+| bank_controls | 144 | MOVEX D17/D20/D9 and D1, independent D17/D20/D9 and D4, four MAC results, then six 16-byte blocks for D20 count, ordinary V17 store, STOREMASK, W index, L index and displacement |
+| address_controls | 104 | A0/A1/A8/A9 relative to v_lower after VMOVE then FPU, lower and upper vector blocks with trailing guards, lower and upper doubles with trailing guards, FP17 double |
+| stride_controls | 64 | D13/D21/D29/D5, then twelve TEX results varying stride, base and coordinates |
+| rex_controls | 272 | Lower then upper 128-byte payloads, each between four A5 and four 5A bytes. Run only after verifying the TEX bounds. |
+| mulu_controls | 80 | Seven high/low pairs, D0/D2, banked high/low, D1/D3 |
+| address_multiple | 80 | Two guarded pairs, both store deltas, then two sets of loaded A pair, D decoys and load delta |
+| move3q_controls | 76 | Pointer delta, leading guard, 64-byte target, trailing guard |

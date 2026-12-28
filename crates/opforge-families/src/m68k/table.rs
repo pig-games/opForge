@@ -732,7 +732,9 @@ fn m68080_base_kind(base: &str) -> Option<M68080MnemonicKind> {
             Some(M68080MnemonicKind::CurrentVectorThree)
         }
         "VMOVE8" | "VMOVE16" | "VMOVE16C" | "VMOVE32" => Some(M68080MnemonicKind::CurrentVmove),
-        "VLOADM" | "VSTOREM" | "DATASTM" | "DATALDM" => Some(M68080MnemonicKind::CurrentMultiple),
+        "VLOADM" | "VSTOREM" | "DATASTM" | "DATALDM" | "ADDRSTM" | "ADDRLDM" => {
+            Some(M68080MnemonicKind::CurrentMultiple)
+        }
         "P2C" | "UNPACKPIX" | "UNPACKBUSW" | "MERGEB" | "MERGEW" | "MERGEL" => {
             Some(M68080MnemonicKind::CurrentVectorThree)
         }

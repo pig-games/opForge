@@ -48,11 +48,9 @@ data operands. The diagnostic candidates for D9 and D25 can overwrite A1
 when used as raw FSTORE destinations.
 
 The fp_pc_base raw words independently select the PC-relative EA format
-word, after both current FPU opcode words. The adjacent word canaries mean
-a PC bias of two bytes reads a different 32-bit value. The receipt exposes
-both raw results even on mismatch. This is a core characterization probe,
-not yet a claim about latest-core behavior or the assembler's symbolic
-PC-relative fixup. The ordinary LEA control is not proof of the FPU rule.
+word after both FPU opcode words. The [symbolic controls](core13020.md#symbolic-fpu-pc-relative-sources)
+compare raw and assembled operands in matching layouts. Checkpoint 59
+corrects the displaced reads and preserves explicit forward widths.
 
 Assemble each fixture with the exact candidate opForge, then transfer the resulting
 Hunk executable to a unique scratch directory. All fixtures declare their own

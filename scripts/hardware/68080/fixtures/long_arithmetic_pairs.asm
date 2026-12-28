@@ -37,6 +37,23 @@ start:
         DIVS.L D17,D26:D19
         DATASTM D26,#0,(A0)+
         DATASTM D19,#0,(A0)+
+        ; Separate 32/32 quotient/remainder: deliberately seed the
+        ; remainder register with an independent value. Either wrong
+        ; 64/32 interpretation has a representable but different quotient.
+        LEA unsigned_high,A1
+        DATALDM (A1),D26,#0
+        LEA positive_low,A1
+        DATALDM (A1),D19,#0
+        DIVUL.L D17,D26:D19
+        DATASTM D26,#0,(A0)+
+        DATASTM D19,#0,(A0)+
+        LEA zero_high,A1
+        DATALDM (A1),D26,#0
+        LEA signed_low,A1
+        DATALDM (A1),D19,#0
+        DIVSL.L D17,D26:D19
+        DATASTM D26,#0,(A0)+
+        DATASTM D19,#0,(A0)+
         LEA guard_after,A1
         CMPA.L A1,A0
         BNE failed
@@ -54,6 +71,14 @@ start:
         CMPI.L #1,(A0)+
         BNE failed
         CMPI.L #$33333334,(A0)+
+        BNE failed
+        CMPI.L #-2,(A0)+
+        BNE failed
+        CMPI.L #-7,(A0)+
+        BNE failed
+        CMPI.L #2,(A0)+
+        BNE failed
+        CMPI.L #7,(A0)+
         BNE failed
         CMPI.L #-2,(A0)+
         BNE failed
@@ -106,10 +131,14 @@ signed_high:
         .long -1
 signed_low:
         .long -37
+positive_low:
+        .long 37
+zero_high:
+        .long 0
 guard_before:
         .long $11223344
 result:
-        .long 0,0,0,0,0,0
+        .long 0,0,0,0,0,0,0,0,0,0
 guard_after:
         .long $c0decafe
         .endsection

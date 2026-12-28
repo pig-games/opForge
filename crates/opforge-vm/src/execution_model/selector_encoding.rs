@@ -1544,7 +1544,19 @@ fn project_runtime_input(
                 "semantic call-argument register-sequence source '{source}' has an invalid second argument"
             )
         })?;
-        let (class, projection) = parse_register_index_projection(class, source)?;
+        let (class, other_class, projection) = if class.starts_with("es") {
+            let (_, first, second, transform) =
+                parse_register_class_choice(&format!("0.class{class}"), source)?;
+            if distinct.is_none() || transform.shift != 0 || transform.mask != u16::MAX {
+                return Err(format!(
+                    "invalid alternate-class distinct call-pair source '{source}'"
+                ));
+            }
+            (first, Some(second), transform)
+        } else {
+            let (class, transform) = parse_register_index_projection(class, source)?;
+            (class, None, transform)
+        };
         let (alignment, expected_violation) = alignment
             .split_once(".violation-")
             .map_or((alignment, None), |(alignment, violation)| {
@@ -1590,7 +1602,9 @@ fn project_runtime_input(
         let Some(second) = resolve_arg(second_arg) else {
             return Ok(None);
         };
-        if first.class != class || second.class != class {
+        if (first.class != class && Some(first.class) != other_class)
+            || (second.class != class && Some(second.class) != other_class)
+        {
             return Ok(None);
         }
         let aligned = first.index % alignment == 0;

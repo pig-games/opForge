@@ -3645,6 +3645,14 @@ loop
 	move.w package.Projection.Class(a4), d0
 	cmp.w 2(a6), d0
 	beq.w matchClass
+	; Match-only distinct call pairs can name an alternative class.
+	cmpi.b #package.PROJECTION_CALL_INDEX, package.Projection.Kind(a4)
+	bne.w wrappedChoice
+	cmpi.b #package.CALL_INDEX_DISTINCT_CHOICE, package.CallIndexProjection.Alignment(a4)
+	bne.w next
+	move.w package.CallIndexProjection.Mask(a4), d0
+	bra.w compareChoice
+wrappedChoice
 	; Wrapped register projections may declare a second acceptable class.
 	; Other projection kinds retain their exact single-class semantics.
 	cmpi.b #8, package.Projection.Kind(a4)
@@ -3654,6 +3662,7 @@ loop
 	cmpi.w #1, package.Projection.Literal+2(a4)
 	bne.w next
 	move.w package.Projection.Literal(a4), d0
+compareChoice
 	cmp.w 2(a6), d0
 	bne.w next
 matchClass

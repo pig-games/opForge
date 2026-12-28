@@ -159,6 +159,9 @@ pub enum ScalarPlan {
     Rel8,
 }
 
+/// Match-only alternate-class distinct call-pair wire marker.
+pub const CALL_INDEX_DISTINCT_CHOICE: u8 = 254;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Projection {
     NameUniqueness {
@@ -786,16 +789,29 @@ fn role_projections(plan: &str, names: &mut NameTable) -> Vec<Projection> {
             class,
             argument,
             pair,
+            mask,
             ..
         } = projection
         {
             let last = if pair.is_some() { 1 } else { argument };
             for argument in argument..=last {
-                let role = Projection::CallArgumentRegister {
-                    operand,
-                    class,
-                    argument,
-                };
+                let role =
+                    if pair.is_some_and(|(relation, _)| relation == CALL_INDEX_DISTINCT_CHOICE) {
+                        Projection::CallRegisterClassChoice {
+                            operand,
+                            argument,
+                            first: class,
+                            second: mask,
+                            shift: 0,
+                            mask: u16::MAX,
+                        }
+                    } else {
+                        Projection::CallArgumentRegister {
+                            operand,
+                            class,
+                            argument,
+                        }
+                    };
                 if !result.contains(&role) {
                     result.push(role);
                 }
@@ -1603,7 +1619,21 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
         let (operand, rest) = spec.split_once(".arg0.arg1.class")?;
         let (class, relation) = rest.split_once('.')?;
         let (relation, callee) = relation.split_once(".callee=")?;
-        let alignment = if relation == "distinct" {
+        let (class, other) = if let Some(classes) = class.strip_prefix("es") {
+            let (first, second) = classes.split_once('+')?;
+            let first = first.parse::<u16>().ok()?;
+            let second = second.parse::<u16>().ok()?;
+            if first == second || first == u16::MAX || second == u16::MAX || relation != "distinct"
+            {
+                return None;
+            }
+            (first, Some(second))
+        } else {
+            (class.parse().ok()?, None)
+        };
+        let alignment = if other.is_some() {
+            CALL_INDEX_DISTINCT_CHOICE
+        } else if relation == "distinct" {
             u8::MAX
         } else {
             let alignment = relation.strip_prefix("align")?.parse::<u8>().ok()?;
@@ -1619,14 +1649,14 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
         {
             return None;
         }
-        let (operand, class) = (operand.parse().ok()?, class.parse().ok()?);
+        let operand = operand.parse().ok()?;
         return (operand <= 2 && class != u16::MAX).then_some(Projection::CallRegisterIndex {
             operand,
             class,
             argument: 0,
             pair: Some((alignment, names.id(callee))),
             shift: 0,
-            mask: u16::MAX,
+            mask: other.unwrap_or(u16::MAX),
         });
     }
     if let Some(rest) = value.strip_prefix("call_arg_value") {
@@ -2354,6 +2384,28 @@ mod tests {
     #[test]
     fn register_constraints_retain_both_call_arguments_and_the_bounded_register() {
         let mut names = NameTable::default();
+        let alternate = role_projections("semv.sequence.v1:match:_@call_arg_register_sequence1.arg0.arg1.classes0+12.distinct.callee=pair;encode:word@call_arg_register1.arg0.classes0+12,call_arg_register1.arg1.classes0+12", &mut names);
+        assert_eq!(
+            alternate,
+            [
+                Projection::CallRegisterClassChoice {
+                    operand: 1,
+                    argument: 0,
+                    first: 0,
+                    second: 12,
+                    shift: 0,
+                    mask: u16::MAX
+                },
+                Projection::CallRegisterClassChoice {
+                    operand: 1,
+                    argument: 1,
+                    first: 0,
+                    second: 12,
+                    shift: 0,
+                    mask: u16::MAX
+                },
+            ]
+        );
         let roles = role_projections("semv.sequence.v1:match:_@call_arg_register_sequence1.arg0.arg1.class2.align2.callee=group,bounded_reg0.class3.min0.max7;encode:word@call_arg_register1.arg0.class2.shr4,call_arg_register1.arg0.class2.and15", &mut names);
         assert_eq!(
             roles,

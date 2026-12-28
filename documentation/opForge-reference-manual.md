@@ -4187,8 +4187,9 @@ address. Signed 64-bit multiplication and signed or unsigned 64/32 division
 use a pair written `Dh:Dl` (or `.pair(Dh,Dl)`), for example
 `MULS.L D17,D26:D19` or `DIVU.L D17,D26:D19`. The two registers must
 be physically distinct; `E9` and `D17` are aliases, not separate registers.
-Unsigned 64-bit multiplication and the separate-remainder 32/32
-`DIVUL.L`/`DIVSL.L` forms are not currently accepted for this target.
+`DIVUL.L` and `DIVSL.L` divide a 32-bit dividend and return a separate
+remainder and quotient in `Dr:Dq`. The two data registers must be distinct.
+Unsigned 64-bit multiplication remains unsupported.
 
 The current 68080 provides `VMOVE8` and `VMOVE16`, and the 16-byte
 masked variants `VMOVE16.BM`, `VMOVE16.WM`, `VMOVE16C`,

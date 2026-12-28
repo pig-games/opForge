@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 27167191a1dac026397ff21e5c6188554ba4237da94809e0e9542484c91220b0
+@remark Markdown SHA-256 7180febf854b5ebfac8f8cd1a5cbd579acfafc776a570c36c30782456b143095
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -5615,9 +5615,10 @@ register, immediate, or supported ordinary effective address. Signed
 64-bit multiplication and signed or unsigned 64/32 division use a pair
 written Dh:Dl (or .pair(Dh,Dl)), for example MULS.L D17,D26:D19 or DIVU.L
 D17,D26:D19. The two registers must be physically distinct; E9 and D17 are
-aliases, not separate registers. Unsigned 64-bit multiplication and the
-separate-remainder 32/32 DIVUL.L/DIVSL.L forms are not currently accepted
-for this target.
+aliases, not separate registers. DIVUL.L and DIVSL.L divide a 32-bit
+dividend and return a separate remainder and quotient in Dr:Dq. The two
+data registers must be distinct. Unsigned 64-bit multiplication remains
+unsupported.
 
 The current 68080 provides VMOVE8 and VMOVE16, and the 16-byte masked
 variants VMOVE16.BM, VMOVE16.WM, VMOVE16C, VMOVE16C.BM, and VMOVE16C.WM.

@@ -18,7 +18,7 @@ result, launch, or timeout as a hardware pass.
 | `vector_storem_wrap` | V31 and V0, independent values in both halves, +32 and canaries |
 | `data_stm_wrap` | D31 and D0, exact 32-bit values, +8 and canaries |
 | `long_arithmetic_single` | Banked single-register MULU/MULS and DIVU/DIVS, independent positive/negative 32-bit results and low-bank canaries |
-| `long_arithmetic_pairs` | Banked signed 64-bit multiplication and signed/unsigned 64/32 division; separate high/remainder and low/quotient values |
+| `long_arithmetic_pairs` | Banked signed 64-bit multiplication, signed/unsigned 64/32 and 32/32 division; separate remainder and quotient, nonzero remainder-register input discriminates widths |
 | `move2_banked` | D17 and D27 load/store, low D1/D3 canaries, +8 updates, scaled source with omitted zero displacement and displacement store without pointer updates |
 | `texture_banked` | Independent stride/data/base banks, A-versus-D coordinate discrimination, guarded texture buffers and expected offset 17 |
 | `clear_blocks` | Unaligned CLR8/CLR16, 8/16-byte postincrement, preserved CCR and surrounding canaries |

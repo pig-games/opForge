@@ -244,59 +244,54 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             );
         }
     }
-    // Current signed 64-bit multiplication and 64/32 division. The decoder's
-    // unsigned multiply high field and 32/32 remainder form are unresolved.
+    // 64-bit signed multiplication, 64/32 division, and 32/32 division
+    // with an independent remainder register. The unsigned multiply high
+    // field remains unresolved.
     for (mnemonic, first, second) in [
         ("MULS.L", 0x4c00, 0x0c00),
         ("DIVU.L", 0x4c40, 0x0400),
         ("DIVS.L", 0x4c40, 0x0c00),
+        ("DIVUL.L", 0x4c40, 0x0000),
+        ("DIVSL.L", 0x4c40, 0x0800),
     ] {
-        for high_class in [0, 12] {
-            for low_class in [0, 12] {
-                let high = format!("call_arg_register1.arg0.class{high_class}");
-                let low = format!("call_arg_register1.arg1.class{low_class}");
-                let guard = if high_class == low_class {
-                    format!("call_arg_register_sequence1.arg0.arg1.class{high_class}.distinct.callee=pair")
-                } else {
-                    format!("{high},{low}")
-                };
-                let mut add = |shape: &str,
-                               ea_match: &str,
-                               mode: u16,
-                               ea_low: &str,
-                               ea_bank: &str,
-                               extension: &str| {
-                    selectors.push(ModeSelectorDescriptor {
+        let high = "call_arg_register1.arg0.classes0+12";
+        let low = "call_arg_register1.arg1.classes0+12";
+        let guard = "call_arg_register_sequence1.arg0.arg1.classes0+12.distinct.callee=pair";
+        let mut add = |shape: &str,
+                       ea_match: &str,
+                       mode: u16,
+                       ea_low: &str,
+                       ea_bank: &str,
+                       extension: &str| {
+            selectors.push(ModeSelectorDescriptor {
                         owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: shape.into(), mode_key: "semantic".into(),
                         operand_plan: format!("{seq}match:_{sep}{ea_match},{guard};encode:{LONG_PAIR}{sep}{literal}{},{ea_low},{literal}{second},{low}{mask}7,{low}{shift}3,{ea_bank},{high}{extension}", first|mode),
                         priority: 0, unstable_widen: false, width_rank: 0,
                     });
-                };
-                let ea = "reg0.classes0+12";
-                add(
-                    "register_direct",
-                    ea,
-                    0,
-                    &format!("{ea}{mask}7"),
-                    &format!("{ea}{shift}3"),
-                    "",
-                );
-                add("immediate_direct", "immediate0", 0x38, &format!("{literal}4"), &format!("{literal}0"), &format!(";encode:{PARAM_SCALAR_LONG}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{}:expr0", crate::families::m68k::package_programs::VALUE_IMMEDIATE_LONG));
-                for ea in current_vector::vector_memory_forms(0, false) {
-                    add(
-                        "direct_direct",
-                        &ea.matches,
-                        ea.mode,
-                        &ea.low,
-                        &format!("{literal}{}", u16::from(ea.banked)),
-                        &ea.extension,
-                    );
-                }
-            }
+        };
+        let ea = "reg0.classes0+12";
+        add(
+            "register_direct",
+            ea,
+            0,
+            &format!("{ea}{mask}7"),
+            &format!("{ea}{shift}3"),
+            "",
+        );
+        add("immediate_direct", "immediate0", 0x38, &format!("{literal}4"), &format!("{literal}0"), &format!(";encode:{PARAM_SCALAR_LONG}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{}:expr0", crate::families::m68k::package_programs::VALUE_IMMEDIATE_LONG));
+        for ea in current_vector::vector_memory_forms(0, false) {
+            add(
+                "direct_direct",
+                &ea.matches,
+                ea.mode,
+                &ea.low,
+                &format!("{literal}{}", u16::from(ea.banked)),
+                &ea.extension,
+            );
         }
     }
     for mnemonic in ["MULS.L", "DIVU.L", "DIVS.L", "MULU.L", "DIVUL.L", "DIVSL.L"] {
-        let unconfirmed = matches!(mnemonic, "MULU.L" | "DIVUL.L" | "DIVSL.L");
+        let unconfirmed = mnemonic == "MULU.L";
         let diagnostic = if unconfirmed {
             DIAG_UNCONFIRMED_LONG_PAIR
         } else {

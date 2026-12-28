@@ -333,15 +333,15 @@ impl M68080CpuHandler {
             "MULU.L" | "MULS.L" | "DIVU.L" | "DIVS.L" | "DIVUL.L" | "DIVSL.L"
         ) {
             if let [source, destination] = operands {
-                if matches!(
-                    mnemonic.to_ascii_uppercase().as_str(),
-                    "DIVUL.L" | "DIVSL.L"
-                ) {
-                    return EncodeResult::error(
-                        "current 68080 32/32 remainder encoding is unconfirmed",
-                    );
-                }
                 if let Some((bank, low)) = Self::current_scalar_fields(destination) {
+                    if matches!(
+                        mnemonic.to_ascii_uppercase().as_str(),
+                        "DIVUL.L" | "DIVSL.L"
+                    ) {
+                        return EncodeResult::error(
+                            "separate-remainder division requires a data-register pair",
+                        );
+                    }
                     return self.encode_current_long_arithmetic(
                         mnemonic,
                         source,
@@ -1018,7 +1018,7 @@ impl M68080CpuHandler {
         } else {
             0x4c00
         };
-        let second = if matches!(name.as_str(), "MULS.L" | "DIVS.L") {
+        let second = if matches!(name.as_str(), "MULS.L" | "DIVS.L" | "DIVSL.L") {
             0x0800
         } else {
             0
@@ -1031,7 +1031,10 @@ impl M68080CpuHandler {
                 | (low << 12)
                 | (ea_bank << 8)
                 | (bank << 6)
-                | high.map_or(0, |register| 0x0400 | register),
+                | high.map_or(0, |register| {
+                    let wide = !matches!(name.as_str(), "DIVUL.L" | "DIVSL.L");
+                    (u16::from(wide) << 10) | register
+                }),
         );
         bytes.extend_from_slice(&extension);
         EncodeResult::ok(bytes)

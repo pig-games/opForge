@@ -4885,6 +4885,17 @@ fn m68080_current_long_arithmetic_pairs() {
     let cases: &[(&str, &[u8])] = &[
         ("    MULS.L D17,D26:D19", &[0x4c, 1, 0x3e, 0x9a]),
         ("    DIVU.L D17,D26:D19", &[0x4c, 0x41, 0x36, 0x9a]),
+        ("    DIVUL.L D1,D3:D2", &[0x4c, 0x41, 0x20, 0x03]),
+        ("    DIVSL.L D1,D3:D2", &[0x4c, 0x41, 0x28, 0x03]),
+        ("    DIVUL.L D17,D26:D19", &[0x4c, 0x41, 0x32, 0x9a]),
+        ("    DIVSL.L D17,D26:D19", &[0x4c, 0x41, 0x3a, 0x9a]),
+        ("    DIVSL.L (A8),.pair(D5,D6)", &[0x4c, 0x50, 0x69, 0x05]),
+        (
+            "    DIVSL.L 6(A3,D2.L*4),D6:D3",
+            &[0x4c, 0x73, 0x38, 0x06, 0x2c, 0x06],
+        ),
+        ("    DIVUL.L D1,D8:D0", &[0x4c, 0x41, 0x00, 0x08]),
+        ("    DIVSL.L D1,D0:D8", &[0x4c, 0x41, 0x08, 0x40]),
         (
             "    DIVS.L #5,D4:D31",
             &[0x4c, 0x7c, 0x7c, 0xc4, 0, 0, 0, 5],
@@ -4927,8 +4938,10 @@ fn m68080_current_long_arithmetic_pairs() {
         "    DIVS.L (A1),D17:E9",
         "    MULS.L D2,D8:E0",
         "    MULU.L D1,D3:D2",
-        "    DIVUL.L D1,D3:D2",
-        "    DIVSL.L D1,D3:D2",
+        "    DIVUL.L D1,D3:D3",
+        "    DIVSL.L D1,D8:E0",
+        "    DIVUL.L D1,D2",
+        "    DIVSL.L (A0),D1",
     ] {
         let (status, msg, _) = assemble_line_with_runtime_mode(m68080_cpu_id, line, true);
         assert_eq!(status, LineStatus::Error, "{line}: {msg:?}");
@@ -5125,7 +5138,7 @@ fn m68080_current_upper_address_nea_words() {
             "    MOVEA.L (A0)+,A8",
             "    CLR8 A8",
             "    MOVE2.L (A8),.pair(V1,A9)",
-            "    DIVSL.L (A8),.pair(D5,D6)",
+            "    DIVSL.L (A8),.pair(D5,D5)",
         ] {
             let (entries, diagnostics) =
                 assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
@@ -5304,7 +5317,7 @@ fn m68080_current_address_alias_and_control_register_separation() {
             "    DATASTM USP,#0,(A0)",
             "    MOVE.L D0,USP",
             "    MOV3Q #7,D0",
-            "    DIVSL.L D3,D5:D6",
+            "    DIVSL.L D3,D5:SR",
             "    MOVEA.L D1,A10",
             "    MOVEA.L D1,B2",
             "    MOVE.L A9,D2",
@@ -9354,6 +9367,8 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 ),
                 (427, "    MULS.L D17,D26:D19", vec![0x4c, 1, 0x3e, 0x9a]),
                 (428, "    DIVU.L D17,D26:D19", vec![0x4c, 0x41, 0x36, 0x9a]),
+                (434, "    DIVUL.L D1,D3:D2", vec![0x4c, 0x41, 0x20, 0x03]),
+                (435, "    DIVSL.L D1,D3:D2", vec![0x4c, 0x41, 0x28, 0x03]),
                 (
                     429,
                     "    DIVS.L #5,D4:D31",
@@ -9532,8 +9547,6 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (431, "    DIVS.L (A1),D17:E9"),
                 (432, "    MULS.L D2,D8:E0"),
                 (433, "    MULU.L D1,D3:D2"),
-                (434, "    DIVUL.L D1,D3:D2"),
-                (435, "    DIVSL.L D1,D3:D2"),
                 (368, "    LOADI (A0),D1"),
                 (369, "    STORE D0,(A1)"),
                 (370, "    STOREI D0,(B1)"),

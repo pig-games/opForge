@@ -32,7 +32,7 @@ use types::hierarchy::ResolvedHierarchy;
 use vm::binary_source_package::{
     BinarySourcePackage, CandidateRecipe, ExpressionPathOperation, NumericCandidate,
     NumericStatePlan, NumericStructuralDiagnostic, Projection, ScalarPlan, SemanticStage,
-    ValueProgramContext,
+    ValueProgramContext, CALL_INDEX_DISTINCT_CHOICE,
 };
 use vm::runtime_model_core::RuntimeModelCore;
 
@@ -2440,6 +2440,17 @@ fn write_projection(
         }
         let (alignment, selector) = match *pair {
             Some((alignment, callee))
+                if alignment == CALL_INDEX_DISTINCT_CHOICE
+                    && *argument == 0
+                    && *mask != MISSING
+                    && *mask != *class
+                    && *shift == 0
+                    && callee != MISSING
+                    && value_program == MISSING =>
+            {
+                (alignment, callee)
+            }
+            Some((alignment, callee))
                 if (alignment.is_power_of_two() || alignment == u8::MAX)
                     && *argument == 0
                     && callee != MISSING =>
@@ -4288,6 +4299,17 @@ mod sequence_wire_tests {
         wire.clear();
         assert!(write_projection(&mut wire, &pair(u8::MAX, 0x1234), &programs).unwrap());
         assert_eq!(wire, [33, 1, 0, 4, 255, 0, 255, 255, 255, 255, 18, 52]);
+        wire.clear();
+        let choice = Projection::CallRegisterIndex {
+            operand: 1,
+            class: 4,
+            argument: 0,
+            pair: Some((CALL_INDEX_DISTINCT_CHOICE, 0x1234)),
+            shift: 0,
+            mask: 12,
+        };
+        assert!(write_projection(&mut wire, &choice, &programs).unwrap());
+        assert_eq!(wire, [33, 1, 0, 4, 254, 0, 0, 12, 255, 255, 18, 52]);
         wire.clear();
         assert!(write_projection(&mut wire, &bounded(1, 3), &programs).unwrap());
         assert_eq!(wire, [34, 2, 0, 0, 0, 1, 0, 3, 255, 255, 0, 0]);

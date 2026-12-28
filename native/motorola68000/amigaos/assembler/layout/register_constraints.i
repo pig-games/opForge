@@ -23,6 +23,18 @@ bad
 projectionCallIndex	.block
 	cmpi.b #16, package.CallIndexProjection.Shift(a4)
 	bhs.w bad
+	cmpi.b #package.CALL_INDEX_DISTINCT_CHOICE, package.CallIndexProjection.Alignment(a4)
+	bne.w valid
+	tst.b package.CallIndexProjection.Shift(a4)
+	bne.w bad
+	cmpi.w #$ffff, package.CallIndexProjection.Mask(a4)
+	beq.w bad
+	move.w package.Projection.Class(a4), d0
+	cmpi.w #$ffff, d0
+	beq.w bad
+	cmp.w package.CallIndexProjection.Mask(a4), d0
+	beq.w bad
+valid
 	bsr.w operandSpan
 	bne.w bad
 	moveq #0, d1
@@ -57,6 +69,8 @@ lookup
 	beq.w transform
 	cmpi.b #package.CALL_INDEX_DISTINCT, d1
 	beq.w secondArgument
+	cmpi.b #package.CALL_INDEX_DISTINCT_CHOICE, d1
+	beq.w secondArgument
 	move.l d1, d0
 	subq.l #1, d1
 	and.l d1, d0
@@ -74,6 +88,8 @@ secondArgument
 	bne.w restore
 	cmpi.b #package.CALL_INDEX_DISTINCT, package.CallIndexProjection.Alignment(a4)
 	beq.w distinct
+	cmpi.b #package.CALL_INDEX_DISTINCT_CHOICE, package.CallIndexProjection.Alignment(a4)
+	beq.w distinct
 	subq.l #1, d3
 	cmp.l (sp), d3
 	sne d0
@@ -86,10 +102,13 @@ restore
 	tst.l d0
 	bne.w bad
 transform
+	cmpi.b #package.CALL_INDEX_DISTINCT_CHOICE, package.CallIndexProjection.Alignment(a4)
+	beq.w success
 	moveq #0, d1
 	move.b package.CallIndexProjection.Shift(a4), d1
 	lsr.l d1, d3
 	and.w package.CallIndexProjection.Mask(a4), d3
+success
 	moveq #0, d0
 	rts
 bad

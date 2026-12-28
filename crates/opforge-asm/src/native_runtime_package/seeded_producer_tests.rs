@@ -445,3 +445,32 @@ fn operand_source_exact_qualifier_has_acquisition_dictionary_witness() {
     .expect("explicit alias must retain precedence");
     assert!(error.contains("qualifier is unreachable"), "{error}");
 }
+
+#[test]
+fn current_mac_rows_lower_to_native_sequences_for_directional_and_quad_operands() {
+    let (core, _, seed, aliases) = catalog();
+    let resolved = core.resolve_pipeline("m68080", None).unwrap();
+    let wire = prepare_package_with_name_seed(&core, &resolved, &seed, &aliases).unwrap();
+    let offset = wire_u32(&wire.bytes, 16) as usize;
+    let count = wire_u32(&wire.bytes, 20) as usize;
+    for (mnemonic, shape) in [
+        ("maac", 11),
+        ("msac", 11),
+        ("maaac", 18),
+        ("masac", 18),
+        ("mssac", 18),
+    ] {
+        let id = wire.names.iter().position(|name| name == mnemonic).unwrap() as u16;
+        let matching = wire.bytes[offset..offset + count * ROW]
+            .as_chunks::<ROW>()
+            .0
+            .iter()
+            .filter(|row| wire_u16(*row, 0) == id && row[3] == shape)
+            .collect::<Vec<_>>();
+        assert!(!matching.is_empty(), "{mnemonic} missing shape {shape}");
+        assert!(
+            matching.iter().all(|row| row[5] == 9),
+            "{mnemonic} has non-semantic native rows"
+        );
+    }
+}

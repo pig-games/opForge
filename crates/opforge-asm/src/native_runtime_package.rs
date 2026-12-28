@@ -75,6 +75,8 @@ const PROJECTION_DEFAULT_SCALAR: u8 = 31;
 const PROJECTION_BARE_REGISTER_UPDATE: u8 = 32;
 const PROJECTION_CALL_INDEX: u8 = 33;
 const PROJECTION_BOUNDED_REGISTER: u8 = 34;
+const PROJECTION_CALL_REGISTER_CHOICE: u8 = 35;
+const PROJECTION_CALL_VALUE: u8 = 36;
 const SCALAR_EXACT_SIGNED: u16 = 2;
 const ROLE_COUNT: usize = 36;
 const ROLE_RESERVED: usize = 38;
@@ -1520,7 +1522,11 @@ fn write_candidate(
         "direct_direct" => 10,
         // These forms use the native value-triple envelope. The candidate's
         // operand projections check the required register classes.
-        "direct_direct_direct" | "direct_direct_register" | "direct_register_register" => 11,
+        "direct_direct_direct"
+        | "direct_direct_register"
+        | "direct_register_register"
+        | "register_direct_register"
+        | "immediate_direct_register" => 11,
         _ if value_triple_immediate.is_some() => 11,
         "register_register_immediate" => 12,
         "direct_direct_immediate" => 13,
@@ -1528,6 +1534,15 @@ fn write_candidate(
         "register_register_direct" => 15,
         "register_register_register" => 16,
         "immediate_register_register_register" if recipe == 9 => 17,
+        "register_register_register_register"
+        | "direct_register_register_register"
+        | "register_direct_register_register"
+        | "direct_direct_register_register"
+        | "immediate_direct_register_register"
+            if recipe == 9 =>
+        {
+            18
+        }
         "register_direct" => 4,
         "register_register" => 5,
         "direct_register" => 6,
@@ -2499,6 +2514,43 @@ fn write_projection(
         push_word(out, u16::from(*reverse));
         return Ok(true);
     }
+    if let Projection::CallRegisterClassChoice {
+        operand,
+        argument,
+        first,
+        second,
+        shift,
+        mask,
+    } = projection
+    {
+        if *operand > 2
+            || *argument > 1
+            || *first == MISSING
+            || *second == MISSING
+            || first == second
+            || *shift >= 16
+        {
+            return Ok(false);
+        }
+        out.extend_from_slice(&[PROJECTION_CALL_REGISTER_CHOICE, *operand]);
+        push_word(out, *first);
+        push_word(out, *second);
+        push_word(out, *mask);
+        push_word(out, value_program);
+        out.extend_from_slice(&[*shift, *argument]);
+        return Ok(true);
+    }
+    if let Projection::CallArgumentValue { operand, argument } = projection {
+        if *operand > 2 || *argument > 1 {
+            return Ok(false);
+        }
+        out.extend_from_slice(&[PROJECTION_CALL_VALUE, *operand]);
+        push_word(out, 0);
+        out.extend_from_slice(&0i32.to_be_bytes());
+        push_word(out, value_program);
+        push_word(out, u16::from(*argument));
+        return Ok(true);
+    }
     if let Projection::RegisterClassChoice {
         operand,
         first,
@@ -2675,7 +2727,9 @@ fn write_projection(
         | Projection::RegisterMask { .. }
         | Projection::CallRegisterIndex { .. }
         | Projection::CallArgumentRegister { .. }
-        | Projection::CallArgumentIndirectRegister { .. } => unreachable!(),
+        | Projection::CallArgumentIndirectRegister { .. }
+        | Projection::CallRegisterClassChoice { .. }
+        | Projection::CallArgumentValue { .. } => unreachable!(),
     };
     let limit = if matches!(
         projection,

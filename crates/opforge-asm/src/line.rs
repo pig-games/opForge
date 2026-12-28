@@ -1543,6 +1543,7 @@ impl<'a> AsmLine<'a> {
     ) -> bool {
         match operand {
             M68KFamilyOperand::DataRegister { .. }
+            | M68KFamilyOperand::DirectionalRegister { .. }
             | M68KFamilyOperand::AddressRegister { .. }
             | M68KFamilyOperand::SpecialRegister { .. }
             | M68KFamilyOperand::ControlRegister { .. }

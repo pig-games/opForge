@@ -956,7 +956,7 @@ tripleReady
 quad
 	movea.l OperandStart, a0
 	cmpi.b #abi.PRVM_TOKEN_KIND_HASH, (a0)
-	bne.w malformed
+	bne.w quadValue
 	moveq #4, d4
 quadRegister
 	lea OperandStart, a0
@@ -965,11 +965,15 @@ quadRegister
 	movea.l 0(a1, d4.w), a1
 	bsr.w knownRegister
 	tst.l d0
-	bne.w malformed
+	bne.w quadValue
 	addq.w #4, d4
 	cmpi.w #MAX_OPERANDS*4, d4
 	blo.w quadRegister
 	move.w #package.SHAPE_PREFIXED_REGISTER_QUAD, OperandShape
+	moveq #0, d0
+	rts
+quadValue
+	move.w #package.SHAPE_VALUE_QUAD, OperandShape
 	moveq #0, d0
 	rts
 one
@@ -2326,6 +2330,10 @@ recordReady
 	beq.w boundedValue
 	cmpi.b #package.PROJECTION_REGISTER_INDEX, d0
 	beq.w registerIndexValue
+	cmpi.b #package.PROJECTION_CALL_REGISTER_CHOICE, d0
+	beq.w callRegisterChoice
+	cmpi.b #package.PROJECTION_CALL_VALUE, d0
+	beq.w callScalarValue
 	bra.w bad
 expressionValue
 	move.w package.ScalarProjection.Flags(a4), d0
@@ -2369,6 +2377,12 @@ boundedValue
 	bra.w valueReady
 registerIndexValue
 	bsr.w projectionRegisterIndex
+	bra.w valueReady
+callRegisterChoice
+	bsr.w projectionCallRegisterChoice
+	bra.w valueReady
+callScalarValue
+	bsr.w projectionCallValue
 	bra.w valueReady
 namedValue
 	bsr.w projectionNamed
@@ -3032,6 +3046,80 @@ done
 	tst.l d0
 	rts
 	.bend  ; projectionRegisterIndex
+
+projectionCallRegisterChoice	.block
+	cmpi.b #16, package.RegisterIndexProjection.Shift(a4)
+	bhs.w bad
+	move.w package.Projection.Class(a4), d0
+	cmpi.w #$ffff, d0
+	beq.w bad
+	move.w package.RegisterIndexProjection.OtherClass(a4), d1
+	cmpi.w #$ffff, d1
+	beq.w bad
+	cmp.w d0, d1
+	beq.w bad
+	bsr.w operandSpan
+	bne.w bad
+	moveq #0, d1
+	move.b package.RegisterIndexProjection.OtherOperand(a4), d1
+	cmpi.w #1, d1
+	bhi.w bad
+	jsr tuples.callArgument
+	bne.w bad
+	movem.l a0-a1, -(sp)
+	bsr.w register
+	movem.l (sp)+, a0-a1
+	tst.l d0
+	beq.w project
+	move.l a4, -(sp)
+	suba.w #PROJECTION_BYTES, sp
+	move.w package.RegisterIndexProjection.OtherClass(a4), package.Projection.Class(sp)
+	movea.l sp, a4
+	bsr.w register
+	adda.w #PROJECTION_BYTES, sp
+	movea.l (sp)+, a4
+	tst.l d0
+	bne.w bad
+project
+	moveq #0, d1
+	move.b package.RegisterIndexProjection.Shift(a4), d1
+	lsr.w d1, d3
+	and.w package.RegisterIndexProjection.Mask(a4), d3
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; projectionCallRegisterChoice
+
+projectionCallValue	.block
+	tst.w package.Projection.Class(a4)
+	bne.w bad
+	tst.l package.Projection.Literal(a4)
+	bne.w bad
+	bsr.w operandSpan
+	bne.w bad
+	moveq #0, d1
+	move.w package.Projection.Reserved(a4), d1
+	cmpi.w #1, d1
+	bhi.w bad
+	jsr tuples.callArgument
+	bne.w bad
+	bsr.w evaluateScalar
+	bne.w bad
+	cmpa.l a1, a0
+	bne.w bad
+	move.l d1, d3
+	tst.l d2
+	beq.w done
+	move.w #1, Unresolved
+done
+	moveq #0, d0
+	rts
+bad
+	moveq #1, d0
+	rts
+	.bend  ; projectionCallValue
 
 projectionNamed	.block
 	bsr.w operandSpan

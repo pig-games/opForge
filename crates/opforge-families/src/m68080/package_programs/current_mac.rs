@@ -5,6 +5,25 @@ use super::*;
 pub(super) const ACC_CLASS: u16 = 10;
 const MAC: &str = "enc.m68080.current-mac-long";
 const DISTINCT: &str = "value.m68080.current-mac-distinct";
+const DIRECTION: &str = "value.m68080.current-mac-direction";
+
+pub(super) fn direction_value(
+    owner: &ScopedOwner,
+) -> Result<ValueProgramDescriptor, OpcpuCodecError> {
+    Ok(ValueProgramDescriptor {
+        owner: owner.clone(),
+        id: DIRECTION.into(),
+        opcode_version: VALUE_VM_OPCODE_VERSION_V1,
+        program: compile_value_program(
+            ValueProgramSource::Input(0),
+            &[
+                ValueConstraint::NormalizeTwosComplement(32),
+                ValueConstraint::InclusiveRange { min: -1, max: 1 },
+                ValueConstraint::TruncateLowBits(2),
+            ],
+        )?,
+    })
+}
 
 pub(super) fn distinct_value(
     owner: &ScopedOwner,
@@ -49,6 +68,7 @@ pub(super) fn program(owner: &ScopedOwner) -> Result<SemanticProgramDescriptor, 
                     field(5, 8, 2),
                     field(6, 0, 1),
                     field(7, 4, 1),
+                    field(8, 2, 2),
                 ],
             },
         ])?,
@@ -69,9 +89,12 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         ("MASAC", 1, true),
         ("MSSAC", 3, true),
     ] {
-        let multiplier = "reg1.classes0+4";
+        let multiplier = "call_arg_register1.arg0.classes0+4";
         let multiplier_low = format!("{multiplier}{mask}7");
         let multiplier_bank = format!("{multiplier}{shift}3");
+        let direction = format!(
+            "{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{DIRECTION}:call_arg_value1.arg1"
+        );
         let acc_a = format!("reg2.class{ACC_CLASS}");
         let acc_b = if dual {
             format!("reg3.class{ACC_CLASS}")
@@ -94,7 +117,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                            ea_bank: &str,
                            extension: &str| {
                 let shape = format!(
-                    "{ea_shape}_register_register{}",
+                    "{ea_shape}_direct_register{}",
                     if dual { "_register" } else { "" }
                 );
                 // Distinct-target validation is a package-owned constraint on
@@ -106,7 +129,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 };
                 selectors.push(ModeSelectorDescriptor {
                     owner: owner.clone(), mnemonic: mnemonic.clone(), shape_key: shape, mode_key: "semantic".into(),
-                    operand_plan: format!("{seq}match:_{sep}{ea_match},{multiplier},{acc_matches}{target_guard};encode:{MAC}{sep}{literal}{},{ea_low},{literal}{},{multiplier_low},{multiplier_bank},{ea_bank},{acc_low_a},{acc_low_b}{extension}", 0x4c00|mode,0x20|(op<<10)),
+                    operand_plan: format!("{seq}match:_{sep}{ea_match},{multiplier},{acc_matches}{target_guard};encode:{MAC}{sep}{literal}{},{ea_low},{literal}{},{multiplier_low},{multiplier_bank},{ea_bank},{acc_low_a},{acc_low_b},{direction}{extension}", 0x4c00|mode,0x20|(op<<10)),
                     priority: 0, unstable_widen: false, width_rank: 0,
                 });
             };
@@ -129,7 +152,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             );
             add(
                 "immediate",
-                "expr0",
+                "immediate0",
                 0x38,
                 &format!("{literal}4"),
                 &format!("{literal}0"),

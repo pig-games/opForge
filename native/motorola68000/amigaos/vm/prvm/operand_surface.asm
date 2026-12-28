@@ -26,6 +26,7 @@ Budget	.long ?
 Selected	.long ?
 Count	.long ?
 Separator	.long ?
+Direction	.long ?
 Depth	.long ?
 PreviousEnd	.long ?
 Closers	.res abi.PRVM_OPERAND_SURFACE_MAX_TOKENS
@@ -193,7 +194,10 @@ row
 	bhi.w program
 	addq.l #3, d2
 	cmpi.b #abi.PRVM_TOKEN_KIND_COLON, Row.Separator(a6)
+	beq.w separatorValid
+	cmpi.b #abi.PRVM_OPERAND_SURFACE_POSTFIX_DIRECTION, Row.Separator(a6)
 	bne.w program
+separatorValid
 	addq.l #1, d2
 	move.b Row.Flags(a6), d0
 	andi.b #$fc, d0
@@ -310,6 +314,7 @@ scanStart
 	movea.l abi.PRVM_FRAME_TOKEN_PTR(a4), a6
 	clr.l Work.Depth(a3)
 	move.l #-1, Work.Separator(a3)
+	clr.l Work.Direction(a3)
 	moveq #0, d6
 scan
 	cmp.l d7, d6
@@ -321,7 +326,7 @@ scan
 	cmpi.w #abi.PRVM_TOKEN_KIND_OPEN_BRACKET, d0
 	blo.w punctuation
 	cmpi.w #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, d0
-	bhi.w advance
+	bhi.w postfix
 	btst #0, d0
 	bne.w close
 	addq.w #1, d0
@@ -356,6 +361,30 @@ punctuation
 	cmp.l d7, d0
 	bhs.w token
 	move.l d6, Work.Separator(a3)
+	bra.w advance
+postfix
+	tst.l Work.Depth(a3)
+	bne.w advance
+	movea.l Work.Selected(a3), a0
+	cmpi.b #abi.PRVM_OPERAND_SURFACE_POSTFIX_DIRECTION, Row.Separator(a0)
+	bne.w advance
+	cmpi.w #abi.PRVM_OPERAND_SURFACE_POSTFIX_DIRECTION, d0
+	beq.w left
+	cmpi.w #abi.PRVM_OPERAND_SURFACE_SHIFT_RIGHT, d0
+	bne.w advance
+	moveq #-1, d1
+	bra.w direction
+left
+	moveq #1, d1
+direction
+	tst.l d6
+	beq.w token
+	move.l d6, d0
+	addq.l #1, d0
+	cmp.l d7, d0
+	bne.w token
+	move.l d6, Work.Separator(a3)
+	move.l d1, Work.Direction(a3)
 advance
 	adda.w #abi.PRVM_TOKEN_RECORD_SIZE, a6
 	addq.l #1, d6
@@ -365,8 +394,19 @@ scanEnd
 	tst.l Work.Depth(a3)
 	bne.w token
 	moveq #0, d2
+	movea.l Work.Selected(a3), a0
+	cmpi.b #abi.PRVM_OPERAND_SURFACE_POSTFIX_DIRECTION, Row.Separator(a0)
+	bne.w ordinaryEnd
+	tst.l d7
+	beq.w absent
+	tst.l Work.Separator(a3)
+	bpl.w capacityCheck
+	move.l d7, Work.Separator(a3)
+	bra.w capacityCheck
+ordinaryEnd
 	tst.l Work.Separator(a3)
 	bmi.w absent
+capacityCheck
 	cmpi.l #abi.PRVM_RESULT_RECORD_SIZE, abi.PRVM_FRAME_RESULT_CAPACITY(a4)
 	blo.w capacity
 	bsr.w tick
@@ -380,6 +420,10 @@ scanEnd
 	moveq #0, d0
 	move.b Row.Flags(a1), d0
 	andi.w #abi.PRVM_OPERAND_SURFACE_DOTTED_CALLEE, d0
+	cmpi.b #abi.PRVM_OPERAND_SURFACE_POSTFIX_DIRECTION, Row.Separator(a1)
+	bne.w flagsReady
+	ori.w #abi.PRVM_OPERAND_SURFACE_DIRECTION_RESULT, d0
+flagsReady
 	move.w d0, (a0)+
 	clr.l (a0)+
 	move.l d7, (a0)+
@@ -390,7 +434,7 @@ scanEnd
 	move.w Row.Callee(a1), d0
 	move.l d0, (a0)+
 	move.l Work.Separator(a3), (a0)+
-	clr.l (a0)+
+	move.l Work.Direction(a3), (a0)+
 	moveq #1, d1
 	moveq #abi.PRVM_RESULT_RECORD_SIZE, d3
 	moveq #abi.PRVM_STATUS_OK, d0

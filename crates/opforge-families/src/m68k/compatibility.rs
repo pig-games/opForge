@@ -125,6 +125,7 @@ fn collect_68080_only_registers(operand: &FamilyOperand, out: &mut HashSet<Strin
         FamilyOperand::BitField { base, .. } => {
             collect_68080_only_registers(base, out);
         }
+        FamilyOperand::DirectionalRegister { register, .. } => collect_name(register, out),
         FamilyOperand::TextureOperand { expr, .. } => collect_expr(expr, out),
         FamilyOperand::SpecialRegister { .. }
         | FamilyOperand::ControlRegister { .. }

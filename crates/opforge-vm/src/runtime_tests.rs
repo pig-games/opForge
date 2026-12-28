@@ -10514,7 +10514,7 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     register_mos6502_family_stack(&mut registry);
     register_motorola68000_family_stack(&mut registry);
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
-    assert_eq!(chunks.value_programs.len(), 40);
+    assert_eq!(chunks.value_programs.len(), 41);
     assert!(chunks
         .value_programs
         .iter()
@@ -10529,7 +10529,7 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             .iter()
             .filter(|program| matches!(program.owner, ScopedOwner::Cpu(_)))
             .count(),
-        23,
+        24,
         "CPU packages own the 68020+ widths, 68080 branch alignment, current repeat/byte/MAC constraints, and the 65816 contextual address projections"
     );
     let package_bytes =
@@ -10550,6 +10550,9 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
         ("value.m68080.repeat-low", 31, 15),
         ("value.m68080.splat-byte", -1, 255),
         ("value.m68080.current-mac-distinct", 1, 1),
+        ("value.m68080.current-mac-direction", 0, 0),
+        ("value.m68080.current-mac-direction", 1, 1),
+        ("value.m68080.current-mac-direction", 4294967295, 3),
     ] {
         assert_eq!(
             model

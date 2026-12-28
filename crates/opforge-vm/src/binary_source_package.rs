@@ -286,6 +286,18 @@ pub enum Projection {
         argument: u8,
         class: u16,
     },
+    CallRegisterClassChoice {
+        operand: u8,
+        argument: u8,
+        first: u16,
+        second: u16,
+        shift: u8,
+        mask: u16,
+    },
+    CallArgumentValue {
+        operand: u8,
+        argument: u8,
+    },
     RegisterListMask(Vec<(u16, u8)>),
     RegisterMask {
         operand: u8,
@@ -775,6 +787,27 @@ fn role_projections(plan: &str, names: &mut NameTable) -> Vec<Projection> {
                 if !result.contains(&role) {
                     result.push(role);
                 }
+            }
+            continue;
+        }
+        if let Projection::CallRegisterClassChoice {
+            operand,
+            argument,
+            first,
+            second,
+            ..
+        } = projection
+        {
+            let role = Projection::CallRegisterClassChoice {
+                operand,
+                argument,
+                first,
+                second,
+                shift: 0,
+                mask: u16::MAX,
+            };
+            if !result.contains(&role) {
+                result.push(role);
             }
             continue;
         }
@@ -1574,6 +1607,28 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
                 mask: u16::MAX,
             },
         );
+    }
+    if let Some(rest) = value.strip_prefix("call_arg_value") {
+        let (operand, argument) = rest.split_once(".arg")?;
+        let (operand, argument) = (operand.parse::<u8>().ok()?, argument.parse::<u8>().ok()?);
+        return (operand <= 2 && argument <= 1)
+            .then_some(Projection::CallArgumentValue { operand, argument });
+    }
+    if let Some(rest) = value
+        .strip_prefix("call_arg_register")
+        .filter(|rest| rest.contains(".classes"))
+    {
+        let (operand, rest) = rest.split_once(".arg")?;
+        let operand = operand.parse::<u8>().ok()?;
+        let (argument, first, second, transform) = parse_register_class_choice(rest, value).ok()?;
+        return (operand <= 2 && argument <= 1).then_some(Projection::CallRegisterClassChoice {
+            operand,
+            argument: argument as u8,
+            first,
+            second,
+            shift: transform.shift,
+            mask: transform.mask,
+        });
     }
     for (prefix, indirect) in [
         ("call_arg_register", false),

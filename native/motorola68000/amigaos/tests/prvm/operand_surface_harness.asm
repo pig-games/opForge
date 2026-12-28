@@ -155,6 +155,8 @@ run	.block
 	beq.w failed
 	bsr.w adapterControls
 	bne.w failed
+	bsr.w directionalControls
+	bne.w failed
 	moveq #0, d0
 	bra.w done
 failed
@@ -306,6 +308,75 @@ failed
 	rts
 	.bend  ; adapterControls
 
+directionalControls	.block
+	moveq #70, d7
+	bsr.w baseline
+	move.b #abi.PRVM_OPERAND_SURFACE_POSTFIX_DIRECTION, Plan+service.PLAN_HEADER_BYTES+service.Row.Separator
+	move.l #2, abi.PRVM_FRAME_TOKEN_COUNT(a4)
+	move.w #abi.PRVM_OPERAND_SURFACE_SHIFT_RIGHT, Facets+abi.PRVM_TOKEN_RECORD_SIZE+abi.TokenRecord.Kind
+	bsr.w invoke
+	bne.w failed
+	cmpi.l #1, d1
+	bne.w failed
+	cmpi.w #abi.PRVM_OPERAND_SURFACE_DOTTED_CALLEE+abi.PRVM_OPERAND_SURFACE_DIRECTION_RESULT, Result+2
+	bne.w failed
+	cmpi.l #2, Result+8
+	bne.w failed
+	cmpi.l #1, Result+24
+	bne.w failed
+	cmpi.l #-1, Result+28
+	bne.w failed
+	moveq #71, d7
+	move.w #abi.PRVM_OPERAND_SURFACE_POSTFIX_DIRECTION, Facets+abi.PRVM_TOKEN_RECORD_SIZE+abi.TokenRecord.Kind
+	bsr.w invoke
+	bne.w failed
+	cmpi.l #1, Result+28
+	bne.w failed
+	moveq #72, d7
+	move.l #1, abi.PRVM_FRAME_TOKEN_COUNT(a4)
+	bsr.w invoke
+	bne.w failed
+	cmpi.l #1, Result+24
+	bne.w failed
+	tst.l Result+28
+	bne.w failed
+	moveq #73, d7
+	move.l #3, abi.PRVM_FRAME_TOKEN_COUNT(a4)
+	move.w #abi.PRVM_OPERAND_SURFACE_SHIFT_RIGHT, Facets+2*abi.PRVM_TOKEN_RECORD_SIZE+abi.TokenRecord.Kind
+	moveq #abi.PRVM_STATUS_INVALID_TOKEN, d5
+	bsr.w rejection
+	bne.w failed
+	moveq #74, d7
+	lea ShiftRecord, a0
+	lea MutableRecord, a1
+	moveq #ShiftEnd-ShiftRecord-1, d0
+copy
+	move.b (a0)+, (a1)+
+	dbra d0, copy
+	lea MutableRecord, a0
+	lea Package, a1
+	move.l #256, d0
+	jsr adapter.line
+	bne.w failed
+	lea MutableRecord, a0
+	lea ShiftExpected, a1
+	moveq #ShiftExpectedEnd-ShiftExpected-1, d0
+compare
+	cmpm.b (a0)+, (a1)+
+	bne.w failed
+	dbra d0, compare
+	moveq #0, d0
+	bra.w restore
+failed
+	moveq #1, d0
+restore
+	move.b #abi.PRVM_TOKEN_KIND_COLON, Plan+service.PLAN_HEADER_BYTES+service.Row.Separator
+	move.w #abi.PRVM_TOKEN_KIND_COLON, Facets+abi.PRVM_TOKEN_RECORD_SIZE+abi.TokenRecord.Kind
+	move.w #abi.PRVM_TOKEN_KIND_IDENTIFIER, Facets+2*abi.PRVM_TOKEN_RECORD_SIZE+abi.TokenRecord.Kind
+	tst.l d0
+	rts
+	.bend  ; directionalControls
+
 ; D0=ordinal, D1=separator, A2=descriptor, A3=visit counter. D0/CCR=status.
 ordinaryVisitor	.block
 	cmp.l (a3), d0
@@ -356,6 +427,10 @@ Overlap	.byte abi.PRVM_OP_OPERAND_SURFACE, 0
 	.byte abi.OP_PUBLISH, abi.OP_END
 Record	.byte 21, 1, 0, 1, 0, 0, 1, 0, 0, 0, 2, 0, 4, 0, 0, 3, 0, 5, 0, 0, 4, 0
 Expected	.byte 28, 1, 0, 1, 0, 0, 1, 0, 0, 0, 2, 0, 4, 7, 0, 0, 7, 0, 14, 0, 0, 3, 0, 4, 0, 0, 4, 0, 15
+ShiftRecord	.byte 17, 1, 0, 1, 0, 0, 1, 0, 0, 0, 2, 0, 4, 0, 0, 3, 0, abi.PRVM_OPERAND_SURFACE_SHIFT_RIGHT
+ShiftEnd
+ShiftExpected	.byte 29, 1, 0, 1, 0, 0, 1, 0, 0, 0, 2, 0, 4, 7, 0, 0, 7, 0, 14, 0, 0, 3, 0, 4, 2, $ff, $ff, $ff, $ff, 15
+ShiftExpectedEnd
 	.align 2
 Facets
 	.word 0, 0

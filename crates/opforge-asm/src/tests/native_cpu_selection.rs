@@ -2724,6 +2724,39 @@ fn native_z80_signed_index_displacements_fs_uae() {
 }
 
 #[test]
+#[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh current MAC native assembly proof"]
+fn native_m68080_current_mac_directions_fs_uae() {
+    let cases: &[(&str, &str, Option<&[u8]>)] = &[
+        ("plain", "MAAC D1,D2,ACC0", Some(&[0x4c, 1, 0x20, 0x20])),
+        ("left", "MAAC D1,D2<<,ACC0", Some(&[0x4c, 1, 0x20, 0x24])),
+        (
+            "right-banked",
+            "MSAC.L D31,D16>>,ACC1",
+            Some(&[0x4c, 7, 0x0f, 0xbd]),
+        ),
+        (
+            "dual-left",
+            "MAAAC D8,D9<<,ACC0,ACC1",
+            Some(&[0x4c, 0, 0x11, 0x74]),
+        ),
+        (
+            "dual-memory",
+            "MASAC.L (A3)+,D17>>,ACC1,ACC0",
+            Some(&[0x4c, 0x1b, 0x14, 0xad]),
+        ),
+        (
+            "dual-plain",
+            "MSSAC D3,D4,ACC1,ACC1",
+            Some(&[0x4c, 3, 0x4c, 0x31]),
+        ),
+        ("invalid-shift", "MAAC D0,D1<<>>,ACC0", None),
+        ("invalid-targets", "MASAC D0,D1>>,ACC0,ACC0", None),
+        ("invalid-class", "MAAC D0,A1>>,ACC0", None),
+    ];
+    run_motorola_catalog_cases("68080", "", cases);
+}
+
+#[test]
 #[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh four-operand 68080 proof"]
 fn native_m68080_vperm_four_operands_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[

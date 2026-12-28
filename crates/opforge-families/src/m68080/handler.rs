@@ -799,7 +799,23 @@ impl M68080CpuHandler {
         if mnemonic == "MASAC" && a == b {
             return EncodeResult::error("MASAC requires distinct accumulator destinations");
         }
-        let Some((bank, low)) = Self::current_scalar_fields(multiplier) else {
+        let (fields, direction) = match multiplier {
+            Operand::DirectionalRegister {
+                register,
+                direction,
+                ..
+            } => (
+                Self::banked_data_register_descriptor(register),
+                match direction {
+                    -1 => 3,
+                    0 => 0,
+                    1 => 1,
+                    _ => return EncodeResult::error("invalid MAC shift direction"),
+                },
+            ),
+            _ => (Self::current_scalar_fields(multiplier), 0),
+        };
+        let Some((bank, low)) = fields else {
             return EncodeResult::error("MAC multiplier must be D0-D31");
         };
         let (ea_bank, ea_bits, extension) =
@@ -834,7 +850,14 @@ impl M68080CpuHandler {
         Self::emit_word(&mut bytes, 0x4c00 | (ea_bits & 0x3f));
         Self::emit_word(
             &mut bytes,
-            (low << 12) | (op << 10) | (ea_bank << 8) | (bank << 6) | 0x20 | (b << 4) | a,
+            (low << 12)
+                | (op << 10)
+                | (ea_bank << 8)
+                | (bank << 6)
+                | 0x20
+                | (b << 4)
+                | (direction << 2)
+                | a,
         );
         bytes.extend_from_slice(&extension);
         EncodeResult::ok(bytes)

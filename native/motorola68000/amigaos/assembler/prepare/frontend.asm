@@ -5789,7 +5789,7 @@ bindInstructionLine	.block
 	movea.l a6, a4
 	adda.l #NAME_FACTS, a4
 	move.l Frame.Capacity(a5), d0
-	.HOTSPOT_CALL #HOTSPOT_OPERAND_BIND, operand_binding.lineWithDiagnostic
+	.HOTSPOT_CALL #HOTSPOT_OPERAND_BIND, operand_binding.lineWithRefusal
 	movea.l (sp)+, a4
 	.MEMORY_DETAIL_END #2
 	bne.w done

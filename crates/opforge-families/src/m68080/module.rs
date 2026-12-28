@@ -215,8 +215,9 @@ impl CpuModule for M68080CpuModule {
     fn operand_source_forms(
         &self,
     ) -> Result<Vec<package::OperandSourceFormDescriptor>, package::OpcpuCodecError> {
-        Ok(vec![package::OperandSourceFormDescriptor {
-            owner: types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into()),
+        let owner = types::hierarchy::ScopedOwner::Cpu(CPU_ID.as_str().into());
+        let mut forms = vec![package::OperandSourceFormDescriptor {
+            owner: owner.clone(),
             mnemonic: "unpack1632".into(),
             qualifier: package::OperandSourceQualifier::Any,
             operand: 1,
@@ -224,7 +225,21 @@ impl CpuModule for M68080CpuModule {
                 separator: 5,
                 callee: ".pair".into(),
             },
-        }])
+        }];
+        forms.extend(
+            ["MAAC", "MSAC", "MAAAC", "MASAC", "MSSAC"]
+                .into_iter()
+                .map(|mnemonic| package::OperandSourceFormDescriptor {
+                    owner: owner.clone(),
+                    mnemonic: mnemonic.into(),
+                    qualifier: package::OperandSourceQualifier::Any,
+                    operand: 1,
+                    form: package::OperandSourceForm::PostfixDirectionCall {
+                        callee: ".direction".into(),
+                    },
+                }),
+        );
+        Ok(forms)
     }
 
     fn mode_selectors(

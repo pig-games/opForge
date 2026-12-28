@@ -49,6 +49,23 @@ start:
         MOVEC ACC1,D2
         TST.L D2
         BNE failed
+        ; The same product from a halved or doubled multiplier provides a
+        ; reference independent of the accumulator's MOVEC result slice.
+        MOVE.L #$20000000,D1
+        MAAC D0,D1<<,ACC0
+        MOVEC ACC0,D2
+        CMP.L D3,D2
+        BNE failed
+        MAAC D0,D1,ACC0
+        MOVEC ACC0,D4
+        TST.L D4
+        BEQ failed
+        MOVE.L #$40000000,D1
+        MOVEX.L D1,D17
+        MAAC D0,D17>>,ACC0
+        MOVEC ACC0,D2
+        CMP.L D4,D2
+        BNE failed
         MOVEQ #0,D2
         LEA pass_msg,A2
         BRA report

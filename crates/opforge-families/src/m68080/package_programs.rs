@@ -1537,6 +1537,7 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
     let mut programs = direct_fpu::repeat_value_programs(&owner)?;
     programs.push(current_vector::splat_byte_value(&owner)?);
     programs.push(current_mac::distinct_value(&owner)?);
+    programs.push(current_mac::direction_value(&owner)?);
     programs.extend([
         branches::alignment(&owner)?,
         ValueProgramDescriptor {

@@ -1572,6 +1572,29 @@ fn project_runtime_input(
             projection,
         ))));
     }
+    if let Some(rest) = source
+        .strip_prefix(MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX)
+        .filter(|rest| rest.contains(".classes"))
+    {
+        let (operand, rest) = rest
+            .split_once(".arg")
+            .ok_or_else(|| format!("invalid call register choice '{source}'"))?;
+        let operand = operand
+            .parse::<usize>()
+            .map_err(|_| format!("invalid call register choice '{source}'"))?;
+        let (argument, first, second, transform) = parse_register_class_choice(rest, source)?;
+        let Some(Expr::Call { args, .. }) = input.expr(operand) else {
+            return Ok(None);
+        };
+        let Some(Expr::Register(id, _) | Expr::Identifier(id, _)) = args.get(argument) else {
+            return Ok(None);
+        };
+        let Some(register) = expr_ctx.register(id) else {
+            return Ok(None);
+        };
+        return Ok(matches!(register.class, c if c == first || c == second)
+            .then(|| i64::from(project_register_index(register.index, transform))));
+    }
     let call_arg_register = source
         .strip_prefix(MODE_SELECTOR_PLAN_CALL_ARG_INDIRECT_REGISTER_PREFIX)
         .map(|spec| (spec, true))
@@ -1901,8 +1924,10 @@ fn project_runtime_input(
         let index = index.parse::<usize>().map_err(|_| {
             format!("semantic immediate source '{source}' has an invalid expression")
         })?;
-        let Some(Expr::Immediate(inner, _)) = input.expr(index) else {
-            return Ok(None);
+        let inner = match input.expr(index) {
+            Some(Expr::Immediate(inner, _)) => inner.as_ref(),
+            Some(inner) if input.shape_key.split('_').nth(index) == Some("immediate") => inner,
+            _ => return Ok(None),
         };
         return Ok(Some(scalar_encoding_input(inner, expr_ctx)?));
     }
@@ -2071,6 +2096,25 @@ fn project_runtime_input(
                 return Ok(None);
             }
             project_value(item)?
+        } else if let Some(spec) =
+            projected_source.strip_prefix(MODE_SELECTOR_PLAN_CALL_ARG_VALUE_PREFIX)
+        {
+            let (index, argument) = spec
+                .split_once(".arg")
+                .ok_or_else(|| format!("invalid call value-program source '{source}'"))?;
+            let index = index
+                .parse::<usize>()
+                .map_err(|_| format!("invalid call value-program source '{source}'"))?;
+            let argument = argument
+                .parse::<usize>()
+                .map_err(|_| format!("invalid call value-program argument '{source}'"))?;
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
+                return Ok(None);
+            };
+            let Some(expr) = args.get(argument) else {
+                return Ok(None);
+            };
+            project_value(expr)?
         } else if value_program.context.is_none()
             && projected_source.starts_with(MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX)
         {

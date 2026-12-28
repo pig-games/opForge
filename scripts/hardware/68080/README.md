@@ -19,7 +19,7 @@ result, launch, or timeout as a hardware pass.
 | `move2_banked` | D17 and D27 load/store, low D1/D3 canaries, +8 updates |
 | `texture_banked` | Independent stride and data register banks, byte access at offset 17 rather than 35, adjacent canaries |
 | `clear_blocks` | Unaligned CLR8/CLR16, 8/16-byte postincrement, preserved CCR and surrounding canaries |
-| `mac_accumulators` | MAAC/MAAAC and MSAC/MSSAC equal-target equivalence, MASAC independent targets and read-clears |
+| `mac_accumulators` | MAAC/MAAAC and MSAC/MSSAC equal-target equivalence, MASAC independent targets and read-clears; left/right shifts match independently scaled inputs |
 | `vmove_masks` | COUNT=0 and saturation at 16, distinct low/high count register selectors, unaligned accesses, full postincrement, preserved CCR, byte/word transparency, independent MSB-first store mask and canaries |
 | `vector_pair_lanes` | MERGEB/W/L interleave B before EA, V30:V31 output, UNPACKBUSW unsigned widening, PACKUSWB signed-word saturation and D-before-B byte order |
 

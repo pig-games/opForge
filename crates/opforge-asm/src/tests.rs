@@ -4824,6 +4824,14 @@ fn m68080_current_oracle_fixtures_match_local_expectations() {
 fn m68080_current_mac_long_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    MAAC D1,D2,ACC0", &[0x4c, 1, 0x20, 0x20]),
+        ("    MAAC D1,D2<<,ACC0", &[0x4c, 1, 0x20, 0x24]),
+        ("    MSAC.L D31,D16>>,ACC1", &[0x4c, 7, 0x0f, 0xbd]),
+        ("    MAAAC D8,D9<<,ACC0,ACC1", &[0x4c, 0, 0x11, 0x74]),
+        (
+            "    MASAC.L (A3)+,D17>>,ACC1,ACC0",
+            &[0x4c, 0x1b, 0x14, 0xad],
+        ),
+        ("    MSSAC D3,D4<<,ACC1,ACC1", &[0x4c, 3, 0x4c, 0x35]),
         ("    MSAC.L D31,D16,ACC1", &[0x4c, 7, 0x0f, 0xb1]),
         ("    MAAAC D8,D9,ACC0,ACC1", &[0x4c, 0, 0x11, 0x70]),
         ("    MASAC.L (A3)+,D17,ACC1,ACC0", &[0x4c, 0x1b, 0x14, 0xa1]),
@@ -4849,6 +4857,10 @@ fn m68080_current_mac_long_words() {
         }
         for line in [
             "    MASAC D0,D1,ACC0,ACC0",
+            "    MAAC D0,D1<<>>,ACC0",
+            "    MAAC D0,D1<<2,ACC0",
+            "    MAAC D0,A1>>,ACC0",
+            "    MAAC D0,<<,ACC0",
             "    MAAC.W D0,D1,ACC0",
             "    MAAC D0,D1,V0",
             "    MAAC D0,A1,ACC0",

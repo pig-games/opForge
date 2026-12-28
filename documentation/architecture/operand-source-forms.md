@@ -11,9 +11,10 @@ binding and encoding stages.
 
 The `OSFM` package chunk stores `OperandSourceFormDescriptor` records scoped to
 family, CPU or dialect owners. A descriptor identifies a mnemonic, qualifier
-match (`Any`, `Absent` or exact), operand ordinal and form. The current form is
-`OuterSeparatedCall { separator, callee }`. Validation rejects invalid operands,
-separators and overlapping selectors within one owner scope.
+match (`Any`, `Absent` or exact), operand ordinal and form. Forms are
+`OuterSeparatedCall { separator, callee }` and `PostfixDirectionCall { callee }`.
+Validation rejects invalid operands, form discriminators and overlapping selectors
+within one owner scope.
 
 For a resolved target, the active owner descriptors are canonicalized and
 lowered once using the package's numeric name and qualifier dictionaries. The
@@ -45,7 +46,7 @@ canonicalized and validated as a whole before matching.
 | 2 | 1 | Qualifier encoding: zero absent, otherwise ID plus one |
 | 3 | 1 | Operand ordinal (0–2) |
 | 4 | 2 | Callee dictionary ID |
-| 6 | 1 | Separator kind (colon is 5) |
+| 6 | 1 | Form discriminator: outer colon 5, optional directional postfix 24 |
 | 7 | 1 | Bit 0 any qualifier; bit 1 dotted callee; other bits reserved |
 
 The operation uses PRVM entry 13 and result kind 23. Its request is 114 bytes:
@@ -64,6 +65,14 @@ nonempty. A missing separator or context match returns no descriptor. Malformed
 tokens, plans or matching structures fail without publishing a partial result.
 Capacity is measured in bytes. The service does not parse child expressions;
 callers pass each child through the existing wrapped-operand/expression parser.
+
+For a directional row, a single trailing outer `<<` or `>>` is optional;
+interior or repeated outer modifiers fail. The same result record sets bit 2
+of its flags, stores the exclusive prefix token count in aux[1] and a signed
+32-bit direction in aux[2] (0 absent, +1 left, -1 right). The source prefix is
+parsed normally; the adapter synthesizes a numeric second argument. The
+direction is a language-level quantity, not an instruction encoding. A CPU
+package decides how to validate and encode it.
 
 ## Host and native responsibility
 
@@ -89,7 +98,9 @@ v1 path. Only PRVM selects qualifiers, operand positions and forms. Successful
 descriptors stage canonical call envelopes while preserving child bytes and
 source provenance. The adapter checks aggregate growth against caller capacity
 and the 256-byte record bound before publishing the complete record. A dotted
-call adds seven packed bytes and an undotted call adds six. The active adapter
+call adds seven packed bytes and an undotted call adds six. Directional
+calls add six more for the comma and numeric argument, minus one when
+consuming a postfix token. The active adapter
 uses about 5.6 KiB of stack scratch, including the facet and staging buffers.
 Existing register proofs and reference-policy masks operate on the resulting
 offsets, and only existing projections can promote register candidates.
@@ -192,7 +203,9 @@ clears them. Demanded template bodies retain the existing required raw-line reci
 A wrapped operand is ignored by the predicate, whereas parentheses inside explicit
 call arguments are grouping. Synthesized colon-call children use the existing
 wrapped-operand boundary and one accumulating reducer, preserving cross-child
-name equality without re-parsing rewritten calls.
+name equality without re-parsing rewritten calls. A directional envelope
+observes only its original prefix; the synthesized numeric argument cannot
+contribute an original spelling.
 
 All 30 fresh native operand-source controls pass with the integrated candidate,
 including all five formerly failing divide-pair positives, duplicate-name

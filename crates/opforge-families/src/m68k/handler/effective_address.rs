@@ -63,6 +63,10 @@ impl M68KFamilyHandler {
                     kind: EffectiveAddressKind::AddressRegister,
                 })
             }
+            Operand::DirectionalRegister { .. } => Err(EncodeResult::error_with_span(
+                "directional registers are not valid effective addresses",
+                operand.span(),
+            )),
             Operand::SpecialRegister { .. } => Err(EncodeResult::error_with_span(
                 "68000 special registers are not valid effective addresses",
                 operand.span(),
@@ -347,6 +351,9 @@ impl M68KFamilyHandler {
         match operand {
             Operand::DataRegister { .. } => EffectiveAddressKind::DataRegister,
             Operand::AddressRegister { .. } => EffectiveAddressKind::AddressRegister,
+            Operand::DirectionalRegister { .. } => {
+                unreachable!("directional registers are not effective addresses")
+            }
             Operand::SpecialRegister { .. } => {
                 unreachable!("68000 special registers are not effective addresses")
             }

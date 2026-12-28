@@ -855,6 +855,30 @@ impl FamilyHandler for M68KFamilyHandler {
     ) -> Result<Vec<Self::FamilyOperand>, FamilyParseError> {
         if matches!(
             parse_m68080_mnemonic(mnemonic).map(|p| p.kind),
+            Some(M68080MnemonicKind::CurrentMac)
+        ) {
+            return exprs.iter().enumerate().map(|(index, expr)| {
+                if index == 1 {
+                    if let Expr::Call { name, args, span } = expr {
+                        if name == ".direction" {
+                            let [Expr::Register(register, _) | Expr::Identifier(register, _), Expr::Number(value, _)] = args.as_slice() else {
+                                return Err(FamilyParseError::new("invalid directional register operand", *span));
+                            };
+                            let direction = match value.as_str() {
+                                "0" => 0,
+                                "1" => 1,
+                                "4294967295" => -1,
+                                _ => return Err(FamilyParseError::new("invalid directional register operand", *span)),
+                            };
+                            return Ok(FamilyOperand::DirectionalRegister { register: register.to_ascii_uppercase(), direction, span: *span });
+                        }
+                    }
+                }
+                self.parse_single_operand_with_priority(expr, false)
+            }).collect();
+        }
+        if matches!(
+            parse_m68080_mnemonic(mnemonic).map(|p| p.kind),
             Some(
                 M68080MnemonicKind::CurrentVectorThree
                     | M68080MnemonicKind::CurrentMultiple

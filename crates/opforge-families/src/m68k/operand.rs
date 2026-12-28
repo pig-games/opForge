@@ -115,6 +115,11 @@ pub enum FamilyOperand {
         register: String,
         span: Span,
     },
+    DirectionalRegister {
+        register: String,
+        direction: i8,
+        span: Span,
+    },
     AddressRegister {
         register: String,
         span: Span,
@@ -229,6 +234,7 @@ impl FamilyOperand {
     pub fn span(&self) -> Span {
         match self {
             Self::DataRegister { span, .. }
+            | Self::DirectionalRegister { span, .. }
             | Self::AddressRegister { span, .. }
             | Self::SpecialRegister { span, .. }
             | Self::ControlRegister { span, .. }

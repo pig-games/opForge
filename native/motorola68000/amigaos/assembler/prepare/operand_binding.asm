@@ -143,14 +143,14 @@ lineWithReferences	.block
 ; An absent fact cannot establish a complete NameUniqueness row proof.
 lineWithFacts	.block
 	move.l d1, -(sp)
-	bsr.w lineWithDiagnostic
+	bsr.w lineWithRefusal
 	move.l (sp)+, d1
 	tst.l d0
 	rts
 	.bend  ; lineWithFacts
 
 ; As lineWithFacts; D1 is zero or a template and its packed source offset+1.
-lineWithDiagnostic	.block
+lineWithRefusal	.block
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_OPERAND
 	movem.l d1-d7/a0-a6, -(sp)
 	suba.w #WORK_BYTES, sp
@@ -310,7 +310,7 @@ publish
 	movea.l Work.Package(a6), a4
 	tst.l package.Header.DiagnosticPool(a4)
 	beq.w publishFacts
-	bsr.w diagnoseUnmatched
+	bsr.w matchUnaccepted
 publishFacts
 	movea.l Work.FactsOutput(a6), a0
 	cmpa.w #0, a0
@@ -334,13 +334,13 @@ return
 	.TELEMETRY_SERVICE_LEAVE
 	tst.l d0
 	rts
-	.bend  ; lineWithDiagnostic
+	.bend  ; lineWithRefusal
 	.priv
 
 ; No ordinary structural row proved this operand list. A proven diagnostic
 ; is terminal once reached, so its operands need no value definitions.
 ; Keep ordinary emission and scope/conditional selection in their owners.
-diagnoseUnmatched	.block
+matchUnaccepted	.block
 	movea.l Work.Package(a6), a4
 	tst.w Work.KnownMnemonic(a6)
 	beq.w unknownMnemonic
@@ -471,7 +471,7 @@ advance
 	bra.w next
 done
 	rts
-	.bend  ; diagnoseUnmatched
+	.bend  ; matchUnaccepted
 
 ; A0/A1=whole raw operand tail,A6=Work. Package roles select these
 ; exact source forms before root splitting. Mutation follows complete proof
@@ -883,10 +883,13 @@ lookup
 	bra.w selected
 four
 	cmpi.w #14, d5  ; three exact register roots after the first operand
-	bne.w bad
+	bne.w valueQuad
 	cmpi.w #1, d6  ; only the first operand has a hash wrapper
-	bne.w bad
+	bne.w valueQuad
 	moveq #package.SHAPE_PREFIXED_REGISTER_QUAD, d0
+	bra.w selected
+valueQuad
+	moveq #package.SHAPE_VALUE_QUAD, d0
 selected
 	move.b d0, Work.Shape(a6)
 	moveq #STATUS_OK, d0
@@ -1008,6 +1011,10 @@ projection	.block
 	beq.w projectedSpan
 	cmpi.b #package.PROJECTION_CALL_WRAPPED_REGISTER, package.Projection.Kind(a4)
 	beq.w projectedSpan
+	cmpi.b #package.PROJECTION_CALL_REGISTER_CHOICE, package.Projection.Kind(a4)
+	beq.w projectedSpan
+	cmpi.b #package.PROJECTION_CALL_VALUE, package.Projection.Kind(a4)
+	beq.w projectedSpan
 	bsr.w consumeSpan
 projectedSpan
 	moveq #0, d0
@@ -1038,6 +1045,12 @@ projectedSpan
 	beq.w callRegister
 	cmpi.b #package.PROJECTION_CALL_WRAPPED_REGISTER, d0
 	beq.w callWrapped
+	cmpi.b #package.PROJECTION_CALL_REGISTER_CHOICE, d0
+	beq.w callChoice
+	cmpi.b #package.PROJECTION_CALL_VALUE, d0
+	beq.w callValue
+	cmpi.b #package.PROJECTION_REGISTER_INDEX, d0
+	beq.w registerChoice
 	cmpi.b #package.PROJECTION_HASH_SCALAR, d0
 	beq.w hashScalar
 	cmpi.b #package.PROJECTION_PATH, d0
@@ -1182,6 +1195,44 @@ callRegister
 	bsr.w consumeSpan
 	move.w #1, Work.TrialCall(a6)
 	bra.w plain
+callChoice
+	moveq #0, d1
+	move.b package.RegisterIndexProjection.OtherOperand(a4), d1
+	cmpi.w #1, d1
+	bhi.w mismatch
+	jsr nested.rawCall
+	bne.w return
+	bsr.w consumeSpan
+	move.w #1, Work.TrialCall(a6)
+	bra.w alternative
+registerChoice
+	cmpi.b #$ff, package.RegisterIndexProjection.OtherOperand(a4)
+	bne.w mismatch
+alternative
+	moveq #0, d3
+	moveq #0, d4
+	move.w package.Projection.Class(a4), d4
+	bsr.w registerName
+	beq.w promote
+	cmpi.l #STATUS_MISMATCH, d0
+	bne.w return
+	moveq #0, d4
+	move.w package.RegisterIndexProjection.OtherClass(a4), d4
+	cmpi.w #$ffff, d4
+	beq.w mismatch
+	bsr.w registerName
+	bne.w return
+	bra.w promote
+callValue
+	moveq #0, d1
+	move.w package.Projection.Reserved(a4), d1
+	cmpi.w #1, d1
+	bhi.w mismatch
+	jsr nested.rawCall
+	bne.w return
+	bsr.w consumeSpan
+	move.w #1, Work.TrialCall(a6)
+	bra.w scalarExact
 callWrapped
 	moveq #0, d1
 	move.w package.Projection.Reserved(a4), d1

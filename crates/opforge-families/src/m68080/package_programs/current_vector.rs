@@ -27,6 +27,17 @@ const REGISTER_WORDS: &str = "enc.m68080.current-vector-register-words";
 const REGISTER_PAIR_WORDS: &str = "enc.m68080.current-vector-register-pair-words";
 const MEMORY_WORDS: &str = "enc.m68080.current-vector-memory-words";
 const MEMORY_PAIR_WORDS: &str = "enc.m68080.current-vector-memory-pair-words";
+const HIGH_MEMORY_WORDS: &str = "enc.m68080.current-vector-high-memory-words";
+const HIGH_MEMORY_PAIR_WORDS: &str = "enc.m68080.current-vector-high-memory-pair-words";
+
+fn memory_word_program(banked: bool, pair: bool) -> &'static str {
+    match (banked, pair) {
+        (false, false) => MEMORY_WORDS,
+        (false, true) => MEMORY_PAIR_WORDS,
+        (true, false) => HIGH_MEMORY_WORDS,
+        (true, true) => HIGH_MEMORY_PAIR_WORDS,
+    }
+}
 
 const FULL_EXTENSION: &str = "enc.m68080.full-extension";
 const FIXUP_FULL_WORD: &str = "fix.m68080.full-word";
@@ -98,13 +109,15 @@ pub(super) fn vector_word_programs(
         max: (1 << bits) - 1,
     };
     [
-        (REGISTER_WORDS, false, false),
-        (REGISTER_PAIR_WORDS, false, true),
-        (MEMORY_WORDS, true, false),
-        (MEMORY_PAIR_WORDS, true, true),
+        (REGISTER_WORDS, false, false, false),
+        (REGISTER_PAIR_WORDS, false, true, false),
+        (MEMORY_WORDS, true, false, false),
+        (MEMORY_PAIR_WORDS, true, true, false),
+        (HIGH_MEMORY_WORDS, true, false, true),
+        (HIGH_MEMORY_PAIR_WORDS, true, true, true),
     ]
     .into_iter()
-    .map(|(id, memory, pair)| {
+    .map(|(id, memory, pair, banked)| {
         let first = if memory {
             vec![
                 field(0, 7, 1),
@@ -138,7 +151,7 @@ pub(super) fn vector_word_programs(
             kind: SemanticProgramKind::Encoding,
             program: compile_encoding_program(&[
                 EncodingStep::Fields {
-                    base: 0xfe00,
+                    base: if banked { 0xff00 } else { 0xfe00 },
                     width: 2,
                     endian: EncodingEndian::Big,
                     fields: first,
@@ -160,6 +173,7 @@ pub(super) fn vector_word_programs(
 pub(super) struct MemoryForm {
     pub(super) matches: String,
     pub(super) mode: u16,
+    pub(super) banked: bool,
     pub(super) low: String,
     pub(super) extension: String,
 }
@@ -192,6 +206,7 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
         forms.push(MemoryForm {
             matches: reg.clone(),
             mode,
+            banked: false,
             low: reg,
             extension: String::new(),
         });
@@ -205,6 +220,7 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
         forms.push(MemoryForm {
             matches: binding,
             mode: mode & !7,
+            banked: false,
             low: format!("{literal}{}", mode & 7),
             extension: format!(";encode:{scalar}{sep}{value}"),
         });
@@ -232,6 +248,7 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
         forms.push(MemoryForm {
             matches,
             mode,
+            banked: false,
             low,
             extension: format!(";fixup:{fixup}{sep}{displacement}"),
         });
@@ -241,6 +258,55 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
     }
     forms.extend(full_memory_forms(ea, store));
     forms
+}
+
+/// The current A-bit selects the upper address bank for simple memory EAs.
+/// Keep these separate so consumers which have not implemented banked EA bits
+/// cannot silently encode an A8-A15 operand as the lower bank.
+pub(super) fn banked_memory_forms(ea: u8) -> Vec<MemoryForm> {
+    let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
+    let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
+    let class = crate::m68080::CURRENT_ADDRESS_BANK_CLASS;
+    let mut forms = Vec::new();
+    for (mode, prefix) in [
+        (0x10, MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX),
+        (0x18, MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX),
+        (
+            0x20,
+            MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
+        ),
+    ] {
+        let reg = format!("{prefix}{ea}.class{class}");
+        forms.push(MemoryForm {
+            matches: reg.clone(),
+            mode,
+            banked: true,
+            low: reg,
+            extension: String::new(),
+        });
+    }
+    let displacement = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}{ea}{item}0");
+    let base =
+        format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}{ea}{item}1.class{class}");
+    forms.push(MemoryForm {
+        matches: format!(
+            "{base},{displacement},{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}{ea}.value2"
+        ),
+        mode: 0x28,
+        banked: true,
+        low: base,
+        extension: format!(
+            ";fixup:{}{sep}{displacement}",
+            super::direct_fpu::FIXUP_DIRECT_FPU_DISPLACEMENT
+        ),
+    });
+    forms
+}
+
+fn vector_memory_forms(ea: u8, store: bool) -> impl Iterator<Item = MemoryForm> {
+    memory_forms(ea, store)
+        .into_iter()
+        .chain(banked_memory_forms(ea))
 }
 
 /// A brief indexed EA admits an implicit scale of one or an explicit 1/2/4/8.
@@ -277,7 +343,7 @@ pub(super) fn brief_index_forms(
                 format!(";encode:{}.{}{sep}{index},{scale},{displacement}", super::brief_index::EXTENSION, bits),
             )
         };
-        MemoryForm { matches, mode, low, extension }
+        MemoryForm { matches, mode, banked: false, low, extension }
     })
 }
 
@@ -371,6 +437,7 @@ pub(super) fn full_memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
                 forms.push(MemoryForm {
                     matches,
                     mode,
+                    banked: false,
                     low: low.clone(),
                     extension,
                 });
@@ -400,11 +467,6 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         } else {
             REGISTER_WORDS
         };
-        let memory_program = if pair {
-            MEMORY_PAIR_WORDS
-        } else {
-            MEMORY_WORDS
-        };
         let second = format!(
             ",{literal}{opcode},{b_low},{d_low}{}",
             if pair {
@@ -418,7 +480,8 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{register_program}{sep}{a}{shift}4,{b_high},{d_high},{a}{mask}15{second}"),
             priority: 0, unstable_widen: false, width_rank: 0,
         });
-        for ea in memory_forms(0, false) {
+        for ea in vector_memory_forms(0, false) {
+            let memory_program = memory_word_program(ea.banked, pair);
             selectors.push(ModeSelectorDescriptor {
                 owner: owner.clone(),
                 mnemonic: mnemonic.into(),
@@ -463,12 +526,13 @@ pub(super) fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescrip
         {
             let reg_high = format!("{register}{shift}4");
             let reg_low = format!("{register}{mask}15");
-            for address in memory_forms(ea, store) {
+            for address in vector_memory_forms(ea, store) {
+                let memory_program = memory_word_program(address.banked, false);
                 selectors.push(ModeSelectorDescriptor {
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:shape.into(),mode_key:"semantic".into(),
                     // Prove the complete three-operand envelope before evaluation:
                     // the memory shape, independent register class and immediate repeat field.
-                    operand_plan:format!("{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{},{register},{high_count};encode:{MEMORY_WORDS}{sep}{reg_high},{high_count},{literal}{},{},{literal}{opcode},{reg_low},{low_count}{}",address.matches,address.mode>>3,address.low,address.extension),
+                    operand_plan:format!("{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{},{register},{high_count};encode:{memory_program}{sep}{reg_high},{high_count},{literal}{},{},{literal}{opcode},{reg_low},{low_count}{}",address.matches,address.mode>>3,address.low,address.extension),
                     priority:0,unstable_widen:false,width_rank:0,
                 });
             }
@@ -498,14 +562,15 @@ pub(super) fn unary_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor
                 operand_plan:format!("{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{REGISTER_WORDS}{sep}{a}{shift}4,{literal}0,{d}{shift}4,{a}{mask}15{second}"),priority:0,unstable_widen:false,width_rank:0,
             });
         }
-        for a in memory_forms(0, false) {
+        for a in vector_memory_forms(0, false) {
+            let memory_program = memory_word_program(a.banked, false);
             selectors.push(ModeSelectorDescriptor {
                 owner: owner.clone(),
                 mnemonic: mnemonic.into(),
                 shape_key: "direct_register".into(),
                 mode_key: "semantic".into(),
                 operand_plan: format!(
-                    "{}{MEMORY_WORDS}{sep}{literal}0,{d}{shift}4,{literal}{},{}{second}{}",
+                    "{}{memory_program}{sep}{literal}0,{d}{shift}4,{literal}{},{}{second}{}",
                     a.prefix(),
                     a.mode >> 3,
                     a.low,
@@ -550,10 +615,11 @@ pub(super) fn memory_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescripto
             } else {
                 format!("reg1.class{CURRENT_VECTOR_CLASS}")
             };
-            for a in memory_forms(2, true) {
+            for a in vector_memory_forms(2, true) {
+                let memory_program = memory_word_program(a.banked, false);
                 selectors.push(ModeSelectorDescriptor{
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"register_register_direct".into(),mode_key:"semantic".into(),
-                    operand_plan:format!("{}{MEMORY_WORDS}{sep}{b}{shift}4,{d}{shift}4,{literal}{},{},{literal}{opcode},{b}{mask}15,{d}{mask}15{}",a.prefix(),a.mode>>3,a.low,a.extension),priority:0,unstable_widen:false,width_rank:0,
+                    operand_plan:format!("{}{memory_program}{sep}{b}{shift}4,{d}{shift}4,{literal}{},{},{literal}{opcode},{b}{mask}15,{d}{mask}15{}",a.prefix(),a.mode>>3,a.low,a.extension),priority:0,unstable_widen:false,width_rank:0,
                 });
             }
         }

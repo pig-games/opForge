@@ -5382,6 +5382,52 @@ fn m68080_current_full_indexed_words() {
 }
 
 #[test]
+fn m68080_current_high_address_vector_memory_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    VOR (A8)+,V10,V20", &[0xff, 0x58, 0xa4, 0x09]),
+        (
+            "    VANDN 16(A9),V14,V28",
+            &[0xff, 0x69, 0xec, 0x0b, 0, 0x10],
+        ),
+        ("    VLOADM (A8)+,V10,#7", &[0xff, 0x18, 0xa7, 0x03]),
+        ("    VSTOREM V30,#3,(A11)", &[0xff, 0x93, 0xe3, 0x05]),
+        ("    DATASTM D8,#23,(A8)", &[0xff, 0x50, 0x87, 0]),
+        ("    STOREMASK V12,D25,(A8)", &[0xff, 0x50, 0xc9, 0x04]),
+        ("    PACKUSWB V2,V3,(A9)+", &[0xff, 0x19, 0x23, 0x06]),
+        ("    VLSL1 (A9),V31", &[0xff, 0x51, 0x1f, 0x31]),
+        ("    SPLATW (A8)+,V15", &[0xff, 0x18, 0xcf, 0x01]),
+        ("    MERGEW (A8),V10,V18", &[0xff, 0x50, 0xa2, 0x23]),
+        ("    VOR (B0)+,V10,V20", &[0xff, 0x58, 0xa4, 0x09]),
+        ("    VAND -(A15),V0,V1", &[0xff, 0x27, 0x01, 0x08]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{line} lockstep={lockstep}: {diagnostics:?}"
+            );
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MERGEW (A8),V10,V19",
+            "    VOR (SR),V0,V1",
+            "    VOR (A16),V0,V1",
+            "    VOR #$1234,V0,V1",
+        ] {
+            let (_, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(!diagnostics.is_empty(), "{line} lockstep={lockstep}");
+        }
+    }
+}
+
+#[test]
 fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
     let cases: &[(&str, &[u8])] = &[
         (

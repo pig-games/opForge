@@ -2400,9 +2400,12 @@ impl M68080CpuHandler {
             Operand::AddressIndirect { register, .. }
             | Operand::AddressPostincrement { register, .. }
             | Operand::AddressPredecrement { register, .. } => {
-                M68KFamilyHandler::address_register_number(register).is_some()
+                Self::ammx_address_register_number(register).is_some()
             }
-            Operand::AddressDisplacement { base, .. } | Operand::AddressIndexed { base, .. } => {
+            Operand::AddressDisplacement { base, .. } => {
+                Self::ammx_address_register_number(base).is_some()
+            }
+            Operand::AddressIndexed { base, .. } => {
                 M68KFamilyHandler::address_register_number(base).is_some()
             }
             Operand::PcDisplacement { .. } | Operand::PcIndexed { .. } => !store,

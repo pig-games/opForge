@@ -107,8 +107,8 @@ fn m68080_tex_paths_lower_and_serialize_both_product_children() {
             vec![1, 0, 0, 0, 3, 2, 0, 0, 9, 0, 0, 0, 4, 0, 0, 0],
         ),
         (
-            vec![Indirect, TupleChild(2), BinaryRight, Register(4)],
-            vec![1, 0, 0, 0, 3, 2, 0, 0, 9, 0, 0, 0, 4, 0, 0, 4],
+            vec![Indirect, TupleChild(2), BinaryRight, Register(12)],
+            vec![1, 0, 0, 0, 3, 2, 0, 0, 9, 0, 0, 0, 4, 0, 0, 12],
         ),
     ];
     for (operations, expected) in cases {

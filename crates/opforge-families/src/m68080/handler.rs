@@ -577,26 +577,8 @@ impl M68080CpuHandler {
                 "FSTORE requires a writable effective address",
             ));
         }
-        if pc_relative
-            && !matches!(
-                operand,
-                Operand::FullExtension {
-                    memory_indirection: Some(_),
-                    ..
-                }
-            )
-        {
-            let ea = self.base.family().encode_effective_address_with_pc(
-                operand,
-                None,
-                ctx.current_address() as i64 + 4,
-                ctx,
-            )?;
-            return Ok(EncodedAmmxVea {
-                a_bit: 0,
-                ea_bits: ea.bits,
-                extension: ea.extension,
-            });
+        if pc_relative {
+            return self.coprocessor_memory_ea(operand, store, ctx);
         }
         if let Operand::Immediate { expr, .. } = operand {
             let value = M68KFamilyHandler::eval_expr(expr, ctx)
@@ -2468,7 +2450,7 @@ impl M68080CpuHandler {
             Ok(value) if (0..=31).contains(&value) => value as u16,
             _ => return EncodeResult::error("repeat field must be 0–31 (1–32 registers)"),
         };
-        let vea = match self.current_memory_ea(ea, store, ctx) {
+        let vea = match self.coprocessor_memory_ea(ea, store, ctx) {
             Ok(vea) => vea,
             Err(err) => return err,
         };
@@ -2493,6 +2475,39 @@ impl M68080CpuHandler {
                 .filter(|n| *n < 32),
             _ => None,
         }
+    }
+
+    fn coprocessor_memory_ea(
+        &self,
+        operand: &Operand,
+        store: bool,
+        ctx: &dyn AssemblerContext,
+    ) -> Result<EncodedAmmxVea, EncodeResult<Vec<u8>>> {
+        if !store
+            && matches!(
+                operand,
+                Operand::PcDisplacement { .. }
+                    | Operand::PcIndexed { .. }
+                    | Operand::FullExtension {
+                        base: FullExtensionBase::Pc,
+                        memory_indirection: None,
+                        ..
+                    }
+            )
+        {
+            let ea = self.base.family().encode_effective_address_with_pc(
+                operand,
+                None,
+                ctx.current_address() as i64 + 4,
+                ctx,
+            )?;
+            return Ok(EncodedAmmxVea {
+                a_bit: 0,
+                ea_bits: ea.bits,
+                extension: ea.extension,
+            });
+        }
+        self.current_memory_ea(operand, store, ctx)
     }
 
     fn current_memory_ea(
@@ -2548,7 +2563,7 @@ impl M68080CpuHandler {
         } else if matches!(source, Operand::DataRegister { .. }) {
             return self.encode_ammx_vea(source, "scalar source", ctx);
         }
-        self.current_memory_ea(source, false, ctx)
+        self.coprocessor_memory_ea(source, false, ctx)
     }
 
     fn encode_current_vector_unary(

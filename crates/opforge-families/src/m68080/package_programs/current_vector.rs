@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Portable encoders for current 128-bit vector operations.
 use super::*;
+use crate::families::m68k::package_programs::FIXUP_PC_WORD_BASE4;
 use crate::m68080::{CURRENT_VECTOR_CLASS, CURRENT_VECTOR_THREE_OPCODES};
 pub(super) const SPLAT_BYTE_VALUE: &str = "value.m68080.splat-byte";
 pub(super) fn splat_byte_value(
@@ -69,6 +70,8 @@ fn memory_word_program(banked: bool, pair: bool) -> &'static str {
     }
 }
 
+const COPROCESSOR_PC_BYTE: &str = "fix.m68080.coprocessor-pc8";
+const COPROCESSOR_PC_LONG: &str = "fix.m68080.coprocessor-pc32";
 const FULL_EXTENSION: &str = "enc.m68080.full-extension";
 const FIXUP_FULL_WORD: &str = "fix.m68080.full-word";
 const FIXUP_FULL_LONG: &str = "fix.m68080.full-long";
@@ -96,11 +99,13 @@ pub(super) fn full_extension_programs(
             fields: vec![field(1, 12, 3), field(2, 9, 2)],
         }])?,
     }];
-    for (id, width, pc) in [
-        (FIXUP_FULL_WORD, 2, false),
-        (FIXUP_FULL_LONG, 4, false),
-        (FIXUP_FULL_PC_WORD, 2, true),
-        (FIXUP_FULL_PC_LONG, 4, true),
+    for (id, width, pc_adjustment) in [
+        (FIXUP_FULL_WORD, 2, None),
+        (FIXUP_FULL_LONG, 4, None),
+        (FIXUP_FULL_PC_WORD, 2, Some(2)),
+        (FIXUP_FULL_PC_LONG, 4, Some(2)),
+        (COPROCESSOR_PC_BYTE, 1, Some(4)),
+        (COPROCESSOR_PC_LONG, 4, Some(4)),
     ] {
         result.push(SemanticProgramDescriptor {
             owner: owner.clone(),
@@ -110,9 +115,9 @@ pub(super) fn full_extension_programs(
                 input: 0,
                 width,
                 endian: EncodingEndian::Big,
-                base: if pc {
+                base: if let Some(adjustment) = pc_adjustment {
                     FixupBase::Position {
-                        adjustment: 2,
+                        adjustment,
                         target_references_only: true,
                     }
                 } else {
@@ -235,12 +240,21 @@ pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
     forms
 }
 
-pub(super) fn ordinary_memory_forms(
-    ea: u8,
-    store: bool,
-    pc_byte: &str,
-    pc_word: &str,
-) -> Vec<MemoryForm> {
+// FC/FD FPU and FE/FF AMMX take PC from the EA word after both opcode words.
+// Select explicit widths first so unresolved labels cannot shrink to brief.
+pub(super) fn coprocessor_memory_forms(ea: u8, store: bool) -> impl Iterator<Item = MemoryForm> {
+    full_memory_forms(ea, store, FIXUP_PC_WORD_BASE4, COPROCESSOR_PC_LONG)
+        .into_iter()
+        .chain(ordinary_memory_forms(
+            ea,
+            store,
+            COPROCESSOR_PC_BYTE,
+            FIXUP_PC_WORD_BASE4,
+        ))
+        .chain(banked_memory_forms(ea))
+}
+
+fn ordinary_memory_forms(ea: u8, store: bool, pc_byte: &str, pc_word: &str) -> Vec<MemoryForm> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
     let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
@@ -320,7 +334,7 @@ pub(super) fn ordinary_memory_forms(
 /// The current A-bit selects the upper address bank for simple memory EAs.
 /// Keep these separate so consumers which have not implemented banked EA bits
 /// cannot silently encode an A8-A15 operand as the lower bank.
-pub(super) fn banked_memory_forms(ea: u8) -> Vec<MemoryForm> {
+fn banked_memory_forms(ea: u8) -> Vec<MemoryForm> {
     let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
     let class = crate::m68080::CURRENT_ADDRESS_BANK_CLASS;
@@ -408,12 +422,7 @@ fn brief_index_forms(
 /// A full extension uses a three-item tuple with explicit W/L displacement
 /// or a placeholder. Base and index suppression are independent; both may
 /// not be suppressed together. No memory-indirect selector is emitted.
-pub(super) fn full_memory_forms(
-    ea: u8,
-    store: bool,
-    pc_word: &str,
-    pc_long: &str,
-) -> Vec<MemoryForm> {
+fn full_memory_forms(ea: u8, store: bool, pc_word: &str, pc_long: &str) -> Vec<MemoryForm> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
     let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
@@ -543,7 +552,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{register_program}{sep}{a}{shift}4,{b_high},{d_high},{a}{mask}15{second}"),
             priority: 0, unstable_widen: false, width_rank: 0,
         });
-        for ea in vector_memory_forms(0, false) {
+        for ea in coprocessor_memory_forms(0, false) {
             let memory_program = memory_word_program(ea.banked, pair);
             selectors.push(ModeSelectorDescriptor {
                 owner: owner.clone(),
@@ -590,7 +599,7 @@ pub(super) fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescrip
         {
             let reg_high = format!("{register}{shift}4");
             let reg_low = format!("{register}{mask}15");
-            for address in vector_memory_forms(ea, store) {
+            for address in coprocessor_memory_forms(ea, store) {
                 let memory_program = memory_word_program(address.banked, false);
                 selectors.push(ModeSelectorDescriptor {
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:shape.into(),mode_key:"semantic".into(),
@@ -626,7 +635,7 @@ pub(super) fn unary_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor
                 operand_plan:format!("{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{REGISTER_WORDS}{sep}{a}{shift}4,{literal}0,{d}{shift}4,{a}{mask}15{second}"),priority:0,unstable_widen:false,width_rank:0,
             });
         }
-        for a in vector_memory_forms(0, false) {
+        for a in coprocessor_memory_forms(0, false) {
             let memory_program = memory_word_program(a.banked, false);
             selectors.push(ModeSelectorDescriptor {
                 owner: owner.clone(),
@@ -679,7 +688,7 @@ pub(super) fn memory_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescripto
             } else {
                 format!("reg1.class{CURRENT_VECTOR_CLASS}")
             };
-            for a in vector_memory_forms(2, true) {
+            for a in coprocessor_memory_forms(2, true) {
                 let memory_program = memory_word_program(a.banked, false);
                 selectors.push(ModeSelectorDescriptor{
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"register_register_direct".into(),mode_key:"semantic".into(),

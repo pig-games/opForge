@@ -4286,6 +4286,13 @@ vector mnemonics. Pair-producing `UNPACKPIX`, `UNPACKBUSW`,
 `MERGEB`, `MERGEW`, and `MERGEL` specify the first destination V
 register; it must be even. The second is the next register.
 
+A symbolic PC-relative AMMX source uses the first effective address word
+as the PC base, four bytes after the start of the FE/FF instruction.
+With an instruction at `$1000` and `table` at `$1010`,
+`VAND table(PC),V1,V2` emits `FE 3A 12 08 00 0C`. The same base applies
+to brief and full indexed sources. An explicit `.W` or `.L` on the label
+selects a full extension. Numeric displacements are already relative.
+
 `STOREMASK V3,D17,(A2)` emits `FE 52 31 04`. The 16-bit scalar data
 register mask controls the 16 byte lanes, bit 15 corresponding to
 byte zero, and set bits enable writes. `VSTOREM V31,#1,(A2)+` transfers
@@ -4294,7 +4301,9 @@ V31 followed by V0, with a 32-byte pointer advance. Counts in
 literal repeat field 0–31 (1–32 registers); scalar transfers use
 four bytes per register and vector transfers use sixteen.
 `ADDRSTM A2,#1,(A0)+` stores A2 and A3. `ADDRLDM (A0)+,A10,#1`
-loads A10 and A11. Both advance A0 by eight bytes.
+loads A10 and A11. Both advance A0 by eight bytes. The address register
+list wraps from A15 to A0. For example, `ADDRSTM A14,#3,(A6)+` stores
+A14, A15, A0 and A1. Take care with loads that include A7 (SP).
 
 The 68080 target accepts 128-bit vector operations only; it does not
 encode 64-bit AMMX, retired texture variants or historical Line-A forms.

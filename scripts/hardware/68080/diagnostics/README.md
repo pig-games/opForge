@@ -99,3 +99,32 @@ data addresses and output capacity before running a newly assembled Hunk.
   Raw then symbolic FLOAD.D with long base displacement and FADD.S with
   word base displacement should each give 1.5 then 1.75. Use a candidate
   that preserves both full extension widths on the first pass.
+
+## Address lists and VMOVE count registers
+
+* `raw_addr_repeat` (716 bytes) starts with SP, then five blocks of
+  32 longs prefilled with $CC between $A5 and $5A guard longs. The lists
+  start at A8, A14, A0, A0 and A0 with repeats 7, 3, 15, 16 and 31.
+  Eight trailing longs hold two advances and three (initial A6, advance)
+  pairs. A7 is read only. A6 in the list reflects the running cursor.
+* `raw_addr_load` (136 bytes) records SP, then two rows of advance,
+  A0, A1 and A8–A15. Three more rows hold A3 and advances for A2 and
+  A10. The entire array has $A5 and $5A guard longs. A15 inputs use
+  the saved SP value. The load lists exclude A7.
+* `vmove_counts` (1040 bytes) records A1 after each sweep, then a
+  guarded 1024-byte payload. Two sets of 32 consecutive 16-byte targets
+  start filled with $CC. For Dn the input counts are n and 31−n.
+  Each result should start with the first min(count,16) bytes of $01–$10.
+
+## PC-relative AMMX controls
+
+Each array has $A5 and $5A guard longs. D1 is 1 and scale is four.
+Check the full branch span and all source addresses before execution.
+
+* `vector_pc_pairs` (152 bytes) records nine 16-byte VAND results
+  with V1 filled with $FF. The indirect baseline is followed by four
+  raw and four symbolic reads in d16, brief, full word and full long
+  order. Expect $01–$10. A two-byte overshoot reads $03–$12.
+* `vector_pc_forward` (64 bytes) records VAND and VLOADM at $01–$10,
+  SPLATL with four copies of $01020304, then D2 and A2 after DATALDM
+  and ADDRLDM, each expected to contain $01020304.

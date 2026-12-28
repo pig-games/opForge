@@ -19,38 +19,22 @@ use super::super::{
     DIRECT_FPU_FIRST_WORD, DIRECT_FPU_OPCODES, DIRECT_FPU_REGISTER_FORMAT, DIRECT_FPU_SIZES,
 };
 use super::{PARAM_INTEGER_IEEE_DOUBLE, PARAM_INTEGER_IEEE_SINGLE, PARAM_SCALAR_LONG};
-use crate::families::m68k::package_programs::FIXUP_PC_WORD_BASE4;
 
 const PARAM_DIRECT_FPU_REGISTER_FIRST: &str = "enc.m68080.direct-fpu-register-words";
 const PARAM_DIRECT_FPU_FIRST: &str = "enc.m68080.direct-fpu-memory-words";
 pub(super) const PARAM_DIRECT_FPU_PC_INDEX: &str = "enc.m68080.direct-fpu-pc-index";
 pub(super) const FIXUP_DIRECT_FPU_DISPLACEMENT: &str = "fix.m68080.direct-fpu-displacement";
 
-const PC_BYTE: &str = "fix.m68080.fpu-pc8";
-const PC_LONG: &str = "fix.m68080.fpu-pc32";
-
-// PC is the address of the EA extension, after both FPU opcode words.
-// Match explicit .W/.L widths before brief forms, even for forward labels.
 fn fpu_memory_forms(
     ea: u8,
     store: bool,
 ) -> impl Iterator<Item = super::current_vector::MemoryForm> {
-    use super::current_vector::{banked_memory_forms, full_memory_forms, ordinary_memory_forms};
-    full_memory_forms(ea, store, FIXUP_PC_WORD_BASE4, PC_LONG)
-        .into_iter()
-        .chain(ordinary_memory_forms(
-            ea,
-            store,
-            PC_BYTE,
-            FIXUP_PC_WORD_BASE4,
-        ))
-        .chain(banked_memory_forms(ea))
-        .map(|mut form| {
-            if form.banked {
-                form.mode |= 0x100;
-            }
-            form
-        })
+    super::current_vector::coprocessor_memory_forms(ea, store).map(|mut form| {
+        if form.banked {
+            form.mode |= 0x100;
+        }
+        form
+    })
 }
 
 pub(super) fn semantic_programs(
@@ -87,29 +71,7 @@ pub(super) fn semantic_programs(
             ])?,
         })
     };
-    let pc_fixup = |id: &str, width| -> Result<_, OpcpuCodecError> {
-        Ok(SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: id.into(),
-            kind: SemanticProgramKind::Fixup,
-            program: compile_fixup_program(&[FixupEncodingStep {
-                input: 0,
-                width,
-                endian: EncodingEndian::Big,
-                base: FixupBase::Position {
-                    adjustment: 4,
-                    target_references_only: true,
-                },
-                range: FixupRange::Signed,
-                unresolved: UnresolvedValuePolicy::Placeholder(0),
-                relocation: PortableRelocationKind::None,
-                transform: None,
-            }])?,
-        })
-    };
     Ok(vec![
-        pc_fixup(PC_BYTE, 1)?,
-        pc_fixup(PC_LONG, 4)?,
         direct_fpu_words(
             PARAM_DIRECT_FPU_REGISTER_FIRST,
             vec![

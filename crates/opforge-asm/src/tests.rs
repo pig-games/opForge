@@ -5390,8 +5390,7 @@ fn m68080_current_full_indexed_words() {
         "    NOP",
     ]);
     assert_eq!(labeled.symbols().lookup("target"), Some(0x1008));
-    // Motorola PC-index addressing uses the format word, which follows
-    // both opcode words here. A real-core canary must establish the Apollo rule.
+    // Core 13020 takes PC from the format word after both AMMX opcode words.
     let bytes = labeled.image().entries().unwrap();
     assert_eq!(
         bytes.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
@@ -5690,7 +5689,7 @@ fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
             ),
             (
                 "    VAND target(PC,D1.W*2),V1,V2",
-                [0xfe, 0x3b, 0x12, 0x08, 0x12, 4],
+                [0xfe, 0x3b, 0x12, 0x08, 0x12, 2],
             ),
         ] {
             let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
@@ -6117,10 +6116,33 @@ fn m68080_current_fpu_multiple_words() {
 }
 
 #[test]
-fn m68080_fpu_symbolic_pc_uses_ea_word_and_preserves_full_width() {
+fn m68080_coprocessor_symbolic_pc_uses_ea_word_and_preserves_full_width() {
     // Core 13020 measures the PC from byte 4. Branching over each instruction
     // also checks the length chosen while its forward label is unresolved.
     let cases: &[(&str, &[u8])] = &[
+        ("VAND after(PC),V1,V2", &[0xfe, 0x3a, 0x12, 8, 0, 2]),
+        (
+            "VAND before(PC,D1.W*4),V1,V2",
+            &[0xfe, 0x3b, 0x12, 8, 0x14, 0xf8],
+        ),
+        (
+            "VAND before.W(PC,D1.W*4),V1,V2",
+            &[0xfe, 0x3b, 0x12, 8, 0x15, 0x20, 0xff, 0xf8],
+        ),
+        (
+            "VAND after.L(PC,D1.L*4),V1,V2",
+            &[0xfe, 0x3b, 0x12, 8, 0x1d, 0x30, 0, 0, 0, 6],
+        ),
+        (
+            "VLOADM after.W(PC,D1.W*4),V2,#0",
+            &[0xfe, 0x3b, 0x20, 3, 0x15, 0x20, 0, 4],
+        ),
+        ("SPLATL before(PC),V2", &[0xfe, 0x3a, 0x82, 1, 0xff, 0xf8]),
+        ("VAND 12(PC),V1,V2", &[0xfe, 0x3a, 0x12, 8, 0, 12]),
+        (
+            "VAND before+135(PC,D1.W),V1,V2",
+            &[0xfe, 0x3b, 0x12, 8, 0x10, 0x7f],
+        ),
         ("FLOAD.L after(PC),FP20", &[0xfc, 0xba, 0x40, 1, 0, 2]),
         (
             "FLOAD.L after(PC,D1.W*4),FP20",
@@ -6211,20 +6233,20 @@ fn m68080_fpu_symbolic_pc_uses_ea_word_and_preserves_full_width() {
             "here+32772(PC)",
             "here-32765(PC)",
         ] {
-            let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-                &[
-                    ".cpu 68080",
-                    ".org $1000",
-                    "here:",
-                    &format!("    FLOAD.L {ea},FP20"),
-                ],
-                lockstep,
-            )
-            .unwrap();
-            assert!(
-                entries.is_empty() && !diagnostics.is_empty(),
-                "{ea} lockstep={lockstep}: {diagnostics:?}"
-            );
+            for line in [
+                format!("    FLOAD.L {ea},FP20"),
+                format!("    VAND {ea},V1,V2"),
+            ] {
+                let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+                    &[".cpu 68080", ".org $1000", "here:", &line],
+                    lockstep,
+                )
+                .unwrap();
+                assert!(
+                    entries.is_empty() && !diagnostics.is_empty(),
+                    "{line} lockstep={lockstep}: {diagnostics:?}"
+                );
+            }
         }
     }
 }

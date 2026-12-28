@@ -5653,6 +5653,26 @@ fn m68080_current_move2_register_types_and_updates() {
         ("    MOVE2.W .pair(D3,A4),(A5)+", &[0x0e, 0x5d, 0x3c, 0x0c]),
         // Predecrement encoding is defined; hardware behavior is undefined.
         ("    MOVE2.L -(A1),.pair(A0,A7)", &[0x0e, 0xa1, 0x84, 0x0f]),
+        (
+            "    MOVE2.L 6(A3),.pair(D17,D27)",
+            &[0x0e, 0xab, 0x14, 0xb3, 0, 6],
+        ),
+        (
+            "    MOVE2.W .pair(D17,A4),6(A3,D2.L*4)",
+            &[0x0e, 0x73, 0x1c, 0x8c, 0x2c, 6],
+        ),
+        (
+            "    MOVE2.B $1234.W,.pair(A0,D31)",
+            &[0x0e, 0x38, 0x84, 0x37, 0x12, 0x34],
+        ),
+        (
+            "    MOVE2.L .pair(D16,D31),$00123456.L",
+            &[0x0e, 0xb9, 0x0c, 0xb7, 0, 0x12, 0x34, 0x56],
+        ),
+        (
+            "    MOVE2.W 4(PC),.pair(D2,D3)",
+            &[0x0e, 0x7a, 0x24, 0x03, 0, 4],
+        ),
     ];
     let mut source = vec![".cpu 68080"];
     source.extend(cases.iter().map(|(line, _)| *line));
@@ -8695,6 +8715,16 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     420,
                     "    MOVE2.L .pair(D2,D3),(A1)",
                     vec![0x0E, 0x91, 0x2C, 0x03],
+                ),
+                (
+                    421,
+                    "    MOVE2.L 6(A3),.pair(D17,D27)",
+                    vec![0x0e, 0xab, 0x14, 0xb3, 0, 6],
+                ),
+                (
+                    422,
+                    "    MOVE2.W .pair(D17,A4),6(A3,D2.L*4)",
+                    vec![0x0e, 0x73, 0x1c, 0x8c, 0x2c, 6],
                 ),
                 (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x07]),
                 (280, "    BRA.S+ $+130", vec![0x60, 0x01]),

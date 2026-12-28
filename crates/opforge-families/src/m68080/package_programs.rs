@@ -1907,41 +1907,35 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         ("MOVE2.L", 0x0e80),
     ] {
         for (ea_operand, pair_operand, direction) in [(0, 1, 0), (1, 0, MOVE2_STORE_BIT)] {
-            for (prefix, mode) in [
-                (MODE_SELECTOR_PLAN_INDIRECT_REGISTER_PREFIX, 0x10),
-                (MODE_SELECTOR_PLAN_UNARY_PLUS_INDIRECT_REGISTER_PREFIX, 0x18),
-                (
-                    MODE_SELECTOR_PLAN_UNARY_MINUS_INDIRECT_REGISTER_PREFIX,
-                    0x20,
-                ),
-            ] {
-                let ea = format!("{prefix}{ea_operand}.class1");
-                for left_class in [0_u16, 1, 4] {
-                    for right_class in [0_u16, 1, 4] {
+            for ea in current_vector::memory_forms(ea_operand, direction != 0) {
+                for (left_classes, left_address) in [("classes0+4", false), ("class1", true)] {
+                    for (right_classes, right_address) in [("classes0+4", false), ("class1", true)]
+                    {
                         let left = format!(
-                            "{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg0.class{left_class}"
+                            "{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg0.{left_classes}"
                         );
                         let right = format!(
-                            "{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg1.class{right_class}"
+                            "{MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX}{pair_operand}.arg1.{right_classes}"
                         );
                         let extension_base = MOVE2_EXTENSION_OPCODE
                             | direction
-                            | (u16::from(left_class == 1) << 15)
-                            | (u16::from(right_class == 1) << 3);
+                            | (u16::from(left_address) << 15)
+                            | (u16::from(right_address) << 3);
                         let shift = MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX;
                         let mask = MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX;
                         let left_bank = format!("{left}{shift}3");
                         let right_bank = format!("{right}{shift}3");
                         let left_low = format!("{left}{mask}7");
                         let right_low = format!("{right}{mask}7");
-                        let first = opcode | mode;
+                        let first = opcode | ea.mode;
+                        let prefix = ea.prefix();
                         selectors.push(ModeSelectorDescriptor {
                             owner: owner.clone(),
                             mnemonic: mnemonic.to_string(),
                             shape_key: "direct_direct".to_string(),
                             mode_key: "semantic".to_string(),
                             operand_plan: format!(
-                                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{ea},{left},{right};encode:{PARAM_MOVE2_BANKS}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first},{ea},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{left_low},{left_bank},{right_low},{right_bank}"
+                                "{prefix}{PARAM_MOVE2_BANKS}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{first},{},{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{extension_base},{left_low},{left_bank},{right_low},{right_bank}{}", ea.low, ea.extension
                             ),
                             priority: 0,
                             unstable_widen: false,

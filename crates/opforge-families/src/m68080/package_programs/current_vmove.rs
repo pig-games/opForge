@@ -98,8 +98,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     for form in CURRENT_VMOVE_FORMS {
         for (src_shape, src, src_bank, src_low, src_mode, extension) in &sources {
             for (dst_shape, dst_mode, dst_prefix) in modes {
-                let (dst, dst_bank, dst_low, dst_mode) =
-                    operand(1, dst_shape, dst_mode, dst_prefix);
+                let (_, dst_bank, dst_low, dst_mode) = operand(1, dst_shape, dst_mode, dst_prefix);
                 {
                     let count = if form.counted {
                         ",reg2.classes0+4".to_string()
@@ -111,9 +110,14 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         if form.counted { "_register" } else { "" }
                     );
                     let second = if form.counted { COUNTED } else { FIXED };
+                    let prefix = if extension.is_empty() {
+                        MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX.to_string()
+                    } else {
+                        format!("{seq}match:_{sep}{src};encode:")
+                    };
                     selectors.push(ModeSelectorDescriptor{
                         owner:owner.clone(),mnemonic:form.mnemonic.to_string(),shape_key:shape,mode_key:"semantic".into(),
-                        operand_plan:format!("{seq}match:_{sep}{src},{dst}{count};encode:{second}{sep}{literal}{},{src_low},{literal}{},{src_bank},{dst_bank},{dst_low}{count}{extension}",form.first_word|src_mode,form.second_word|dst_mode),
+                        operand_plan:format!("{prefix}{second}{sep}{literal}{},{src_low},{literal}{},{src_bank},{dst_bank},{dst_low}{count}{extension}",form.first_word|src_mode,form.second_word|dst_mode),
                         priority:0,unstable_widen:false,width_rank:0,
                     });
                 }

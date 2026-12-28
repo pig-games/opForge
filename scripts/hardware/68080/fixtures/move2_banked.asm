@@ -43,6 +43,26 @@ start:
         BNE failed
         CMPI.L #$c0decafe,(A0)
         BNE failed
+        ; Scaled source and displacement destination must not update A2.
+        LEA seed_scaled,A2
+        MOVEQ #1,D2
+        MOVE2.L 0(A2,D2.L*4),.pair(D17,D27)
+        LEA seed_scaled,A0
+        CMPA.L A0,A2
+        BNE failed
+        LEA guard_before,A2
+        MOVE2.L .pair(D17,D27),4(A2)
+        LEA guard_before,A0
+        CMPA.L A0,A2
+        BNE failed
+        CMPI.L #$11223344,(A0)+
+        BNE failed
+        CMPI.L #$01020304,(A0)+
+        BNE failed
+        CMPI.L #$a0b0c0d0,(A0)+
+        BNE failed
+        CMPI.L #$c0decafe,(A0)
+        BNE failed
         MOVEQ #0,D2
         LEA pass_msg,A2
         BRA report
@@ -79,6 +99,8 @@ fail_msg:
 seed:
         .long $12345678,$fedcba98
 seed_end:
+seed_scaled:
+        .long $99887766,$01020304,$a0b0c0d0
 sampled:
         .long 0,0
 guard_before:

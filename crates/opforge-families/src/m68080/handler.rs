@@ -1697,6 +1697,17 @@ impl M68080CpuHandler {
         pair_to_ea: bool,
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
+        if matches!(
+            ea_operand,
+            Operand::FullExtension {
+                memory_indirection: Some(_),
+                ..
+            }
+        ) {
+            return EncodeResult::error(
+                "MOVE2 does not support memory-indirect effective addresses",
+            );
+        }
         let ea = match self
             .base
             .family()

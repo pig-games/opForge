@@ -104,6 +104,18 @@ pub(super) struct MemoryForm {
     pub(super) low: String,
     pub(super) extension: String,
 }
+/// A single emit already establishes every register projection it consumes.
+/// Keep a separate structural match only when the EA needs additional shape
+/// information (e.g. tuple arity before evaluating a displacement).
+impl MemoryForm {
+    pub(super) fn prefix(&self) -> String {
+        if self.matches == self.low && self.extension.is_empty() {
+            MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX.into()
+        } else {
+            format!("{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{};encode:", self.matches)
+        }
+    }
+}
 pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
@@ -215,7 +227,6 @@ pub(super) fn brief_index_form(
 pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
-    let seq = MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX;
     let shift = MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX;
     let mask = MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX;
     let a = format!("reg0.class{CURRENT_VECTOR_CLASS}");
@@ -248,14 +259,25 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         );
         selectors.push(ModeSelectorDescriptor {
             owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: "register_register_register".into(), mode_key: "semantic".into(),
-            operand_plan: format!("{seq}match:_{sep}{a},{b},{d};encode:{register_program}{sep}{a}{shift}4,{b_high},{d_high},{a}{mask}15{second}"),
+            operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{register_program}{sep}{a}{shift}4,{b_high},{d_high},{a}{mask}15{second}"),
             priority: 0, unstable_widen: false, width_rank: 0,
         });
         for ea in memory_forms(0, false) {
             selectors.push(ModeSelectorDescriptor {
-                owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"direct_register_register".into(),mode_key:"semantic".into(),
-                operand_plan:format!("{seq}match:_{sep}{},{b},{d};encode:{memory_program}{sep}{b_high},{d_high},{literal}{},{}{second}{}",ea.matches,ea.mode>>3,ea.low,ea.extension),
-                priority:0,unstable_widen:false,width_rank:0,
+                owner: owner.clone(),
+                mnemonic: mnemonic.into(),
+                shape_key: "direct_register_register".into(),
+                mode_key: "semantic".into(),
+                operand_plan: format!(
+                    "{}{memory_program}{sep}{b_high},{d_high},{literal}{},{}{second}{}",
+                    ea.prefix(),
+                    ea.mode >> 3,
+                    ea.low,
+                    ea.extension
+                ),
+                priority: 0,
+                unstable_widen: false,
+                width_rank: 0,
             });
         }
     }
@@ -265,7 +287,6 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
 pub(super) fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
-    let seq = MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX;
     let shift = MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX;
     let mask = MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX;
     let value = package::MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX;
@@ -289,7 +310,7 @@ pub(super) fn multiple_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescrip
             for address in memory_forms(ea, store) {
                 selectors.push(ModeSelectorDescriptor {
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:shape.into(),mode_key:"semantic".into(),
-                    operand_plan:format!("{seq}match:_{sep}{},{register},{high_count};encode:{MEMORY_WORDS}{sep}{reg_high},{high_count},{literal}{},{},{literal}{opcode},{reg_low},{low_count}{}",address.matches,address.mode>>3,address.low,address.extension),
+                    operand_plan:format!("{}{MEMORY_WORDS}{sep}{reg_high},{high_count},{literal}{},{},{literal}{opcode},{reg_low},{low_count}{}",address.prefix(),address.mode>>3,address.low,address.extension),
                     priority:0,unstable_widen:false,width_rank:0,
                 });
             }
@@ -316,13 +337,25 @@ pub(super) fn unary_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor
             };
             selectors.push(ModeSelectorDescriptor {
                 owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"register_register".into(),mode_key:"semantic".into(),
-                operand_plan:format!("{seq}match:_{sep}{a},{d};encode:{REGISTER_WORDS}{sep}{a}{shift}4,{literal}0,{d}{shift}4,{a}{mask}15{second}"),priority:0,unstable_widen:false,width_rank:0,
+                operand_plan:format!("{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{REGISTER_WORDS}{sep}{a}{shift}4,{literal}0,{d}{shift}4,{a}{mask}15{second}"),priority:0,unstable_widen:false,width_rank:0,
             });
         }
         for a in memory_forms(0, false) {
-            selectors.push(ModeSelectorDescriptor{
-                owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"direct_register".into(),mode_key:"semantic".into(),
-                operand_plan:format!("{seq}match:_{sep}{},{d};encode:{MEMORY_WORDS}{sep}{literal}0,{d}{shift}4,{literal}{},{}{second}{}",a.matches,a.mode>>3,a.low,a.extension),priority:0,unstable_widen:false,width_rank:0,
+            selectors.push(ModeSelectorDescriptor {
+                owner: owner.clone(),
+                mnemonic: mnemonic.into(),
+                shape_key: "direct_register".into(),
+                mode_key: "semantic".into(),
+                operand_plan: format!(
+                    "{}{MEMORY_WORDS}{sep}{literal}0,{d}{shift}4,{literal}{},{}{second}{}",
+                    a.prefix(),
+                    a.mode >> 3,
+                    a.low,
+                    a.extension
+                ),
+                priority: 0,
+                unstable_widen: false,
+                width_rank: 0,
             });
         }
         if scalar {
@@ -348,7 +381,6 @@ pub(super) fn unary_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor
 pub(super) fn memory_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
-    let seq = MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX;
     let shift = MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX;
     let mask = MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX;
     let b = format!("reg0.class{CURRENT_VECTOR_CLASS}");
@@ -363,7 +395,7 @@ pub(super) fn memory_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescripto
             for a in memory_forms(2, true) {
                 selectors.push(ModeSelectorDescriptor{
                     owner:owner.clone(),mnemonic:mnemonic.into(),shape_key:"register_register_direct".into(),mode_key:"semantic".into(),
-                    operand_plan:format!("{seq}match:_{sep}{},{b},{d};encode:{MEMORY_WORDS}{sep}{b}{shift}4,{d}{shift}4,{literal}{},{},{literal}{opcode},{b}{mask}15,{d}{mask}15{}",a.matches,a.mode>>3,a.low,a.extension),priority:0,unstable_widen:false,width_rank:0,
+                    operand_plan:format!("{}{MEMORY_WORDS}{sep}{b}{shift}4,{d}{shift}4,{literal}{},{},{literal}{opcode},{b}{mask}15,{d}{mask}15{}",a.prefix(),a.mode>>3,a.low,a.extension),priority:0,unstable_widen:false,width_rank:0,
                 });
             }
         }

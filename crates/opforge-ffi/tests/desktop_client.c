@@ -46,6 +46,26 @@ static int check_fixup(const char *source, uint16_t opcode, uint32_t addend) {
     return ok;
 }
 
+static int check_pc_fragment(void) {
+    char text[] = "lea _Table-4(pc),a0";
+    opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, sizeof text - 1);
+    int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
+        && !opforge_asm_report_fragment(r).data
+        && opforge_asm_report_fragment_fixup(r).kind == OPFORGE_FIXUP_NONE;
+    opforge_asm_report_free(r);
+    r = opforge_asm_encode_68080_relaxable_fragment(text, sizeof text - 1);
+    memset(text, 0, sizeof text);
+    opforge_fragment_view view = opforge_asm_report_fragment(r);
+    opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
+    ok = ok && r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
+        && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == 4
+        && view.data && !memcmp(view.data, "\x41\xfa\0\0", 4)
+        && field.kind == OPFORGE_FIXUP_PC16_BE && field.offset == 2
+        && field.addend == 0xfffffffcU && field.symbol && !strcmp(field.symbol, "_Table");
+    opforge_asm_report_free(r);
+    return ok;
+}
+
 static int check_symbolic_fragment(void) {
     const char invalid[] = "move.l #_External+2147483648,d0";
     opforge_asm_report *r = opforge_asm_encode_68080_fragment(invalid, sizeof invalid - 1);
@@ -54,7 +74,8 @@ static int check_symbolic_fragment(void) {
     int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
         && !view.data && !view.len && !field.symbol && field.kind == OPFORGE_FIXUP_NONE;
     opforge_asm_report_free(r);
-    return ok && check_fixup("move.l #_External,d0", 0x203c, 0)
+    return ok && check_pc_fragment()
+        && check_fixup("move.l #_External,d0", 0x203c, 0)
         && check_fixup("move.l #_External+4,d0", 0x203c, 4)
         && check_fixup("move.l #4+_External,d0", 0x203c, 4)
         && check_fixup("move.l #_External-4,d0", 0x203c, 0xfffffffcU)

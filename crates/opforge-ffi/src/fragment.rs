@@ -10,15 +10,17 @@ pub const OPFORGE_FRAGMENT_NEEDS_FIXUP: u32 = 4;
 pub const OPFORGE_FRAGMENT_RELOCATABLE: u32 = 5;
 pub const OPFORGE_FIXUP_NONE: u32 = 0;
 pub const OPFORGE_FIXUP_ABS32_BE: u32 = 1;
+pub const OPFORGE_FIXUP_PC16_BE: u32 = 2;
 
 #[derive(Clone)]
 pub(super) struct CachedFragment {
     bytes: Vec<u8>,
-    fixup: Option<Absolute32Be>,
+    fixup: Option<CachedFixup>,
 }
 
 #[derive(Clone)]
-struct Absolute32Be {
+struct CachedFixup {
+    kind: u32,
     symbol: CString,
     offset: u32,
     addend: u32,
@@ -49,7 +51,17 @@ pub unsafe extern "C" fn opforge_asm_encode_68080_instruction(
     len: usize,
 ) -> *mut OpforgeAsmReport {
     // SAFETY: the caller supplies the input slice for this call.
-    unsafe { encode(source, len, "opforge_asm_encode_68080_instruction", false) }
+    unsafe {
+        encode(
+            source,
+            len,
+            "opforge_asm_encode_68080_instruction",
+            |source| {
+                api::asm::encode_68080_instruction(source)
+                    .map(|bytes| InstructionFragment { bytes, fixup: None })
+            },
+        )
+    }
 }
 
 /// # Safety
@@ -60,14 +72,39 @@ pub unsafe extern "C" fn opforge_asm_encode_68080_fragment(
     len: usize,
 ) -> *mut OpforgeAsmReport {
     // SAFETY: the caller supplies the input slice for this call.
-    unsafe { encode(source, len, "opforge_asm_encode_68080_fragment", true) }
+    unsafe {
+        encode(
+            source,
+            len,
+            "opforge_asm_encode_68080_fragment",
+            api::asm::encode_68080_fragment,
+        )
+    }
+}
+
+/// # Safety
+/// A non-null source must denote len readable bytes for this call.
+#[no_mangle]
+pub unsafe extern "C" fn opforge_asm_encode_68080_relaxable_fragment(
+    source: *const c_char,
+    len: usize,
+) -> *mut OpforgeAsmReport {
+    // SAFETY: the caller supplies the input slice for this call.
+    unsafe {
+        encode(
+            source,
+            len,
+            "opforge_asm_encode_68080_relaxable_fragment",
+            api::asm::encode_68080_relaxable_fragment,
+        )
+    }
 }
 
 unsafe fn encode(
     source: *const c_char,
     len: usize,
     entry: &'static str,
-    allow_fixup: bool,
+    encoder: fn(&str) -> Result<InstructionFragment, api::asm::FragmentError>,
 ) -> *mut OpforgeAsmReport {
     ffi_report_boundary(entry, || {
         ffi_test_maybe_panic(entry);
@@ -81,13 +118,7 @@ unsafe fn encode(
         let Ok(source) = std::str::from_utf8(bytes) else {
             return into_report_handle(invalid_request_asm_report("invalid UTF-8 instruction"));
         };
-        let result = if allow_fixup {
-            api::asm::encode_68080_fragment(source)
-        } else {
-            api::asm::encode_68080_instruction(source)
-                .map(|bytes| InstructionFragment { bytes, fixup: None })
-        };
-        let report = match result {
+        let report = match encoder(source) {
             Ok(InstructionFragment { bytes, fixup }) => {
                 let mut report = OpforgeAsmReport::ok(Vec::new(), 0, 0, 0, 0);
                 let fixup = fixup.map(|field| match field {
@@ -95,10 +126,21 @@ unsafe fn encode(
                         symbol,
                         offset,
                         addend,
-                    } => Absolute32Be {
+                    } => CachedFixup {
+                        kind: OPFORGE_FIXUP_ABS32_BE,
                         symbol: cstring(symbol),
                         offset,
                         addend,
+                    },
+                    FragmentFixup::PcRelative16Be {
+                        symbol,
+                        offset,
+                        addend,
+                    } => CachedFixup {
+                        kind: OPFORGE_FIXUP_PC16_BE,
+                        symbol: cstring(symbol),
+                        offset,
+                        addend: addend as u32,
                     },
                 });
                 report.fragment = Some(Ok(CachedFragment { bytes, fixup }));
@@ -163,7 +205,7 @@ pub extern "C" fn opforge_asm_report_fragment_fixup(
     match &fragment.fixup {
         Some(field) => OpforgeFragmentFixupView {
             symbol: field.symbol.as_ptr(),
-            kind: OPFORGE_FIXUP_ABS32_BE,
+            kind: field.kind,
             offset: field.offset,
             addend: field.addend,
         },
@@ -182,6 +224,10 @@ fn fragment_boundary_catches_panics_without_exposing_bytes() {
         (
             "opforge_asm_encode_68080_fragment",
             opforge_asm_encode_68080_fragment,
+        ),
+        (
+            "opforge_asm_encode_68080_relaxable_fragment",
+            opforge_asm_encode_68080_relaxable_fragment,
         ),
     ] {
         ffi_test_hooks::arm(name);

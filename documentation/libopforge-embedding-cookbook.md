@@ -87,6 +87,10 @@ element's address. Call the [symbolic fragment API](libopforge-c-api.md#symbolic
 and record the absolute 32-bit fixup and its signed addend in the host
 assembler. Leave the placeholder zero until the host applies the fixup.
 
+For `lea _Table+4(pc),a0`, use the [PC-relative template API](libopforge-c-api.md#pc-relative-templates)
+and defer the displacement until section layout is known. A host without
+relaxation must reject a displacement outside the signed 16-bit range.
+
 [Build and run the complete C example](libopforge-c-api.md#build-and-package)
 to create a Hunk object directly from Motorola source. It uses the same
 request as a filesystem build. Include [opforge.h](../crates/opforge-ffi/opforge.h)

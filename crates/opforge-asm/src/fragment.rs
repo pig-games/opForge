@@ -2,7 +2,9 @@
 //! Origin-free encoding of one instruction. No module, directives, I/O or layout.
 
 use super::*;
-use families::m68k::fragment::{external_operand, validate, Rejection};
+use families::m68k::fragment::{
+    external_operand, is_pc_word_template, pc_reference, validate, Rejection,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FragmentRequirement {
@@ -21,7 +23,7 @@ pub struct FragmentError {
 /// Encode a fixed, self-contained 68080 instruction. Success is the complete
 /// unpadded byte sequence and guarantees no unresolved references or fixups.
 pub fn encode_68080_instruction(source: &str) -> Result<Vec<u8>, FragmentError> {
-    encode_fragment(source, false).map(|fragment| fragment.bytes)
+    encode_fragment(source, Mode::Fixed).map(|fragment| fragment.bytes)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,16 +42,37 @@ pub enum FragmentFixup {
         symbol: String,
         addend: u32,
     },
+    /// A d16(PC) template. The host resolves symbol + addend relative to
+    /// the address of the displacement word, checking range or widening
+    /// the instruction before use. The template length is provisional.
+    PcRelative16Be {
+        offset: u32,
+        symbol: String,
+        addend: i32,
+    },
 }
 
 /// Like encode_68080_instruction, but allow one symbolic absolute long
 /// operand in MOVE.L, MOVEA.L or LEA.
 /// A host must apply or record the returned fixup before using the bytes.
 pub fn encode_68080_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
-    encode_fragment(source, true)
+    encode_fragment(source, Mode::Absolute)
 }
 
-fn encode_fragment(source: &str, allow_fixup: bool) -> Result<InstructionFragment, FragmentError> {
+/// Also allow a symbolic PC-relative source in MOVE.L, MOVEA.L and LEA.
+/// The host must provide layout and handle the PC-relative fixup.
+pub fn encode_68080_relaxable_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
+    encode_fragment(source, Mode::Relaxable)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Fixed,
+    Absolute,
+    Relaxable,
+}
+
+fn encode_fragment(source: &str, mode: Mode) -> Result<InstructionFragment, FragmentError> {
     use FragmentRequirement as Need;
     if source.len() > MAX_INSTRUCTION_BYTES {
         return Err(fragment_error(
@@ -93,7 +116,7 @@ fn encode_fragment(source: &str, allow_fixup: bool) -> Result<InstructionFragmen
     );
     line.require_defined_symbols = true;
     line.collect_runtime_traces = false;
-    let result = encode(&mut line, source, allow_fixup);
+    let result = encode(&mut line, source, mode);
     PACKAGE.set(line.opthread_execution_model.take());
     result
 }
@@ -133,7 +156,7 @@ fn fragment_error(
 fn encode(
     line: &mut AsmLine<'_>,
     source: &str,
-    allow_fixup: bool,
+    mode: Mode,
 ) -> Result<InstructionFragment, FragmentError> {
     use FragmentRequirement as Need;
     let error =
@@ -150,18 +173,26 @@ fn encode(
         .as_deref()
         .filter(|_| stmt.label.is_none())
         .ok_or_else(|| error(Need::None, "expected an instruction without a label", None))?;
-    let external = if allow_fixup {
-        external_operand(mnemonic, &stmt.operands).map_err(|span| {
-            error(
-                Need::None,
-                "expected a signed 32-bit relocation addend",
-                Some(span),
-            )
-        })?
+    let bad_addend = |span| {
+        error(
+            Need::None,
+            "expected a signed 32-bit relocation addend",
+            Some(span),
+        )
+    };
+    let pc = if mode == Mode::Relaxable {
+        pc_reference(mnemonic, &stmt.operands).map_err(bad_addend)?
     } else {
         None
     };
-    if let Some(operand) = external {
+    let external = if mode != Mode::Fixed && pc.is_none() {
+        external_operand(mnemonic, &stmt.operands).map_err(bad_addend)?
+    } else {
+        None
+    };
+    let mnemonic = if let Some(target) = &pc {
+        target.mnemonic
+    } else if let Some(operand) = external {
         // Use the same external binding as XREF, so the package and VM
         // supply the bytes, field location and symbol provenance together.
         line.bind_external_symbol(operand.name.to_owned(), operand.name, operand.span)
@@ -172,6 +203,7 @@ fn encode(
                     Some(operand.span),
                 )
             })?;
+        operand.mnemonic
     } else {
         validate(mnemonic, &stmt.operands).map_err(|(reason, span)| match reason {
             Rejection::Symbol => error(
@@ -186,7 +218,8 @@ fn encode(
                 span,
             ),
         })?;
-    }
+        mnemonic
+    };
     let model = line
         .current_runtime_model()
         .ok_or_else(|| error(Need::None, "instruction package unavailable", None))?;
@@ -194,8 +227,9 @@ fn encode(
         .encode_source_instruction_from_exprs_with_effects(
             line.cpu.as_str(),
             None,
-            external.map_or(mnemonic, |operand| operand.mnemonic),
-            &stmt.operands,
+            mnemonic,
+            pc.as_ref()
+                .map_or(stmt.operands.as_slice(), |p| &p.operands),
             line,
         )
         .map_err(|err| match err {
@@ -208,7 +242,7 @@ fn encode(
     if bytes.is_empty() {
         return Err(error(Need::None, "empty instruction", None));
     }
-    // Never return a symbolic placeholder without its matching VM fixup.
+    // Verify that the VM produced the expected field before publishing it.
     let unsupported = || {
         error(
             Need::Fixup,
@@ -218,6 +252,19 @@ fn encode(
     };
     if effects.unrepresented_relocation {
         return Err(unsupported());
+    }
+    if let Some(target) = pc {
+        if !effects.output_fixups.is_empty() || !is_pc_word_template(&bytes) {
+            return Err(unsupported());
+        }
+        return Ok(InstructionFragment {
+            bytes,
+            fixup: Some(FragmentFixup::PcRelative16Be {
+                offset: 2,
+                symbol: target.symbol,
+                addend: target.addend,
+            }),
+        });
     }
     let fixup = match (external, effects.output_fixups.as_slice()) {
         (None, []) => None,

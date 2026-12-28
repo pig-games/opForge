@@ -523,8 +523,9 @@ pub mod lockstep {
 /// host imports for this domain live under `libopforge::asm`.
 pub mod asm {
     pub use ::asm::line::fragment::{
-        encode_68080_fragment, encode_68080_instruction, FragmentError, FragmentFixup,
-        FragmentRequirement, InstructionFragment, MAX_INSTRUCTION_BYTES,
+        encode_68080_fragment, encode_68080_instruction, encode_68080_relaxable_fragment,
+        FragmentError, FragmentFixup, FragmentRequirement, InstructionFragment,
+        MAX_INSTRUCTION_BYTES,
     };
 
     /// ```

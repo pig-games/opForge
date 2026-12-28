@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Closed, fixed-size subset for single-instruction embedding.
+//! Closed subset for single-instruction embedding.
 //! The package still decides operand legality, sizes and encoding.
 
 use super::{parse_mnemonic, MnemonicKind as Kind};
@@ -50,6 +50,54 @@ pub struct ExternalOperand<'a> {
     pub name: &'a str,
     pub span: Span,
     pub addend: i32,
+}
+
+pub struct PcReference {
+    pub operands: [Expr; 2],
+    pub mnemonic: &'static str,
+    pub symbol: String,
+    pub addend: i32,
+}
+
+/// Separate a symbolic target from a d16(PC) source. A literal displacement
+/// is already relative, so encoding zero needs neither a symbol nor an origin.
+pub fn pc_reference(mnemonic: &str, operands: &[Expr]) -> Result<Option<PcReference>, Span> {
+    let [Expr::Indirect(inner, span), dst] = operands else {
+        return Ok(None);
+    };
+    let Expr::Tuple(items, tuple_span) = inner.as_ref() else {
+        return Ok(None);
+    };
+    let [target, Expr::Register(base, _) | Expr::Identifier(base, _)] = items.as_slice() else {
+        return Ok(None);
+    };
+    if !base.eq_ignore_ascii_case("pc") {
+        return Ok(None);
+    }
+    let mnemonic = match mnemonic.to_ascii_uppercase().as_str() {
+        "MOVE.L" if register(dst, b'D') => "MOVE.L",
+        "MOVE.L" | "MOVEA.L" if register(dst, b'A') => "MOVEA.L",
+        "LEA" | "LEA.L" if register(dst, b'A') => "LEA",
+        _ => return Ok(None),
+    };
+    let Some(operand) = external_expression(mnemonic, target)? else {
+        return Ok(None);
+    };
+    let tuple = Expr::Tuple(
+        vec![Expr::Number("0".into(), operand.span), items[1].clone()],
+        *tuple_span,
+    );
+    Ok(Some(PcReference {
+        operands: [Expr::Indirect(Box::new(tuple), *span), dst.clone()],
+        mnemonic,
+        symbol: operand.name.to_owned(),
+        addend: operand.addend,
+    }))
+}
+
+/// These forms have one opcode word with mode 7.2 and one displacement word.
+pub fn is_pc_word_template(bytes: &[u8]) -> bool {
+    matches!(bytes, [_, mode, 0, 0] if mode & 0x3f == 0x3a)
 }
 
 /// Select only forms with one absolute long extension. Resolve the MOVE

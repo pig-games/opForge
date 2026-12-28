@@ -157,6 +157,37 @@ binutils checkout for the C and assembly probes. Other field kinds require
 their own validation. Larger blocks also need a compiler length contract,
 clobber rules and relaxation tests.
 
+### PC-relative templates
+
+Hosts that own layout can call `opforge_asm_encode_68080_relaxable_fragment`
+or Rust's `libopforge::asm::encode_68080_relaxable_fragment`. These also
+accept the fixed and ABS32 forms above. The existing instruction and
+absolute fragment calls continue to reject PC-relative operands.
+
+Use `lea X(pc),An` for the address, `move.l X(pc),Dn` for data or
+`movea.l X(pc),An` for a stored pointer. The aliases and single signed
+byte addend rules above apply. A PC-relative result is `RELOCATABLE`
+with `OPFORGE_FIXUP_PC16_BE` (Rust `FragmentFixup::PcRelative16Be`).
+For example, `lea _Table+4(pc),a0` yields `41 FA 00 00`, symbol `_Table`,
+offset 2 and addend 4. Copy the template and symbol before freeing the
+report. The four-byte length is provisional.
+
+1. Keep the signed addend separate. In C the field contains its 32-bit
+   two's-complement representation.
+2. Compute `symbol_address + signed_addend - (instruction_address + 2)`
+   using wide arithmetic after layout. The PC base is the address of the
+   extension word.
+3. If the result fits −32768 through 32767, write the signed big-endian
+   word at offset 2. Otherwise reject the instruction or widen it and
+   repeat layout. Never truncate a displacement.
+
+The family validates the symbolic source and asks the existing package
+encoder for the literal zero-displacement form. The host resolves the
+symbol. Apollo GAS accepts only targets defined in the same section and
+can widen the template to eight bytes. The long displacement starts at
+offset 4 and still uses PC base 2. Branches, indexed forms and forced
+widths remain outside this interface.
+
 ### Apollo A6000 hardware check
 
 On 2026-12-27, six C probes built with Apollo GCC 6.5.0b, opForge-backed
@@ -205,6 +236,17 @@ FS-UAE used the 68080 probe object with a 68040 caller and link.
 The physical A6000 ran fully 68080 builds. See “Symbolic memory results”
 in the companion `gas/README.opforge` for the AmigaCtl job IDs.
 
+### PC-relative verification
+
+On 2026-12-29 the Apollo GCC C probes in the companion binutils
+`gas/testsuite/gas/m68k/opforge/pcrel.c` and `pcrel-main.c` passed at
+`-O0` and `-O2`. GAS selected both four-byte and eight-byte instructions.
+Debug objects and executables matched ordinary Apollo GAS byte for byte.
+The 68080 probe ran in FS-UAE with a 68040 caller and link, and on the
+physical A6000 with a 68080 caller and link. All four runs returned zero
+and wrote `11 22 33 44 55 66 77 88`. See “PC-relative results” in
+`gas/README.opforge` for the AmigaCtl job IDs.
+
 ## Feature-parity checklist
 
 The baseline is the public [Rust facade](../crates/opforge-lib/src/lib.rs)
@@ -215,7 +257,7 @@ while Rust retains ownership of assembler semantics.
 
 | Host operation | Baseline C | Desktop C v1 |
 |---|---|---|
-| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including one ABS32 operand in MOVE.L, MOVEA.L or LEA |
+| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including ABS32 and opt-in PC-relative templates for MOVE.L, MOVEA.L or LEA |
 | One-shot assembly, checks, reusable sessions | Full | Full, one grouped request |
 | CPU, package path, VM/Rust/lockstep, iteration and macro limits, debug and tabs | Full | Full |
 | Defines, include/module roots, output base | Full | Full |

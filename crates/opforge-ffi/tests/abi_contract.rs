@@ -305,6 +305,7 @@ fn exported_header_matches_rust_abi_contract() {
         OPFORGE_FRAGMENT_RELOCATABLE,
         OPFORGE_FIXUP_NONE,
         OPFORGE_FIXUP_ABS32_BE,
+        OPFORGE_FIXUP_PC16_BE,
         OPFORGE_SYNTAX_OPFORGE,
         OPFORGE_SYNTAX_MOT,
         OPFORGE_SOURCE_READ,

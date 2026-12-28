@@ -145,6 +145,58 @@ fn symbolic_memory_and_address_registers_have_one_absolute_long_field() {
 }
 
 #[test]
+fn pc_relative_templates_require_an_opt_in_host_and_preserve_signed_addends() {
+    use libopforge::asm::{encode_68080_fragment, encode_68080_relaxable_fragment, FragmentFixup};
+    for (source, opcode, addend) in [
+        ("lea _Table(pc),a0", [0x41, 0xfa], 0),
+        ("move.l _Table+4(pc),d7", [0x2e, 0x3a], 4),
+        ("movea.l _Table-4(PC),a1", [0x22, 0x7a], -4),
+        ("move.l 4+_Table(pc),a2", [0x24, 0x7a], 4),
+        ("lea.l -4+_Table(pc),a3", [0x47, 0xfa], -4),
+        ("lea _Table+2147483647(pc),a0", [0x41, 0xfa], i32::MAX),
+        ("lea _Table-2147483648(pc),a0", [0x41, 0xfa], i32::MIN),
+    ] {
+        assert!(encode_68080_instruction(source).is_err());
+        assert!(encode_68080_fragment(source).is_err());
+        let fragment =
+            encode_68080_relaxable_fragment(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        assert_eq!(fragment.bytes, [opcode[0], opcode[1], 0, 0]);
+        assert_eq!(
+            fragment.fixup,
+            Some(FragmentFixup::PcRelative16Be {
+                offset: 2,
+                symbol: "_Table".into(),
+                addend,
+            })
+        );
+    }
+    for source in [
+        "lea 4(pc),a0",
+        "lea _x.w(pc),a0",
+        "lea _x(pc,d0),a0",
+        "move.l d0,_x(pc)",
+        "move.l #_x(pc),d0",
+        "lea _x(a0),a0",
+        "move.w _x(pc),d0",
+        "bra _x",
+        "lea _x+_y(pc),a0",
+        "lea _x+2147483648(pc),a0",
+        "lea _x-2147483649(pc),a0",
+        "lea _x(pc),d0",
+        "lea d0(pc),a0",
+        "move.l (pc),d0",
+    ] {
+        assert!(encode_68080_relaxable_fragment(source).is_err(), "{source}");
+    }
+    for source in ["nop", "move.l #_Table,d1"] {
+        assert_eq!(
+            encode_68080_relaxable_fragment(source).unwrap(),
+            encode_68080_fragment(source).unwrap()
+        );
+    }
+}
+
+#[test]
 fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
     use libopforge::asm::encode_68080_fragment;
     for source in [

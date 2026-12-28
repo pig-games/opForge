@@ -344,13 +344,19 @@ typedef struct opforge_fragment_view {
  * On success inspect the fragment state before using its bytes. */
 opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t len);
 
+/* Same input and lifetime rules as above. Also accepts LEA X(PC),An,
+ * MOVE.L X(PC),Dn and MOVEA.L X(PC),An (including the aliases above).
+ * A PC16_BE result is a four-byte template. Its final size depends on
+ * host layout. Use only if the host can validate or widen the operand. */
+opforge_asm_report *opforge_asm_encode_68080_relaxable_fragment(const char *source, size_t len);
+
 /* COMPLETE supplies exactly len final bytes. RELOCATABLE supplies len
  * unpadded bytes with one placeholder that the host MUST fix up. Both
  * are borrowed until report destruction. Other states return NULL and
  * zero bytes. NULL and non-fragment reports yield INVALID. */
 opforge_fragment_view opforge_asm_report_fragment(const opforge_asm_report *report);
 
-enum { OPFORGE_FIXUP_NONE = 0, OPFORGE_FIXUP_ABS32_BE = 1 };
+enum { OPFORGE_FIXUP_NONE = 0, OPFORGE_FIXUP_ABS32_BE = 1, OPFORGE_FIXUP_PC16_BE = 2 };
 typedef struct opforge_fragment_fixup_view {
     const char *symbol;
     uint32_t kind;
@@ -358,9 +364,13 @@ typedef struct opforge_fragment_fixup_view {
     uint32_t addend;
 } opforge_fragment_fixup_view;
 
-/* RELOCATABLE has exactly one ABS32_BE field. Replace four zero bytes at
+/* RELOCATABLE has exactly one field. For ABS32_BE replace four zero bytes at
  * the instruction-relative byte offset with the absolute symbol address
- * plus addend modulo 2^32, big endian, with no PC adjustment. The addend
+ * plus addend modulo 2^32, big endian, with no PC adjustment.
+ * For PC16_BE the two zero bytes at offset 2 represent a signed big-endian
+ * displacement from the address of that word (instruction start + 2).
+ * Compute symbol + signed addend - PC after layout. If outside [-32768,
+ * 32767], relax and recheck layout or reject. Never truncate. The addend
  * contains the two's-complement bits of the offset (-4 is 0xfffffffc).
  * A host recording a relocation passes this offset exactly once. The
  * case-sensitive ASCII symbol is NUL-terminated and borrowed until report

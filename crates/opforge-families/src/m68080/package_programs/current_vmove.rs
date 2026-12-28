@@ -94,7 +94,15 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         let (matches, bank, low, mode) = operand(0, "register", 0, "");
         ("register", matches, bank, low, mode, String::new())
     }];
-    for memory in super::current_vector::vector_memory_forms(0, false) {
+    // The simple memory source forms differ only by address-bank bit.
+    // Share their selector rows just like destination memory operands.
+    for (shape, mode, prefix) in modes.into_iter().skip(1) {
+        let (matches, bank, low, mode) = operand(0, shape, mode, prefix);
+        sources.push((shape, matches, bank, low, mode, String::new()));
+    }
+    for memory in super::current_vector::vector_memory_forms(0, false)
+        .filter(|form| !matches!(form.mode, 0x10 | 0x18 | 0x20))
+    {
         sources.push((
             "direct",
             memory.matches,
@@ -126,7 +134,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                         if form.counted { "_register" } else { "" }
                     );
                     let second = if form.counted { COUNTED } else { FIXED };
-                    let prefix = if dst_shape == "direct" {
+                    let prefix = if dst_shape == "direct" || src.contains(".classes1+11") {
                         format!("{seq}match:_{sep}{src},{dst_match}{count};encode:")
                     } else if extension.is_empty() {
                         MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX.to_string()

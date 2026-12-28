@@ -52,6 +52,28 @@ start:
         BNE failed
         CMPI.L #$54442d18,(A0)+
         BNE failed
+        ; Round toward zero, independent positive and negative fractional
+        ; inputs. 2^31 requires unsigned long rather than signed saturation.
+        LEA round_inputs,A0
+        FLOAD.D (A0)+,FP18
+        FSTORERZ.L FP18,D1
+        CMPI.L #3,D1
+        BNE failed
+        FLOAD.D (A0)+,FP18
+        FSTORERZ.L FP18,D1
+        CMPI.L #-3,D1
+        BNE failed
+        FLOAD.D (A0),FP20
+        LEA round_result,A1
+        FSTOREURZ.L FP20,(A1)+
+        LEA round_guard,A0
+        CMPA.L A0,A1
+        BNE failed
+        LEA round_result,A0
+        CMPI.L #$80000000,(A0)+
+        BNE failed
+        CMPI.L #$d0c0b0a0,(A0)
+        BNE failed
         MOVEQ #0,D2
         LEA pass_msg,A2
         BRA report
@@ -97,6 +119,12 @@ result:
 result_low:
         .long 0,0
         .long $c0decafe
+round_inputs:
+        .long $400f3333,$33333333,$c00f3333,$33333333,$41e00000,0
+round_result:
+        .long 0
+round_guard:
+        .long $d0c0b0a0
         .endsection
         .place code in ram
         .output "build/fp_transfer_roundtrip.hunk", format=hunk, sections=code

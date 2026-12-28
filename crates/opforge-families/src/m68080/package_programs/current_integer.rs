@@ -5,6 +5,7 @@ use super::*;
 const TRANSFER: &str = "enc.m68080.current-scalar-transfer";
 
 const LONG_PAIR: &str = "enc.m68080.current-long-pair";
+const MOVEC_BANKED: &str = "enc.m68080.movec-banked";
 
 pub(super) fn programs(
     owner: &ScopedOwner,
@@ -16,7 +17,7 @@ pub(super) fn programs(
         min: 0,
         max: (1 << bits) - 1,
     };
-    [(TRANSFER, false), (LONG_PAIR, true)]
+    let mut programs = [(TRANSFER, false), (LONG_PAIR, true)]
         .into_iter()
         .map(|(id, pair)| {
             let mut fields = vec![field(3, 12, 3), field(4, 6, 2), field(5, 8, 2)];
@@ -43,16 +44,58 @@ pub(super) fn programs(
                 ])?,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, OpcpuCodecError>>()?;
+    programs.push(SemanticProgramDescriptor {
+        owner: owner.clone(),
+        id: MOVEC_BANKED.into(),
+        kind: SemanticProgramKind::Encoding,
+        program: compile_encoding_program(&[
+            EncodingStep::Scalar {
+                input: 0,
+                width: 2,
+                endian: EncodingEndian::Big,
+                min: 0x4e7a,
+                max: 0x4e7b,
+            },
+            EncodingStep::InputFields {
+                base_input: 1,
+                width: 2,
+                endian: EncodingEndian::Big,
+                fields: vec![field(2, 15, 1), field(3, 12, 3), field(4, 8, 2)],
+            },
+        ])?,
+    });
+    Ok(programs)
 }
 
 pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
+    let named = package::MODE_SELECTOR_PLAN_NAMED_REGISTER_PREFIX;
     let seq = MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX;
     let shift = MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX;
     let mask = MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX;
     let mut selectors = Vec::new();
+    // Current MOVEC: LL extends the three-bit general register number;
+    // all permitted CR identifiers use zero in bits 10:8.
+    for (control_slot, general_slot, opcode) in [(0, 1, 0x4e7a), (1, 0, 0x4e7b)] {
+        for (general_class, address) in [(11, 1), (12, 0)] {
+            let general = format!("reg{general_slot}.class{general_class}");
+            selectors.push(ModeSelectorDescriptor {
+                owner: owner.clone(), mnemonic: "MOVEC".into(), shape_key: "register_register".into(), mode_key: "semantic".into(),
+                operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{}{sep}{named}{control_slot}=CAAR,{general}", crate::families::m68k::package_programs::DIAG_MOVEC_CAAR_M68040),
+                priority: 1400, unstable_widen: false, width_rank: 0,
+            });
+            for control_class in [7, super::current_mac::ACC_CLASS] {
+                let control = format!("reg{control_slot}.class{control_class}");
+                selectors.push(ModeSelectorDescriptor {
+                    owner: owner.clone(), mnemonic: "MOVEC".into(), shape_key: "register_register".into(), mode_key: "semantic".into(),
+                    operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{MOVEC_BANKED}{sep}{literal}{opcode},{control},{literal}{address},{general}{mask}7,{general}{shift}3"),
+                    priority: 0, unstable_widen: false, width_rank: 0,
+                });
+            }
+        }
+    }
     for (mnemonic, width, opcode, store_supported, memory_only) in [
         ("MOVEX.W", 1, 0x10, true, false),
         ("MOVEX.L", 2, 0x10, true, false),

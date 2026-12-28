@@ -2210,12 +2210,12 @@ fn native_m68080_tex_expression_paths_fs_uae() {
         (
             "tex",
             "TEX (A0,A2,A1*D3),D4",
-            Some(&[0xfe, 0x28, 0x34, 0x3e, 0x10, 0x02]),
+            Some(&[0xfe, 0x30, 0x34, 0x3e, 0x90, 0x0a]),
         ),
         (
             "rex",
             "REX D4,(A0,A2,A1*D3)",
-            Some(&[0xfe, 0x28, 0x34, 0x3f, 0x10, 0x02]),
+            Some(&[0xfe, 0x30, 0x34, 0x3f, 0x90, 0x0a]),
         ),
         ("retired-tex8", "TEX8.512 (A0,(A1,A2)),D0", None),
         ("retired-tex16", "TEX16.256 (A0,(A1,A2)),D1", None),

@@ -14,11 +14,12 @@ const MOVE2_EXTENSION_OPCODE: u16 = 0x0400;
 const MOVE2_STORE_BIT: u16 = 1 << 11;
 const MOVEH_EXTENSION_OPCODE: u16 = 0x0013;
 
-// Current variable-stride texture transfers; unused bits are zero.
-const TEXTURE_OPCODE_WORD: u16 = 0xfe28;
+// Current variable-stride texture transfers: real CoreTester hardware
+// verifies mode 110 and the two address-coordinate selector bits.
+const TEXTURE_OPCODE_WORD: u16 = 0xfe30;
 const TEXTURE_LOAD_OPCODE: u16 = 0x003e;
 const TEXTURE_STORE_OPCODE: u16 = 0x003f;
-const TEXTURE_COORDINATE_WORD: u16 = 0;
+const TEXTURE_COORDINATE_WORD: u16 = 0x8008;
 
 // Current 128-bit vector register file (separate from scalar and FPU registers).
 pub(crate) const CURRENT_VECTOR_CLASS: u16 = 9;

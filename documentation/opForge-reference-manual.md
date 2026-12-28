@@ -4227,10 +4227,10 @@ memory operands.
 
 For the current 68080 decoder, `TEX (An,Ax,Ay*Dm),Dn`
 loads a texture byte and `REX Dn,(An,Ax,Ay*Dm)` stores one. `Dm` supplies
-the stride. Use A registers for the base and coordinates and D registers
-for the stride and data. For example, `TEX (A0,A2,A1*D3),D4` emits
-`FE 28 34 3E 10 02` and `REX D4,(A0,A2,A1*D3)` emits
-`FE 28 34 3F 10 02`. Coordinates are 16.16 fixed-point address registers;
+the stride. Use A0–A15 for the base, A0–A7 for the coordinates,
+and D0–D31 for the stride and data. For example, `TEX (A0,A2,A1*D3),D4` emits
+`FE 30 34 3E 90 0A` and `REX D4,(A0,A2,A1*D3)` emits
+`FE 30 34 3F 90 0A`. Coordinates are 16.16 fixed-point address registers;
 only their integer parts are used.
 
 The 68080 long-counter branches `DBcc.L` and
@@ -4300,8 +4300,9 @@ bytes. Current scalar EA encoding accepts ordinary address modes and
 D0–D7 for `.L` or `.S`. Upper address registers A8–A15 (B0–B7)
 are supported for indirect, postincrement, predecrement and signed
 16-bit displacement memory operands; multiple-register transfers
-accept upper indirect and update modes. Round-zero store modes and extended data-register EA operands are not
-accepted. Ordinary displacement, scaled brief indexed, and non-indirect
+accept upper indirect and update modes. Use `FSTORERZ.L` for signed and `FSTOREURZ.L` for unsigned
+long conversion rounded toward zero. Extended data-register EA operands
+are not accepted. Ordinary displacement, scaled brief indexed, and non-indirect
 full-extension indexed address forms are supported for scalar memory operands.
 
 Use `FMOVE.L` with `FPCR`, `FPSR` or `FPIAR` for control-register
@@ -4317,7 +4318,8 @@ expressions converted to the specified IEEE-754 format; for example,
 `FMUL.S #2,FP1,FP2` emits `FC 3C 12 2B 40 00 00 00`. **AmigaOS** uses
 signed 32-bit integer expressions for this conversion.
 
-The MOVEC counters `BPC`, `BPW`, `DCH`, `DCM`, `STR`, `STC`, `STB`,
+`MOVEC` accepts D0–D31 and A0–A15 (including the B0–B7 aliases)
+for its general register operand. The MOVEC counters `BPC`, `BPW`, `DCH`, `DCM`, `STR`, `STC`, `STB`,
 and `MWR` are absent on some recent cores. `IEP3` and its historical
 alias `STH` use register code `$00C`. Use the current target forms above for FPU transfers.
 

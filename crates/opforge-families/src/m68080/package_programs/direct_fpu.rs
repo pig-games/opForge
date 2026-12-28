@@ -305,14 +305,22 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
     let item = MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR;
     let mut selectors = Vec::new();
-    let specs = [("FLOAD", 1, None), ("FSTORE", 2, None)].into_iter().chain(
+    let specs = [
+        ("FLOAD", 1, None),
+        ("FSTORE", 2, None),
+        ("FSTORERZ", 2, None),
+        ("FSTOREURZ", 2, None),
+    ]
+    .into_iter()
+    .chain(
         crate::m68080::CURRENT_FPU_UNARY_SUBOPS
             .iter()
             .map(|&(name, subop)| (name, 0x0d, Some(subop))),
     );
     for (base, opcode, subop) in specs {
         let unary = subop.is_some();
-        let store = base == "FSTORE";
+        let store = matches!(base, "FSTORE" | "FSTORERZ" | "FSTOREURZ");
+        let rounded = matches!(base, "FSTORERZ" | "FSTOREURZ");
         let test = base == "FTST";
         let (ea, fp, direct) = if store {
             (1, 0, "register_direct")
@@ -377,8 +385,15 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                 }
             }
             for &(suffix, size) in DIRECT_FPU_SIZES {
+                if rounded && suffix != "L" {
+                    continue;
+                }
                 let mnemonic = format!("{base}.{suffix}");
-                let second = (size << 5) | opcode;
+                let second = match base {
+                    "FSTORERZ" => 0x80 | opcode,
+                    "FSTOREURZ" => 0xe0 | opcode,
+                    _ => (size << 5) | opcode,
+                };
                 let mut add = |shape: &str,
                                matches: &str,
                                mode: u16,

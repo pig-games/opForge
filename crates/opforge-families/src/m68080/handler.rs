@@ -762,9 +762,17 @@ impl M68080CpuHandler {
         let (base, suffix) = upper.rsplit_once('.').unwrap_or((&upper, ""));
         let store = match base {
             "FLOAD" => false,
-            "FSTORE" => true,
+            "FSTORE" | "FSTORERZ" | "FSTOREURZ" => true,
             _ => return None,
         };
+        let round = match base {
+            "FSTORERZ" => Some(0x80),
+            "FSTOREURZ" => Some(0xe0),
+            _ => None,
+        };
+        if round.is_some() && suffix != "L" {
+            return Some(EncodeResult::error("round-zero FSTORE requires .L"));
+        }
         let Some(&(_, size)) = DIRECT_FPU_SIZES.iter().find(|&&(name, _)| name == suffix) else {
             return Some(EncodeResult::error("FLOAD/FSTORE require .L, .S, or .D"));
         };
@@ -784,7 +792,7 @@ impl M68080CpuHandler {
             Err(err) => return Some(err),
         };
         let mut bytes = Vec::new();
-        let word = ((code & 15) << 12) | (size << 5) | if store { 2 } else { 1 };
+        let word = ((code & 15) << 12) | round.unwrap_or(size << 5) | if store { 2 } else { 1 };
         Self::emit_apollo_two_word_instruction(
             &mut bytes,
             6,
@@ -1399,9 +1407,18 @@ impl M68080CpuHandler {
             }
         };
 
-        let Some((ad_bit, register_bits)) =
-            M68KFamilyHandler::general_register_descriptor(general_operand)
-        else {
+        let fields = match general_operand {
+            Operand::DataRegister { register, .. } => {
+                Self::banked_data_register_descriptor(register)
+                    .map(|(bank, low)| (0_u16, bank, low))
+            }
+            Operand::AddressRegister { register, .. } => {
+                Self::ammx_address_register_number(register)
+                    .map(|(bank, low)| (1_u16, bank, u16::from(low)))
+            }
+            _ => None,
+        };
+        let Some((ad_bit, bank, register_bits)) = fields else {
             return EncodeResult::error_with_span(
                 "MOVEC general register operand must be a data or address register",
                 general_operand.span(),
@@ -1428,7 +1445,7 @@ impl M68080CpuHandler {
         M68KFamilyHandler::emit_word(&mut bytes, 0x4E7A | dr_bit);
         M68KFamilyHandler::emit_word(
             &mut bytes,
-            (ad_bit << 15) | (register_bits << 12) | control_bits,
+            (ad_bit << 15) | (register_bits << 12) | (bank << 8) | control_bits,
         );
         EncodeResult::ok(bytes)
     }
@@ -2116,7 +2133,11 @@ impl M68080CpuHandler {
         let mut bytes = Vec::new();
         Self::emit_word(
             &mut bytes,
-            TEXTURE_OPCODE_WORD | ((stride >> 4) << 7) | ((data >> 4) << 6) | base,
+            TEXTURE_OPCODE_WORD
+                | ((base >> 3) << 8)
+                | ((stride >> 4) << 7)
+                | ((data >> 4) << 6)
+                | (base & 7),
         );
         Self::emit_word(
             &mut bytes,
@@ -2153,11 +2174,15 @@ impl M68080CpuHandler {
             return Err(invalid_shape());
         };
         Ok([
-            Self::plain_address_register_number_expr(
-                base,
-                "Texture base must be A0-A7 or SP",
-                *span,
-            )?,
+            match base {
+                Expr::Register(name, _) | Expr::Identifier(name, _) => {
+                    let Some((bank, low)) = Self::ammx_address_register_number(name) else {
+                        return Err(invalid_shape());
+                    };
+                    (bank * 8 + u16::from(low)) as u8
+                }
+                _ => return Err(invalid_shape()),
+            },
             Self::plain_address_register_number_expr(
                 x,
                 "Texture X coordinate must be A0-A7 or SP",

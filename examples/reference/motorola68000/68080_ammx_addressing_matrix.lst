@@ -1,4 +1,4 @@
-opForge Assembler v0.9.7
+opForge Assembler v1.0.0-beta.1
 ADDR    BYTES                    LINE  SOURCE
 ------  -----------------------  ----  ------
 ----                                1  ; Motorola 68080 full supported AMMX matrix for the current opForge slice
@@ -36,16 +36,16 @@ ADDR    BYTES                    LINE  SOURCE
 1060    FE 52 10 31                33          VLSL1 (A2),V16
 1064    FE 52 31 04                34          STOREMASK V3,D17,(A2)
 1068    FE 9A F1 05                35          VSTOREM V31,#1,(A2)+
-106C    FE 28 34 3E 10 02          36          TEX (A0,A2,A1*D3),D4
-1072    FE 28 34 3F 10 02          37          REX D4,(A0,A2,A1*D3)
-1078    FE 2F 21 3E 60 05          38          TEX (A7,A5,A6*D2),D1
-107E    FE 2A 67 3F 30 00          39          REX D7,(A2,A0,A3*D6)
+106C    FE 30 34 3E 90 0A          36          TEX (A0,A2,A1*D3),D4
+1072    FE 30 34 3F 90 0A          37          REX D4,(A0,A2,A1*D3)
+1078    FE 37 21 3E E0 0D          38          TEX (A7,A5,A6*D2),D1
+107E    FE 32 67 3F B0 08          39          REX D7,(A2,A0,A3*D6)
 1084    F6 19 00 00 20 00          40          MOVE16 ($2000).L,(A1)
 108A    0E D0 54 11                41          VMOVE16 (A0),(A1)
 108E    0E D2 C4 13                42          VMOVE16.BM (A2),(A3)
 1092    0E D4 D4 15                43          VMOVE16.WM (A4),(A5)
-1096    04 D6 1C 17                44          VMOVE16C (A6),(A7),D3
-109A    0C D1 3C 10                45          VMOVE16C.WM (A1),(A0),D7
+1096    04 D6 34 17                44          VMOVE16C (A6),(A7),D3
+109A    0C D1 74 10                45          VMOVE16C.WM (A1),(A0),D7
 ----                               46
 ----                               47          .end
 
@@ -69,7 +69,7 @@ ADDR    BYTES
 1030    FE 0C DE 17 FF 8F 08 0D FE 00 12 0E FF 8F 08 0F
 1040    FE D2 1E 22 FF 0F 20 23 FE 00 24 24 FF 40 1E 20
 1050    FE 00 12 21 FE DA 0F 06 FE A0 F0 07 FF 0F 12 30
-1060    FE 52 10 31 FE 52 31 04 FE 9A F1 05 FE 28 34 3E
-1070    10 02 FE 28 34 3F 10 02 FE 2F 21 3E 60 05 FE 2A
-1080    67 3F 30 00 F6 19 00 00 20 00 0E D0 54 11 0E D2
-1090    C4 13 0E D4 D4 15 04 D6 1C 17 0C D1 3C 10
+1060    FE 52 10 31 FE 52 31 04 FE 9A F1 05 FE 30 34 3E
+1070    90 0A FE 30 34 3F 90 0A FE 37 21 3E E0 0D FE 32
+1080    67 3F B0 08 F6 19 00 00 20 00 0E D0 54 11 0E D2
+1090    C4 13 0E D4 D4 15 04 D6 34 17 0C D1 74 10

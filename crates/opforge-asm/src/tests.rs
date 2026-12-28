@@ -4402,8 +4402,8 @@ fn m68080_prm_texture_transfers_and_moveh_store() {
     assert_eq!(
         bytes,
         [
-            0xFE, 0x28, 0x34, 0x3E, 0x10, 0x02, 0xFE, 0x28, 0x34, 0x3F, 0x10, 0x02, 0xFE, 0x2F,
-            0x21, 0x3E, 0x60, 0x05, 0xFE, 0x2A, 0x67, 0x3F, 0x30, 0x00, 0x0E, 0x59, 0x38, 0x13,
+            0xFE, 0x30, 0x34, 0x3E, 0x90, 0x0A, 0xFE, 0x30, 0x34, 0x3F, 0x90, 0x0A, 0xFE, 0x37,
+            0x21, 0x3E, 0xE0, 0x0D, 0xFE, 0x32, 0x67, 0x3F, 0xB0, 0x08, 0x0E, 0x59, 0x38, 0x13,
             0x0E, 0x64, 0x38, 0x13,
         ]
     );
@@ -4412,7 +4412,6 @@ fn m68080_prm_texture_transfers_and_moveh_store() {
         "    TEX (A0,A2,A1+D3),D4",
         "    TEX (A0,A2,A1*D3,A3),D4",
         "    REX D4,(A0,A2,A1/D3)",
-        "    REX D4,(B0,A2,A1*D3)",
         "    MOVEH D3,D1",
     ] {
         let (status, message) = assemble_line_status(m68080_cpu_id, line);
@@ -5155,19 +5154,31 @@ fn m68080_current_banked_move2_and_texture_words() {
         ("    MOVE2.L (A1),.pair(D31,A7)", &[0x0e, 0x91, 0x74, 0xcf]),
         (
             "    TEX (A2,A3,A4*D18),D19",
-            &[0xfe, 0xea, 0x23, 0x3e, 0x40, 0x03],
+            &[0xfe, 0xf2, 0x23, 0x3e, 0xc0, 0x0b],
+        ),
+        (
+            "    TEX (A8,A1,A2*D20),D25",
+            &[0xff, 0xf0, 0x49, 0x3e, 0xa0, 0x09],
+        ),
+        (
+            "    REX D25,(A9,A3,A4*D21)",
+            &[0xff, 0xf1, 0x59, 0x3f, 0xc0, 0x0b],
+        ),
+        (
+            "    REX D4,(B0,A2,A1*D3)",
+            &[0xff, 0x30, 0x34, 0x3f, 0x90, 0x0a],
         ),
         (
             "    REX D19,(A2,A3,A4*D18)",
-            &[0xfe, 0xea, 0x23, 0x3f, 0x40, 0x03],
+            &[0xfe, 0xf2, 0x23, 0x3f, 0xc0, 0x0b],
         ),
         (
             "    TEX (A0,A1,A2*D8),D15",
-            &[0xfe, 0x28, 0x8f, 0x3e, 0x20, 0x01],
+            &[0xfe, 0x30, 0x8f, 0x3e, 0xa0, 0x09],
         ),
         (
             "    REX D31,(A7,A0,A1*D0)",
-            &[0xfe, 0x6f, 0x0f, 0x3f, 0x10, 0x00],
+            &[0xfe, 0x77, 0x0f, 0x3f, 0x90, 0x08],
         ),
     ];
     for lockstep in [false, true] {
@@ -5184,6 +5195,8 @@ fn m68080_current_banked_move2_and_texture_words() {
         for line in [
             "    MOVE2.L (A2)+,.pair(V17,D27)",
             "    TEX (A0,A1,A2*V8),D15",
+            "    TEX (A8,A9,A2*D20),D25",
+            "    REX D25,(A9,A3,A12*D21)",
             "    REX V31,(A7,A0,A1*D0)",
         ] {
             let (entries, diagnostics) =
@@ -5710,6 +5723,44 @@ fn m68080_current_vector_pair_mask_splat_words() {
 }
 
 #[test]
+fn m68080_current_movec_banked_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MOVEC IEP2,D18", &[0x4e, 0x7a, 0x2a, 0x0b]),
+        ("    MOVEC CCC,A14", &[0x4e, 0x7a, 0xe9, 0x09]),
+        ("    MOVEC IEP3,D31", &[0x4e, 0x7a, 0x73, 0x0c]),
+        ("    MOVEC ACC0,D8", &[0x4e, 0x7a, 0x09, 0x1c]),
+        ("    MOVEC ACC1,D24", &[0x4e, 0x7a, 0x0b, 0x1d]),
+        ("    MOVEC D9,ACC0", &[0x4e, 0x7b, 0x19, 0x1c]),
+        ("    MOVEC D25,ACC1", &[0x4e, 0x7b, 0x1b, 0x1d]),
+        ("    MOVEC A15,VBR", &[0x4e, 0x7b, 0xf9, 0x01]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MOVEC CAAR,D18",
+            "    MOVEC A9,CAAR",
+            "    MOVEC VBR,V8",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn m68080_current_vmove_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    VMOVE16 (A0)+,(A1)+", &[0x0e, 0xd8, 0x54, 0x19]),
@@ -5991,6 +6042,10 @@ fn m68080_current_fload_fstore_words() {
         ("    FLOAD.D (A2)+,FP18", &[0xfc, 0x9a, 0x20, 0x41]),
         ("    FSTORE.D FP20,(A2)", &[0xfc, 0x92, 0x40, 0x42]),
         ("    FSTORE.L FP18,D1", &[0xfc, 0x81, 0x20, 0x02]),
+        ("    FSTORERZ.L FP18,D1", &[0xfc, 0x81, 0x20, 0x82]),
+        ("    FSTOREURZ.L FP20,D2", &[0xfc, 0x82, 0x40, 0xe2]),
+        ("    FSTORERZ.L FP19,(A8)", &[0xfd, 0x90, 0x30, 0x82]),
+        ("    FSTOREURZ.L FP21,(A9)+", &[0xfd, 0x99, 0x50, 0xe2]),
         ("    FLOAD.L D3,FP7", &[0xfc, 0x03, 0x70, 0x01]),
         (
             "    FLOAD.L #42,FP0",
@@ -9332,12 +9387,12 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (
                     384,
                     "    TEX (A0,A2,A1*D3),D4",
-                    vec![0xFE, 0x28, 0x34, 0x3E, 0x10, 0x02],
+                    vec![0xFE, 0x30, 0x34, 0x3E, 0x90, 0x0A],
                 ),
                 (
                     385,
                     "    REX D4,(A0,A2,A1*D3)",
-                    vec![0xFE, 0x28, 0x34, 0x3F, 0x10, 0x02],
+                    vec![0xFE, 0x30, 0x34, 0x3F, 0x90, 0x0A],
                 ),
                 (336, "    ADDQ.L #1,B0", vec![0x52, 0x08]),
                 (337, "    SUBQ.L #8,B7", vec![0x51, 0x0F]),

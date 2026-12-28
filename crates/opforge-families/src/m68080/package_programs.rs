@@ -79,7 +79,7 @@ const PARAM_FIELD_0: &str = "enc.template.field-0";
 const PARAM_FIELDS_0_9: &str = "enc.template.fields-0-9";
 const PARAM_FIELDS_9_0: &str = "enc.template.fields-9-0";
 const PARAM_MOVE2_BANKS: &str = "enc.m68080.move2-banks";
-const PARAM_FIELDS_12_0: &str = "enc.template.fields-12-0";
+const PARAM_TEXTURE_COORDINATES: &str = "enc.m68080.texture-coordinates";
 const PARAM_INDEX_EXTENSION: &str = "enc.template.index-extension";
 const PARAM_SCALAR_WORD: &str = "enc.template.scalar-word";
 const PARAM_SCALAR_LONG: &str = "enc.template.scalar-long";
@@ -637,6 +637,32 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         },
         SemanticProgramDescriptor {
             owner: owner.clone(),
+            id: PARAM_TEXTURE_COORDINATES.to_string(),
+            kind: SemanticProgramKind::Encoding,
+            program: compile_encoding_program(&[EncodingStep::Fields {
+                base: u32::from(TEXTURE_COORDINATE_WORD),
+                width: 2,
+                endian: EncodingEndian::Big,
+                fields: vec![
+                    EncodingFieldSpec {
+                        input: 0,
+                        shift: 12,
+                        bits: 3,
+                        min: 0,
+                        max: 7,
+                    },
+                    EncodingFieldSpec {
+                        input: 1,
+                        shift: 0,
+                        bits: 3,
+                        min: 0,
+                        max: 7,
+                    },
+                ],
+            }])?,
+        },
+        SemanticProgramDescriptor {
+            owner: owner.clone(),
             id: PARAM_AMMX_VEA_BASE_FIRST.to_string(),
             kind: SemanticProgramKind::Encoding,
             program: compile_encoding_program(&[EncodingStep::Fields {
@@ -911,7 +937,7 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
             .iter()
             .map(|(name, _, _, _)| name.to_string()),
     );
-    mnemonics.extend(["FLOADM.D", "FSTOREM.D"].map(str::to_string));
+    mnemonics.extend(["FLOADM.D", "FSTOREM.D", "FSTORERZ.L", "FSTOREURZ.L"].map(str::to_string));
     for base in ["FLOAD", "FSTORE"] {
         mnemonics.extend(
             DIRECT_FPU_SIZES
@@ -1065,7 +1091,7 @@ pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
             .iter()
             .map(|(name, _, _, _)| name.to_string()),
     );
-    forms.extend(["FLOADM.D", "FSTOREM.D"].map(str::to_string));
+    forms.extend(["FLOADM.D", "FSTOREM.D", "FSTORERZ.L", "FSTOREURZ.L"].map(str::to_string));
     for base in ["FLOAD", "FSTORE"] {
         forms.extend(
             DIRECT_FPU_SIZES
@@ -1999,7 +2025,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         ("REX", 1, 0, "register_direct", TEXTURE_STORE_OPCODE),
     ] {
         let tuple = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}{operand}/i");
-        let base = format!("{tuple}/t0/r1");
         let x = format!("{tuple}/t1/r1");
         let y = format!("{tuple}/t2/l/r1");
         let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
@@ -2007,28 +2032,36 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         let value = MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX;
         let high = direct_fpu::REPEAT_HIGH;
         let low = direct_fpu::REPEAT_LOW;
-        for stride_class in [0, 12] {
-            let stride = format!("{tuple}/t2/r/r{stride_class}");
-            let stride_high = format!("{value}{high}:{stride}");
-            let stride_low = format!("{value}{low}:{stride}");
-            for register_class in [0, 12] {
-                let register = format!("reg{register_operand}.class{register_class}");
-                let reg_high =
-                    format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
-                let reg_low =
-                    format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
-                selectors.push(ModeSelectorDescriptor {
+        for (base_class, base_bank) in [(1, 0), (11, 1)] {
+            let base = format!("{tuple}/t0/r{base_class}");
+            let base_low = if base_bank == 0 {
+                base.clone()
+            } else {
+                format!("{value}{}:{base}", current_vector::VALUE_ADDRESS_LOW)
+            };
+            for stride_class in [0, 12] {
+                let stride = format!("{tuple}/t2/r/r{stride_class}");
+                let stride_high = format!("{value}{high}:{stride}");
+                let stride_low = format!("{value}{low}:{stride}");
+                for register_class in [0, 12] {
+                    let register = format!("reg{register_operand}.class{register_class}");
+                    let reg_high =
+                        format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
+                    let reg_low =
+                        format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
+                    selectors.push(ModeSelectorDescriptor {
                     owner: owner.clone(),
                     mnemonic: mnemonic.to_string(),
                     shape_key: shape_key.to_string(),
                     mode_key: "semantic".to_string(),
                     operand_plan: format!(
-                        "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{tuple}/a3,{base},{x},{y},{stride},{register};encode:{PARAM_AMMX_VEA_BASE_FIRST}{sep}{literal}0,{stride_high},{reg_high},{literal}5,{base};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{sep}{literal}{operation},{stride_low},{reg_low};encode:{PARAM_FIELDS_12_0}{sep}{literal}{TEXTURE_COORDINATE_WORD},{y},{x}"
+                        "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{tuple}/a3,{base},{x},{y},{stride},{register};encode:{PARAM_AMMX_VEA_BASE_FIRST}{sep}{literal}{base_bank},{stride_high},{reg_high},{literal}6,{base_low};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{sep}{literal}{operation},{stride_low},{reg_low};encode:{PARAM_TEXTURE_COORDINATES}{sep}{y},{x}"
                     ),
                     priority: 0,
                     unstable_widen: false,
                     width_rank: 0,
                 });
+                }
             }
         }
     }

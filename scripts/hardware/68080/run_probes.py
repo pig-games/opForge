@@ -16,7 +16,7 @@ PROBES = (
     "fp_transfer_roundtrip", "fp_mul_high", "fp_storem_wrap",
     "vector_storem_wrap", "data_stm_wrap", "move2_banked",
     "texture_banked", "clear_blocks", "mac_accumulators",
-    "vmove_masks", "vector_pair_lanes",
+    "vmove_masks", "vector_pair_lanes", "fp_data_banks",
 )
 
 

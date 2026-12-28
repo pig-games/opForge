@@ -13,7 +13,7 @@ result, launch, or timeout as a hardware pass.
 | --- | --- |
 | `fp_transfer_roundtrip` | FP15/FP31 isolation; exact 64-bit bits; +8 postincrement; surrounding canaries |
 | `fp_mul_high` | FP8 × FP16 → FP24, 2 × 3 = 6; expected nonzero FPU flags; output and canaries |
-| `fp_storem_wrap` | Two 64-bit registers FP31 and FP0, in that order; pointer advance +16; surrounding canaries |
+| `fp_storem_wrap` | FP31/FP0 wrap, +16; 32-register load starting FP7 and predecrement save from FP0, rotated data and 256-byte pointer updates; canaries |
 | `vector_storem_wrap` | V31 and V0, independent values in both halves, +32 and canaries |
 | `data_stm_wrap` | D31 and D0, exact 32-bit values, +8 and canaries |
 | `move2_banked` | D17 and D27 load/store, low D1/D3 canaries, +8 updates |
@@ -22,12 +22,23 @@ result, launch, or timeout as a hardware pass.
 | `mac_accumulators` | MAAC/MAAAC and MSAC/MSSAC equal-target equivalence, MASAC independent targets and read-clears; left/right shifts match independently scaled inputs |
 | `vmove_masks` | COUNT=0 and saturation at 16, distinct low/high count register selectors, unaligned accesses, full postincrement, preserved CCR, byte/word transparency, independent MSB-first store mask and canaries |
 | `vector_pair_lanes` | MERGEB/W/L interleave B before EA, V30:V31 output, UNPACKBUSW unsigned widening, PACKUSWB signed-word saturation and D-before-B byte order |
+| `fp_data_banks` | Diagnostic raw-word probe: distinguish D1, D9, D17 and D25 inputs to FLOAD.L and a banked FMUL.L; five independent IEEE-754 results |
 
 The VMOVE16C probe deliberately uses distinct D3/D17 and D16/D8 counts.
 The current decoder labels a five-bit count-register field, whereas a
 generated PRM description places the high register bit below the low four.
 The D0-only example cannot distinguish these interpretations; this probe
 can, and the encoding remains subject to real-core validation.
+
+The last probe, fp_data_banks, explicitly tests whether the candidate high-D
+EA fields select their intended data registers. The public Core 12991 FPU
+format documentation reports D0-D7 only. The decoder field pattern does not
+by itself settle this difference. The raw words are intentional: the
+assembler does not currently accept high-D FPU operands. A pass would be
+evidence for the encodings tested; a failure is a characterization result,
+not evidence of an assembler defect. A mismatch receipt includes the five
+raw 64-bit results in hexadecimal. Do not enable these source forms from
+this probe alone without verifying the actual hardware result.
 
 Assemble each fixture with the exact candidate opForge, then transfer the resulting
 Hunk executable to a unique scratch directory. All fixtures declare their own

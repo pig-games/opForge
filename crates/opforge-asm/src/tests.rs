@@ -5273,6 +5273,7 @@ fn m68080_current_behavioral_probes_build_hunk() {
         "mac_accumulators",
         "vmove_masks",
         "vector_pair_lanes",
+        "fp_data_banks",
     ] {
         let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));
         let content = fs::read_to_string(&source).expect("behavioral source");

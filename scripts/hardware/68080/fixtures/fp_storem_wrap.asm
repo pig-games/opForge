@@ -34,6 +34,35 @@ start:
         LEA guard_before,A0
         CMPI.L #$11223344,(A0)
         BNE failed
+        ; Full count loads starting at FP7; storing from FP0 must rotate
+        ; the independent seed by 25 entries (not merely repeat a roundtrip).
+        LEA full_seed,A0
+        FLOADM.D (A0)+,FP7,#31
+        LEA full_seed_end,A1
+        CMPA.L A1,A0
+        BNE failed
+        LEA full_result_end,A0
+        FSTOREM.D FP0,#31,-(A0)
+        LEA full_result,A1
+        CMPA.L A1,A0
+        BNE failed
+        LEA full_seed+25*8,A1
+        MOVEQ #13,D0
+compare_tail:
+        CMPM.L (A0)+,(A1)+
+        BNE failed
+        DBRA D0,compare_tail
+        LEA full_seed,A1
+        MOVEQ #49,D0
+compare_head:
+        CMPM.L (A0)+,(A1)+
+        BNE failed
+        DBRA D0,compare_head
+        CMPI.L #$a5a55a5a,(A0)
+        BNE failed
+        LEA full_guard_before,A0
+        CMPI.L #$5a5aa5a5,(A0)
+        BNE failed
         MOVEQ #0,D2
         LEA pass_msg,A2
         BRA report
@@ -77,6 +106,53 @@ result:
         .long 0,0,0,0
 guard_after:
         .long $c0decafe
+full_seed:
+        .long $3ff00000,$10203040
+        .long $3ff10000,$10203041
+        .long $3ff20000,$10203042
+        .long $3ff30000,$10203043
+        .long $3ff40000,$10203044
+        .long $3ff50000,$10203045
+        .long $3ff60000,$10203046
+        .long $3ff70000,$10203047
+        .long $3ff80000,$10203048
+        .long $3ff90000,$10203049
+        .long $3ffa0000,$1020304a
+        .long $3ffb0000,$1020304b
+        .long $3ffc0000,$1020304c
+        .long $3ffd0000,$1020304d
+        .long $3ffe0000,$1020304e
+        .long $3fff0000,$1020304f
+        .long $40000000,$10203050
+        .long $40010000,$10203051
+        .long $40020000,$10203052
+        .long $40030000,$10203053
+        .long $40040000,$10203054
+        .long $40050000,$10203055
+        .long $40060000,$10203056
+        .long $40070000,$10203057
+        .long $40080000,$10203058
+        .long $40090000,$10203059
+        .long $400a0000,$1020305a
+        .long $400b0000,$1020305b
+        .long $400c0000,$1020305c
+        .long $400d0000,$1020305d
+        .long $400e0000,$1020305e
+        .long $400f0000,$1020305f
+full_seed_end:
+full_guard_before:
+        .long $5a5aa5a5
+full_result:
+        .long 0,0,0,0,0,0,0,0
+        .long 0,0,0,0,0,0,0,0
+        .long 0,0,0,0,0,0,0,0
+        .long 0,0,0,0,0,0,0,0
+        .long 0,0,0,0,0,0,0,0
+        .long 0,0,0,0,0,0,0,0
+        .long 0,0,0,0,0,0,0,0
+        .long 0,0,0,0,0,0,0,0
+full_result_end:
+        .long $a5a55a5a
         .endsection
         .place code in ram
         .output "build/fp_storem_wrap.hunk", format=hunk, sections=code

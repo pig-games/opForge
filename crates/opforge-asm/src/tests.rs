@@ -4507,9 +4507,6 @@ fn m68080_b_register_integer_slice() {
         "    CMP.L B2,D3",
         "    LEA 1(A0),B1",
         "    LEA (B2),A3",
-        "    MOVE.L B0,D1",
-        "    MOVE.L D0,B4",
-        "    MOVEA.L D0,B5",
     ];
 
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
@@ -4522,10 +4519,7 @@ fn m68080_b_register_integer_slice() {
     let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
     assert_eq!(
         bytes,
-        vec![
-            0x52, 0x08, 0x51, 0x0F, 0xC7, 0x82, 0x43, 0x68, 0x00, 0x01, 0x47, 0xCA, 0x12, 0x08,
-            0x18, 0x40, 0x1A, 0x40,
-        ]
+        vec![0x52, 0x08, 0x51, 0x0F, 0xC7, 0x82, 0x43, 0x68, 0x00, 0x01, 0x47, 0xCA,]
     );
 
     for line in [
@@ -4557,11 +4551,11 @@ fn m68080_b_register_integer_slice() {
         ("    LEA (B0),B1", "LEA (Bn),Bm is not supported on m68080"),
         (
             "    MOVE.L B0,B1",
-            "MOVE does not support Bn-to-Bn transfers on m68080",
+            "MOVE/MOVEA involving A8-A15 (B0-B7) is not supported by the current m68080 decoder",
         ),
         (
             "    MOVEA.L B0,B1",
-            "MOVEA.L Bn,Bm is not supported on m68080",
+            "MOVE/MOVEA involving A8-A15 (B0-B7) is not supported by the current m68080 decoder",
         ),
     ] {
         let (status, message) = assemble_line_status(m68080_cpu_id, line);
@@ -5205,9 +5199,6 @@ fn m68080_current_classic_bank_prefix_words() {
 #[test]
 fn m68080_current_address_alias_and_control_register_separation() {
     let cases: &[(&str, &[u8])] = &[
-        ("    MOVEA.L D1,A10", &[0x14, 0x41]),
-        ("    MOVEA.L D1,B2", &[0x14, 0x41]),
-        ("    MOVE.L A9,D2", &[0x14, 0x09]),
         ("    LEA 6(A1),A10", &[0x45, 0x69, 0x00, 0x06]),
         ("    LEA (A10),A3", &[0x47, 0xca]),
         ("    ADDQ.L #2,A11", &[0x54, 0x0b]),
@@ -5239,6 +5230,13 @@ fn m68080_current_address_alias_and_control_register_separation() {
             "    MOVE.L D0,USP",
             "    MOV3Q #7,D0",
             "    DIVSL.L D3,D5:D6",
+            "    MOVEA.L D1,A10",
+            "    MOVEA.L D1,B2",
+            "    MOVE.L A9,D2",
+            "    MOVEA.L (A0)+,A8",
+            "    MOVE.L (A0),A8",
+            "    MOVE.L A8,(A1)",
+            "    MOVE.L A8,A2",
         ] {
             let (_, diagnostics) =
                 assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
@@ -9189,9 +9187,6 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (336, "    ADDQ.L #1,B0", vec![0x52, 0x08]),
                 (337, "    SUBQ.L #8,B7", vec![0x51, 0x0F]),
                 (338, "    CMP.L B2,D3", vec![0xC7, 0x82]),
-                (339, "    MOVE.L B0,D1", vec![0x12, 0x08]),
-                (340, "    MOVE.L D0,B4", vec![0x18, 0x40]),
-                (341, "    MOVEA.L D0,B5", vec![0x1A, 0x40]),
                 (342, "    LEA 1(A0),B1", vec![0x43, 0x68, 0x00, 0x01]),
                 (343, "    LEA (B2),A3", vec![0x47, 0xCA]),
                 (
@@ -9282,6 +9277,9 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (329, "    TRANSHI D0-D3,.pair(D4,D6)"),
                 (334, "    STOREM3 D0,#4,(A0)"),
                 (335, "    STOREM3 D0,D4,(A0)"),
+                (339, "    MOVE.L B0,D1"),
+                (340, "    MOVE.L D0,B4"),
+                (341, "    MOVEA.L D0,B5"),
                 (344, "    LEA (B0),B1"),
                 (345, "    ADDQ.W #1,B0"),
                 (346, "    CMP.W B0,D0"),

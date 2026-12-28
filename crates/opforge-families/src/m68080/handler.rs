@@ -1821,7 +1821,13 @@ impl M68080CpuHandler {
                 });
             }
             if !destination {
-                return self.current_memory_ea(operand, false, ctx);
+                let vea = self.current_memory_ea(operand, false, ctx)?;
+                if vea.a_bit != 0 {
+                    return Err(EncodeResult::error(
+                        "VMOVE high-address memory operands require banked EA support",
+                    ));
+                }
+                return Ok(vea);
             }
             if !matches!(operand,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if M68KFamilyHandler::address_register_number(register).is_some())
             {

@@ -4166,6 +4166,14 @@ historical decoder encodings.
 
 #### 68080 instruction forms
 
+The upper address registers `A8`–`A15` also have the aliases `B0`–`B7`.
+The current decoder defines `LEA`, long `ADDQ`/`SUBQ`, and long `CMP`
+forms for these registers, not the historical direct `MOVE.L` or `MOVEA.L`
+forms. The assembler rejects those direct transfers. Current vector
+arithmetic, splat, pack, and multiple-register operations can use upper
+address registers in indirect, postincrement, predecrement, and signed
+16-bit displacement memory operands. Hardware qualification is separate.
+
 For 68080 `MOVE2.B`, `MOVE2.W`, and `MOVE2.L` transfers, use a
 memory effective address and a pair of data or address registers. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
 and emits `0E 51 24 03`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits

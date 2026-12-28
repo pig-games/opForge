@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 7b9f2cf33d1471a2b98d8d8a108ab8c867548e3eda25b2d99dafa74eaa93833e
+@remark Markdown SHA-256 7baa8b14278e4358a6f3f4c696dda90c799e1fa5ed13368e9da466e65b6fdf54
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -5594,6 +5594,14 @@ historical decoder encodings.
 @next fpu-and-mmu-operand-limits
 @{b}68080 instruction forms@{ub}
 @{"Up" link e3-fpu-and-apollo-extensions}  @{"Contents" link MAIN}
+
+The upper address registers A8-A15 also have the aliases B0-B7. The
+current decoder defines LEA, long ADDQ/SUBQ, and long CMP forms for these
+registers, not the historical direct MOVE.L or MOVEA.L forms. The
+assembler rejects those direct transfers. Current vector arithmetic,
+splat, pack, and multiple-register operations can use upper address
+registers in indirect, postincrement, predecrement, and signed 16-bit
+displacement memory operands. Hardware qualification is separate.
 
 For 68080 MOVE2.B, MOVE2.W, and MOVE2.L transfers, use a memory effective
 address and a pair of data or address registers. MOVE2.W (A1),.pair(D2,D3)

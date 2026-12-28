@@ -74,70 +74,10 @@ impl M68KFamilyHandler {
             return EncodeResult::error("MOVE expects two operands");
         };
 
-        let src_b = Self::b_register_direct_operand(src);
-        let dst_b = Self::b_register_direct_operand(dst);
-        if src_b.is_some() || dst_b.is_some() {
-            if !matches!(size, OperationSize::Long) {
-                return EncodeResult::error_with_span(
-                    "B-register MOVE forms require .L size on m68080",
-                    if dst_b.is_some() {
-                        dst.span()
-                    } else {
-                        src.span()
-                    },
-                );
-            }
-            if src_b.is_some() && dst_b.is_some() {
-                return EncodeResult::error_with_span(
-                    "MOVE does not support Bn-to-Bn transfers on m68080",
-                    dst.span(),
-                );
-            }
-            if let Some(dst_b) = dst_b {
-                let src_ea = match self.encode_effective_address(src, Some(size), ctx) {
-                    Ok(ea) => ea,
-                    Err(err) => return err,
-                };
-                if !Self::move_allows_source(src_ea.kind, size) {
-                    return EncodeResult::error_with_span(
-                        format!("invalid source effective address for MOVE{}", size.suffix()),
-                        src.span(),
-                    );
-                }
-
-                let mut bytes = Vec::new();
-                Self::emit_word(
-                    &mut bytes,
-                    0x1040 | ((dst_b as u16) << 9) | Self::effective_address_bits(src_ea.bits),
-                );
-                bytes.extend_from_slice(&src_ea.extension);
-                return EncodeResult::ok(bytes);
-            }
-
-            let src_b = src_b.expect("checked above");
-            let dst_ea = match self.encode_effective_address(dst, Some(size), ctx) {
-                Ok(ea) => ea,
-                Err(err) => return err,
-            };
-            if !Self::move_allows_destination(dst_ea.kind) {
-                return EncodeResult::error_with_span(
-                    format!(
-                        "invalid destination effective address for MOVE{}",
-                        size.suffix()
-                    ),
-                    dst.span(),
-                );
-            }
-
-            let mut bytes = Vec::new();
-            Self::emit_word(
-                &mut bytes,
-                0x1000
-                    | Self::move_destination_bits(dst_ea.bits)
-                    | ((0b001_u16 << 3) | u16::from(src_b)),
-            );
-            bytes.extend_from_slice(&dst_ea.extension);
-            return EncodeResult::ok(bytes);
+        if Self::b_register_direct_operand(src).is_some()
+            || Self::b_register_direct_operand(dst).is_some()
+        {
+            return EncodeResult::error("MOVE/MOVEA involving A8-A15 (B0-B7) is not supported by the current m68080 decoder");
         }
 
         let src_ea = match self.encode_effective_address(src, Some(size), ctx) {
@@ -492,41 +432,10 @@ impl M68KFamilyHandler {
             return EncodeResult::error("MOVEA expects two operands");
         };
 
-        if let Some(dst_b) = Self::b_register_direct_operand(dst) {
-            if !matches!(size, OperationSize::Long) {
-                return EncodeResult::error_with_span(
-                    "MOVEA B-register destination requires .L size on m68080",
-                    dst.span(),
-                );
-            }
-            if Self::b_register_direct_operand(src).is_some() {
-                return EncodeResult::error_with_span(
-                    "MOVEA.L Bn,Bm is not supported on m68080",
-                    src.span(),
-                );
-            }
-
-            let src_ea = match self.encode_effective_address(src, Some(size), ctx) {
-                Ok(ea) => ea,
-                Err(err) => return err,
-            };
-            if !Self::movea_allows_source(src_ea.kind) {
-                return EncodeResult::error_with_span(
-                    format!(
-                        "invalid source effective address for MOVEA{}",
-                        size.suffix()
-                    ),
-                    src.span(),
-                );
-            }
-
-            let mut bytes = Vec::new();
-            Self::emit_word(
-                &mut bytes,
-                0x1040 | ((dst_b as u16) << 9) | Self::effective_address_bits(src_ea.bits),
-            );
-            bytes.extend_from_slice(&src_ea.extension);
-            return EncodeResult::ok(bytes);
+        if Self::b_register_direct_operand(src).is_some()
+            || Self::b_register_direct_operand(dst).is_some()
+        {
+            return EncodeResult::error("MOVE/MOVEA involving A8-A15 (B0-B7) is not supported by the current m68080 decoder");
         }
 
         let dst_register = match dst {

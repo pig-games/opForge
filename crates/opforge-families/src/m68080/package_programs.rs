@@ -120,11 +120,8 @@ const DIAG_STOREM3_MODE: &str = "encoding.m68080.storem3-mode";
 const DIAG_LEA_B_TO_B: &str = "encoding.m68080.lea-b-to-b";
 const DIAG_QUICK_B_SIZE: &str = "encoding.m68080.quick-b-size";
 const DIAG_SUBQ_B_SIZE: &str = "encoding.m68080.subq-b-size";
+const DIAG_RETIRED_B_MOVE: &str = "encoding.m68080.retired-b-move";
 const DIAG_CMP_B_SIZE: &str = "encoding.m68080.cmp-b-size";
-const DIAG_MOVE_B_SIZE: &str = "encoding.m68080.move-b-size";
-const DIAG_MOVE_B_TO_B: &str = "encoding.m68080.move-b-to-b";
-const DIAG_MOVEA_B_SIZE: &str = "encoding.m68080.movea-b-size";
-const DIAG_MOVEA_B_TO_B: &str = "encoding.m68080.movea-b-to-b";
 const DIAG_PACKUSWB_VEA: &str = "encoding.m68080.packuswb-vea";
 const DIAG_PADD_FIRST_VEA: &str = "encoding.m68080.padd-first-vea";
 const DIAG_AMMX_SELECTOR_REGISTER: &str = "encoding.m68080.ammx-selector-register";
@@ -1598,19 +1595,18 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank: 0,
         });
     }
-    for mnemonic in ["MOVE.B", "MOVE.W"] {
-        for inputs in ["reg0.class11,reg1.class0", "reg0.class0,reg1.class11"] {
+    // The current decoder does not define the old Line-1 MOVE/MOVEA B-bank
+    // transfers. Keep the names as explicit rejection barriers, including A8-A15
+    // aliases, rather than emitting the historical words.
+    for mnemonic in ["MOVE.B", "MOVE.W", "MOVE.L", "MOVEA.W", "MOVEA.L"] {
+        for (slot, shapes) in [
+            (0, "register_register|register_direct"),
+            (1, "register_register|direct_register|immediate_register"),
+        ] {
             selectors.push(ModeSelectorDescriptor {
-                owner: owner.clone(),
-                mnemonic: mnemonic.to_string(),
-                shape_key: "register_register".to_string(),
-                mode_key: "semantic".to_string(),
-                operand_plan: format!(
-                    "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVE_B_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{inputs}"
-                ),
-                priority: 0,
-                unstable_widen: false,
-                width_rank: 0,
+                owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: shapes.into(), mode_key: "semantic".into(),
+                operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_RETIRED_B_MOVE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg{slot}.class11"),
+                priority: 0, unstable_widen: false, width_rank: 0,
             });
         }
     }
@@ -1625,81 +1621,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                 0xc180_u32
             ),
             priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVE.L".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class0,reg0.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7",
-                0x1008_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVE.L".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7,reg0.class0",
-                0x1040_u32
-            ),
-            priority: 1,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVEA.L".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX}{PARAM_FIELDS_9_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg1.class11{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}7,reg0.class0",
-                0x1040_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVE.L".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVE_B_TO_B}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class11,reg1.class11"
-            ),
-            priority: 100,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVEA.W".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVEA_B_SIZE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class0,reg1.class11"
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        },
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: "MOVEA.L".to_string(),
-            shape_key: "register_register".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{DIAG_MOVEA_B_TO_B}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}reg0.class11,reg1.class11"
-            ),
-            priority: 100,
             unstable_widen: false,
             width_rank: 0,
         },
@@ -2476,20 +2397,8 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
             message_template: "CMP B-register source requires .L size on m68080".to_string(),
         },
         DiagnosticDescriptor {
-            code: DIAG_MOVE_B_SIZE.to_string(),
-            message_template: "B-register MOVE forms require .L size on m68080".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_MOVE_B_TO_B.to_string(),
-            message_template: "MOVE does not support Bn-to-Bn transfers on m68080".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_MOVEA_B_SIZE.to_string(),
-            message_template: "MOVEA B-register destination requires .L size on m68080".to_string(),
-        },
-        DiagnosticDescriptor {
-            code: DIAG_MOVEA_B_TO_B.to_string(),
-            message_template: "MOVEA.L Bn,Bm is not supported on m68080".to_string(),
+            code: DIAG_RETIRED_B_MOVE.to_string(),
+            message_template: "MOVE/MOVEA involving A8-A15 (B0-B7) is not supported by the current m68080 decoder".to_string(),
         },
         DiagnosticDescriptor {
             code: DIAG_PADD_FIRST_VEA.to_string(),

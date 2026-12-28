@@ -10,6 +10,9 @@ aliases so that implementation produces correct assembled bytes for all forms.
 This is the retained full-surface design reference. The superseded bounded
 specification is available in Git history. This document describes intended
 coverage, not a verified inventory of the currently shipped implementation.
+The current decoder supersedes the older encodings in this design record.
+In particular, INT-06/INT-07 (direct MOVE/MOVEA to or from B0–B7) are not
+current instructions, and must not be emitted for the current 68080 target.
 
 ### Reference Documents
 

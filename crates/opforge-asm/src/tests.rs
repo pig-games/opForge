@@ -5169,6 +5169,39 @@ fn m68080_current_banked_move2_and_texture_words() {
     // Word 2 AA,BB,CC are independent two-bit bank selectors.
     // TEX/REX W1 B,D extend the four-bit scalar fields in W2.
     let cases: &[(&str, &[u8])] = &[
+        // Lock the decoder words independently of Core 13020 bank behavior.
+        (
+            "    TEX (A2,A3,A4*D5),D1",
+            &[0xfe, 0x32, 0x51, 0x3e, 0xc0, 0x0b],
+        ),
+        (
+            "    TEX (A2,A3,A4*D21),D1",
+            &[0xfe, 0xb2, 0x51, 0x3e, 0xc0, 0x0b],
+        ),
+        (
+            "    TEX (A10,A3,A4*D5),D1",
+            &[0xff, 0x32, 0x51, 0x3e, 0xc0, 0x0b],
+        ),
+        (
+            "    TEX (A2,A3,A4*D5),D17",
+            &[0xfe, 0x72, 0x51, 0x3e, 0xc0, 0x0b],
+        ),
+        (
+            "    REX D1,(A2,A3,A4*D5)",
+            &[0xfe, 0x32, 0x51, 0x3f, 0xc0, 0x0b],
+        ),
+        (
+            "    REX D1,(A2,A3,A4*D21)",
+            &[0xfe, 0xb2, 0x51, 0x3f, 0xc0, 0x0b],
+        ),
+        (
+            "    REX D1,(A10,A3,A4*D5)",
+            &[0xff, 0x32, 0x51, 0x3f, 0xc0, 0x0b],
+        ),
+        (
+            "    REX D17,(A2,A3,A4*D5)",
+            &[0xfe, 0x72, 0x51, 0x3f, 0xc0, 0x0b],
+        ),
         (
             "    MOVE2.L (A2)+,.pair(D17,D27)",
             &[0x0e, 0x9a, 0x14, 0xb3],
@@ -5975,6 +6008,15 @@ fn m68080_current_behavioral_probes_build_hunk() {
 #[test]
 fn m68080_current_upper_address_vmove_fpu_and_branch_aliases() {
     let cases: &[(&str, &[u8])] = &[
+        // Lock the decoder words independently of Core 13020 bank behavior.
+        ("    VMOVE16 (A0)+,(A1)+", &[0x0e, 0xd8, 0x54, 0x19]),
+        ("    VMOVE16 (A8)+,(A1)+", &[0x0e, 0xd8, 0x55, 0x19]),
+        ("    VMOVE16 (A0)+,(A9)+", &[0x0e, 0xd8, 0x54, 0x59]),
+        ("    VMOVE16 (A8)+,(A9)+", &[0x0e, 0xd8, 0x55, 0x59]),
+        ("    FLOAD.D (A0)+,FP17", &[0xfc, 0x98, 0x10, 0x41]),
+        ("    FLOAD.D (A8)+,FP17", &[0xfd, 0x98, 0x10, 0x41]),
+        ("    FSTORE.D FP17,(A1)+", &[0xfc, 0x99, 0x10, 0x42]),
+        ("    FSTORE.D FP17,(A9)+", &[0xfd, 0x99, 0x10, 0x42]),
         ("    VMOVE8 (A0)+,(A8)+", &[0x0e, 0xd8, 0x44, 0x58]),
         ("    VMOVE8 (A9),V12", &[0x0e, 0xd1, 0x45, 0x44]),
         ("    VMOVE8 V12,(A10)", &[0x0e, 0xc4, 0x45, 0x52]),

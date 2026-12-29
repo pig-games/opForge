@@ -252,37 +252,42 @@ fn native_m68080_tuple_addends_fs_uae() {
 fn bank_probe_cases() -> Vec<Case> {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/hardware/68080/diagnostics");
-    [("raw_bank_read", 144, 21904), ("raw_bank_write", 72, 11140)]
-        .into_iter()
-        .map(|(name, rows, size)| {
-            let dir = scratch();
-            let entry = fs::read_to_string(source.join(format!("{name}.asm"))).unwrap();
-            let output = format!("\"build/{name}.hunk\"");
-            assert_eq!(entry.matches(&output).count(), 1);
-            let mut files = vec![("entry.asm", entry.replace(&output, "\"out.bin\""))];
-            for include in ["bank_alu.i", "capture.i"] {
-                let contents = fs::read_to_string(source.join(include)).unwrap();
-                fs::write(dir.0.join(include), &contents).unwrap();
-                files.push((include, contents));
-            }
-            let hunk = artifact_oracle(&dir.0, &files[0].1, &[], &[], None).unwrap();
-            assert!(hunk.starts_with(&[0, 0, 3, 0xf3]));
-            assert_eq!(hunk.len(), size, "{name}");
-            assert_eq!(
-                hunk.windows(SEED_LOADS.len())
-                    .filter(|w| *w == SEED_LOADS)
-                    .count(),
-                rows,
-                "{name}"
-            );
-            Case {
-                name: name.into(),
-                cpu: "68080".into(),
-                files,
-                expected: Some(hunk),
-            }
-        })
-        .collect()
+    [
+        ("raw_bank_read", 144, 21904),
+        ("raw_bank_write", 72, 11140),
+        ("raw_alu_read", 216, 32668),
+        ("raw_alu_write", 288, 43432),
+    ]
+    .into_iter()
+    .map(|(name, rows, size)| {
+        let dir = scratch();
+        let entry = fs::read_to_string(source.join(format!("{name}.asm"))).unwrap();
+        let output = format!("\"build/{name}.hunk\"");
+        assert_eq!(entry.matches(&output).count(), 1);
+        let mut files = vec![("entry.asm", entry.replace(&output, "\"out.bin\""))];
+        for include in ["bank_alu.i", "capture.i"] {
+            let contents = fs::read_to_string(source.join(include)).unwrap();
+            fs::write(dir.0.join(include), &contents).unwrap();
+            files.push((include, contents));
+        }
+        let hunk = artifact_oracle(&dir.0, &files[0].1, &[], &[], None).unwrap();
+        assert!(hunk.starts_with(&[0, 0, 3, 0xf3]));
+        assert_eq!(hunk.len(), size, "{name}");
+        assert_eq!(
+            hunk.windows(SEED_LOADS.len())
+                .filter(|w| *w == SEED_LOADS)
+                .count(),
+            rows,
+            "{name}"
+        );
+        Case {
+            name: name.into(),
+            cpu: "68080".into(),
+            files,
+            expected: Some(hunk),
+        }
+    })
+    .collect()
 }
 
 #[test]
@@ -392,4 +397,88 @@ fn native_m68080_bank_probe_hunks_fs_uae() {
     cases.push(scoped_displacements(false));
     cases.push(scoped_displacements(true));
     run_declared(&root, &image, &cases);
+}
+
+#[test]
+#[ignore = "requires FS-UAE and fresh full BANK instruction streams"]
+fn native_m68080_banked_memory_sweep_fs_uae() {
+    use super::native_source_cases::run_source_language_batch;
+    use std::fmt::Write as _;
+
+    let (root, image) = guest_image_for(&["68080"]);
+    let mut cases = Vec::new();
+    let mut count = 0;
+    // Independent INT bases, in decoder order. Bit 8 selects a memory
+    // destination. CMP and EOR occupy opposite directions of line B.
+    for (mnemonic, base) in [
+        ("OR", 0x8000_u16),
+        ("OR", 0x8100),
+        ("SUB", 0x9000),
+        ("SUB", 0x9100),
+        ("CMP", 0xb000),
+        ("EOR", 0xb100),
+        ("AND", 0xc000),
+        ("AND", 0xc100),
+        ("ADD", 0xd000),
+        ("ADD", 0xd100),
+    ] {
+        let store = base & 0x100 != 0;
+        let direction = if store { "write" } else { "read" };
+        for (size, width) in [(0, "B"), (1, "W"), (2, "L")] {
+            for mode in [2, 3, 4] {
+                for (file, first) in [("D", 0_u16), ("E", 8)] {
+                    let mut source = String::from(".module main\n.cpu 68080\n.org $1000\n");
+                    let mut expected = Vec::new();
+                    for d in first..32 {
+                        let reg = format!("{file}{}", d - first);
+                        for a in 0..8 {
+                            let mem = match mode {
+                                2 => format!("(A{a})"),
+                                3 => format!("(A{a})+"),
+                                4 => format!("-(A{a})"),
+                                _ => unreachable!(),
+                            };
+                            let (src, dst) = if store { (&reg, &mem) } else { (&mem, &reg) };
+                            writeln!(source, " {mnemonic}.{width} {src},{dst}").unwrap();
+                            if d >= 8 {
+                                let bank = (d / 8) << if store { 2 } else { 0 };
+                                expected.extend_from_slice(&(0x7100 | bank).to_be_bytes());
+                            }
+                            let word = base | ((d % 8) << 9) | (size << 6) | (mode << 3) | a;
+                            expected.extend_from_slice(&word.to_be_bytes());
+                            count += 1;
+                        }
+                    }
+                    source.push_str(".endmodule\n");
+                    cases.push(Case {
+                        name: format!("bank-{mnemonic}-{direction}-{width}-{mode}-{file}"),
+                        cpu: "68080".into(),
+                        files: vec![("entry.asm", source)],
+                        expected: Some(expected),
+                    });
+                }
+            }
+        }
+    }
+    assert_eq!((cases.len(), count), (180, 40320));
+    for (name, body) in [
+        ("reverse-eor", "EOR.L (A0),D15"),
+        ("reverse-eor-alias", "EOR.B (A3)+,E15"),
+        ("upper-sub", "SUB.L D15,(A8)"),
+        ("upper-and", "AND.B -(A9),D16"),
+        ("range-or", "OR.W (A0),D32"),
+        ("range-eor", "EOR.L E24,(A1)"),
+        ("three-sub", "SUB.L D31,(A0),D8"),
+    ] {
+        cases.push(Case {
+            name: format!("bank-reject-{name}"),
+            cpu: "68080".into(),
+            files: vec![(
+                "entry.asm",
+                format!(".module main\n.cpu 68080\n.org $1000\n {body}\n.endmodule\n"),
+            )],
+            expected: None,
+        });
+    }
+    run_source_language_batch(&root, &image, &cases, 9);
 }

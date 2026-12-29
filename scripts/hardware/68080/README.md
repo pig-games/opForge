@@ -9,6 +9,8 @@ trusted fixture session. The original probes ran on ApolloOS 9.9.19 beta.
 The [banked ADD and CMP probes](core13020.md#banked-add-and-cmp-through-a0)
 ran on ApolloOS 9.9.20b. Keep preflight and job evidence separate for
 each session. See the [Core 13020 matrix](core13020.md) for completed runs.
+The [SUB and logic probes](diagnostics/README.md#banked-sub-and-logic-through-a0)
+have assembler checks only. Their 504 planned observations are still unrun.
 The separate CLI runner below targets UniCorn Core 13018 with ApolloOS 9.9.19, using
 the operator-confirmed installed image filename. The prior 12991 receipts do not
 qualify this core. Run only on a confirmed target, in an isolated CLI

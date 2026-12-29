@@ -473,13 +473,12 @@ impl M68080CpuHandler {
                 if ordinary_size
                     && matches!(kind, "MOVE" | "ADD" | "SUB" | "CMP" | "AND" | "OR" | "EOR") =>
             {
-                let (a, sl) = scalar(src).or_else(|| {
-                    (matches!(kind, "MOVE" | "ADD" | "CMP") && low_memory(src))
-                        .then(|| (0, src.clone()))
-                })?;
-                let (b, dl) = scalar(dst).or_else(|| {
-                    (matches!(kind, "MOVE" | "ADD") && low_memory(dst)).then(|| (0, dst.clone()))
-                })?;
+                // CMP and EOR share the $B line. CMP reads memory,
+                // while EOR only permits memory as the destination.
+                let (a, sl) = scalar(src)
+                    .or_else(|| (kind != "EOR" && low_memory(src)).then(|| (0, src.clone())))?;
+                let (b, dl) = scalar(dst)
+                    .or_else(|| (kind != "CMP" && low_memory(dst)).then(|| (0, dst.clone())))?;
                 if a < 8 && b < 8 {
                     return None;
                 }

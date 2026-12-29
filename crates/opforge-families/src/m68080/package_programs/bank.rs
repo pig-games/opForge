@@ -209,13 +209,17 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         ] {
             let from_memory = format!("{projection}0.class1");
             let to_memory = format!("{projection}1.class1");
-            // INT 250, 281–283, 308–310. The data destination uses BB.
+            // INT 250. A memory source leaves AA clear. REG selects
+            // the data destination through BB, including CMP.
             let read_prefix = prefix(&z, &bank(1, 12));
             let read_guard = format!("{from_memory},{}", reg(1, 12));
             for (op, base) in [
                 ("MOVE", move_base),
                 ("ADD", 0xd000 | alu_size),
+                ("SUB", 0x9000 | alu_size),
                 ("CMP", 0xb000 | alu_size),
+                ("AND", 0xc000 | alu_size),
+                ("OR", 0x8000 | alu_size),
             ] {
                 add(
                     &format!("{op}.{name}"),
@@ -228,14 +232,18 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     ),
                 );
             }
-            // ADD to memory (INT 312/315/318) keeps Dn in bits 11–9.
-            // MOVE swaps the fields. Both use AA for the data source.
+            // Integer operations to memory keep Dn in bits 11–9.
+            // MOVE swaps the fields. All use AA for the data source.
             let write_prefix = prefix(&bank(0, 12), &z);
             let write_guard = format!("{to_memory},{}", reg(0, 12));
             let source = low(0, 12);
             for (op, base, lo, hi) in [
                 ("MOVE", move_base | (mode << 3), &source, &to_memory),
                 ("ADD", 0xd100 | alu_size | mode, &to_memory, &source),
+                ("SUB", 0x9100 | alu_size | mode, &to_memory, &source),
+                ("AND", 0xc100 | alu_size | mode, &to_memory, &source),
+                ("OR", 0x8100 | alu_size | mode, &to_memory, &source),
+                ("EOR", 0xb100 | alu_size | mode, &to_memory, &source),
             ] {
                 add(
                     &format!("{op}.{name}"),

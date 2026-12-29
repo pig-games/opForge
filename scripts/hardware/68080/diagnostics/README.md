@@ -313,3 +313,40 @@ both source buffers for every width. ADD writes only the selected low
 register bits or the first 1, 2 or 4 bytes of the A0 slot.
 The [Core 13020 captures](../core13020.md#banked-add-and-cmp-through-a0)
 matched all 216 records, including the flag pairs and both pointer offsets.
+
+## Banked SUB and logic through A0
+
+These are unrun hardware controls. The decoder's INT 250 prefix extends
+the data register through BB when reading memory and AA when writing it.
+See the [decoder and BANK references](../core13020.md#banked-add-and-cmp-through-a0).
+
+| Operation | Memory to Dn, INT rows B/W/L | Dn to memory, INT rows B/W/L | Example for D15 and (A0), long |
+| --- | --- | --- | --- |
+| SUB | 264/265/266 | 268/271/274 | `7101 9E90` read, `7104 9F90` write |
+| AND | 293/294/295 | 297/300/303 | `7101 CE90` read, `7104 CF90` write |
+| OR | 252/253/254 | 256/258/260 | `7101 8E90` read, `7104 8F90` write |
+| EOR | — | 285/287/289 | `7104 BF90` write |
+
+Build both sources with `bank_alu.i` and `capture.i` alongside them.
+Check the entire read capture before starting the write probe.
+
+| Program | Operation order within each width | Records | Output including outer guards |
+| --- | --- | ---: | ---: |
+| `raw_alu_read` | SUB, AND, OR | 216 | 11,240 bytes |
+| `raw_alu_write` | SUB, AND, OR, EOR | 288 | 14,984 bytes |
+
+Use the [ADD/CMP layout and seeds](#banked-add-and-cmp-through-a0)
+with one change. The two A8 slots contain `BFBFBFBF` and `4F5C6E76`,
+the complements of their A0 values. With the original slots, AND.B
+into D7 and OR.B into D23 could give the same result for either address.
+With these slots each pair of seeds distinguishes all eight combinations
+of data register and address even without flags or pointer deltas.
+
+Order is long, byte, word. Within each operation use `(A0)`, `(A0)+`,
+`-(A0)`, then seeds 0 and 1 per mode, then D7, D15, D23, D31 per seed.
+SUB subtracts the source from the destination and sets X and C on a
+borrow. Check N, Z and signed overflow at the selected width. Logical
+operations leave X unchanged, clear V and C, and set N and Z from the
+result. Preserve the high bits of a partial register destination or
+the remaining bytes of a partial memory destination. The unselected
+registers, A8 slot, A8 offset and all guards must stay intact.

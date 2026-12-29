@@ -4185,6 +4185,14 @@ extends the source and destination in that order even though the
 instruction places the source in REG and destination in EA. The bytes
 are `71 06 BF 80`. Reversing the operands gives `71 09 B1 87`.
 
+For D0–D31, `ADD` and `CMP` accept a memory source using `(An)`,
+`(An)+` or `-(An)` with A0–A7. `ADD` also accepts these modes for the
+destination. Use an explicit `.B`, `.W` or `.L`.
+The BANK prefix selects the data register through BB for a memory
+source and AA for a memory destination. For example, `ADD.L (A0),D15`
+emits `71 01 DE 90`, `CMP.L (A0),D15` emits `71 01 BE 90` and
+`ADD.L D15,(A0)` emits `71 04 DF 90`. D0–D7 need no prefix.
+
 On Core 13020, `SPLATL #imm32,Vn` broadcast the next four instruction
 bytes after the immediate. Use a register or memory source on this core.
 For example, load a constant into D7 and use `SPLATL D7,V8`.

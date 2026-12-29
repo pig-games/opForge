@@ -209,28 +209,41 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         ] {
             let from_memory = format!("{projection}0.class1");
             let to_memory = format!("{projection}1.class1");
-            add(
-                &format!("MOVE.{name}"),
-                "direct_register",
-                &format!("{from_memory},{}", reg(1, 12)),
-                &format!(
-                    "{}encode:{PARAM_FIELDS_0_9}{sep}{lit}{},{from_memory},{}",
-                    prefix(&z, &bank(1, 12)),
-                    move_base | mode,
-                    low(1, 12)
-                ),
-            );
-            add(
-                &format!("MOVE.{name}"),
-                "register_direct",
-                &format!("{to_memory},{}", reg(0, 12)),
-                &format!(
-                    "{}encode:{PARAM_FIELDS_0_9}{sep}{lit}{},{},{to_memory}",
-                    prefix(&bank(0, 12), &z),
-                    move_base | (mode << 3),
-                    low(0, 12)
-                ),
-            );
+            // INT 250, 281–283, 308–310. The data destination uses BB.
+            let read_prefix = prefix(&z, &bank(1, 12));
+            let read_guard = format!("{from_memory},{}", reg(1, 12));
+            for (op, base) in [
+                ("MOVE", move_base),
+                ("ADD", 0xd000 | alu_size),
+                ("CMP", 0xb000 | alu_size),
+            ] {
+                add(
+                    &format!("{op}.{name}"),
+                    "direct_register",
+                    &read_guard,
+                    &format!(
+                        "{read_prefix}encode:{PARAM_FIELDS_0_9}{sep}{lit}{},{from_memory},{}",
+                        base | mode,
+                        low(1, 12)
+                    ),
+                );
+            }
+            // ADD to memory (INT 312/315/318) keeps Dn in bits 11–9.
+            // MOVE swaps the fields. Both use AA for the data source.
+            let write_prefix = prefix(&bank(0, 12), &z);
+            let write_guard = format!("{to_memory},{}", reg(0, 12));
+            let source = low(0, 12);
+            for (op, base, lo, hi) in [
+                ("MOVE", move_base | (mode << 3), &source, &to_memory),
+                ("ADD", 0xd100 | alu_size | mode, &to_memory, &source),
+            ] {
+                add(
+                    &format!("{op}.{name}"),
+                    "register_direct",
+                    &write_guard,
+                    &format!("{write_prefix}encode:{PARAM_FIELDS_0_9}{sep}{lit}{base},{lo},{hi}"),
+                );
+            }
         }
         // BANK's third register is the XOR of the two destination identities.
         for src in [0, 12] {

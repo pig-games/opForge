@@ -4,9 +4,11 @@ These are **execution tests**, not opcode or emulator qualification. The expecte
 values are independently chosen integer, vector, or IEEE-754 bit patterns, not
 results from an assembler, an emulator, or the new CPU instructions themselves.
 
-The current A6000 qualification uses Core 13020 with ApolloOS 9.9.19 beta
-and the paired AmigaCtl build 10 trusted fixture session. See the
-[Core 13020 matrix](core13020.md) for exact identities and results.
+The A6000 qualification uses Core 13020 and the paired AmigaCtl build 10
+trusted fixture session. The original probes ran on ApolloOS 9.9.19 beta.
+The [banked ADD and CMP probes](diagnostics/README.md#banked-add-and-cmp-through-a0)
+target ApolloOS 9.9.20b. Keep preflight and job evidence separate for
+each session. See the [Core 13020 matrix](core13020.md) for completed runs.
 The separate CLI runner below targets UniCorn Core 13018 with ApolloOS 9.9.19, using
 the operator-confirmed installed image filename. The prior 12991 receipts do not
 qualify this core. Run only on a confirmed target, in an isolated CLI

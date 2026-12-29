@@ -281,3 +281,29 @@ Each register gets indirect, postincrement and predecrement trials,
 load then store, resetting the data and pointers for each operation.
 The predecrement trials start both pointers one operand width past
 their slots. See the [MOVE results](../core13020.md#banked-move-through-a0).
+
+## Banked ADD and CMP through A0
+
+Keep `bank_alu.i` and `capture.i` beside both probes. Assemble from the
+diagnostics directory with a local `build` directory. Run `raw_bank_read`
+first. Check every pointer and buffer before running `raw_bank_write`.
+Both programs emit the tested instructions as literal words.
+
+The [banked MOVE](#banked-move-through-a0) 52-byte record layout also
+applies here. The read probe has 144 records (7,496 bytes including the
+outer guards). The write probe has 72 records (3,752 bytes). Widths are
+long, byte, word. Within each width, reads test ADD then CMP and writes
+test ADD alone. Each instruction uses `(A0)`, `(A0)+`, `-(A0)` in order.
+For each mode run both seeds, each with D7, D15, D23 and D31 in order.
+
+| Seed | D7 | D15 | D23 | D31 | A0 slot | A8 slot | Initial CCR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 10120C10 | 40404040 | 90959091 | E055E0E0 | 40404040 | C0817253 | 13 |
+| 1 | 4F5C6E77 | 92349193 | BF00BCC1 | 17A52020 | B0A39189 | 30515253 | 0C |
+
+Values are hexadecimal. Each slot starts at its most significant byte.
+Both pointers start one operand width past their slots for predecrement.
+The predicted CMP flag pairs for A0 are `19/0B`, `14/09`, `12/00` and
+`18/01` respectively. The pairs distinguish all four D registers and
+both source buffers for every width. ADD writes only the selected low
+register bits or the first 1, 2 or 4 bytes of the A0 slot.

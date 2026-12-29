@@ -2710,6 +2710,48 @@ fn native_m68080_banked_eor_fs_uae() {
 }
 
 #[test]
+#[ignore = "requires FS-UAE and fresh 68080 memory BANK assembly proof"]
+fn native_m68080_banked_memory_add_cmp_fs_uae() {
+    let cases = catalog_instruction_cases(
+        "68080",
+        "",
+        &[
+            (
+                "memory-long",
+                "ADD.L (A0),D15\n CMP.L (A0),D15\n ADD.L D15,(A0)",
+                Some(&[
+                    0x71, 1, 0xde, 0x90, 0x71, 1, 0xbe, 0x90, 0x71, 4, 0xdf, 0x90,
+                ]),
+            ),
+            (
+                "memory-byte",
+                "ADD.B (A2)+,D16\n CMP.B (A2)+,D16\n ADD.B D16,(A2)+",
+                Some(&[
+                    0x71, 2, 0xd0, 0x1a, 0x71, 2, 0xb0, 0x1a, 0x71, 8, 0xd1, 0x1a,
+                ]),
+            ),
+            (
+                "memory-word",
+                "ADD.W -(A5),D27\n CMP.W -(A5),D27\n ADD.W D27,-(A5)",
+                Some(&[
+                    0x71, 3, 0xd6, 0x65, 0x71, 3, 0xb6, 0x65, 0x71, 0x0c, 0xd7, 0x65,
+                ]),
+            ),
+            (
+                "memory-low",
+                "ADD.L (A0),D7\n CMP.L (A0),D7\n ADD.L D7,(A0)",
+                Some(&[0xde, 0x90, 0xbe, 0x90, 0xdf, 0x90]),
+            ),
+            ("memory-cmp-write", "CMP.L D15,(A0)", None),
+            ("memory-upper-base", "ADD.L D15,(A8)", None),
+            ("memory-register-range", "ADD.W (A0),D32", None),
+        ],
+    );
+    let (root, image) = super::native_source_cases::guest_image_for(&["68080"]);
+    super::native_source_cases::run_source_language_batch(&root, &image, &cases, cases.len());
+}
+
+#[test]
 #[ignore = "requires FS-UAE and fresh 68080 counter assembly proof"]
 fn native_m68080_counter_widths_fs_uae() {
     let cases = catalog_instruction_cases(

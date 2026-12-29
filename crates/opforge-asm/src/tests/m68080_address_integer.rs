@@ -2,6 +2,59 @@
 use super::*;
 
 #[test]
+fn m68080_banked_memory_add_cmp_words() {
+    // INT 250, 281–283, 308–310, 312/315/318. Use different EA and
+    // REG numbers so swapping fields cannot pass via a symmetric pair.
+    let cases: &[(&str, &[u8])] = &[
+        ("    ADD.L (A0),D15", &[0x71, 0x01, 0xde, 0x90]),
+        ("    CMP.L (A0),D15", &[0x71, 0x01, 0xbe, 0x90]),
+        ("    ADD.L D15,(A0)", &[0x71, 0x04, 0xdf, 0x90]),
+        ("    ADD.B (A2)+,D16", &[0x71, 0x02, 0xd0, 0x1a]),
+        ("    CMP.B (A2)+,D16", &[0x71, 0x02, 0xb0, 0x1a]),
+        ("    ADD.B D16,(A2)+", &[0x71, 0x08, 0xd1, 0x1a]),
+        ("    ADD.W -(A5),D27", &[0x71, 0x03, 0xd6, 0x65]),
+        ("    CMP.W -(A5),D27", &[0x71, 0x03, 0xb6, 0x65]),
+        ("    ADD.W D27,-(A5)", &[0x71, 0x0c, 0xd7, 0x65]),
+        ("    CMP.W -(A5),E19", &[0x71, 0x03, 0xb6, 0x65]),
+        ("    ADD.B E22,-(A1)", &[0x71, 0x0c, 0xdd, 0x21]),
+        ("    ADD.L (A0),D7", &[0xde, 0x90]),
+        ("    CMP.L (A0),D7", &[0xbe, 0x90]),
+        ("    ADD.L D7,(A0)", &[0xdf, 0x90]),
+    ];
+    for lockstep in [false, true] {
+        for (line, expected) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *expected,
+                "{line}, lockstep={lockstep}"
+            );
+        }
+        for line in [
+            "    CMP.L D15,(A0)",
+            "    CMP.W D31,-(A2)",
+            "    ADD.L D15,(A8)",
+            "    CMP.B (A9)+,D16",
+            "    ADD.W (A0),D32",
+            "    ADD.L D31,(A0),D8",
+        ] {
+            let (_, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(!diagnostics.is_empty(), "{line}, lockstep={lockstep}");
+        }
+    }
+    for cpu in [".cpu 68000", ".cpu 68020", ".cpu 68040"] {
+        for (line, _) in &cases[..3] {
+            let (_, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[cpu, line], false).unwrap();
+            assert!(!diagnostics.is_empty(), "{line}, {cpu}");
+        }
+    }
+}
+
+#[test]
 fn m68080_current_indexed_lea_and_banked_address_compare_words() {
     // Current INT decoder LEA/CMP rows and BANK layout; the first two
     // expectations are the confirmed corpus gaps, expressed as exact words.

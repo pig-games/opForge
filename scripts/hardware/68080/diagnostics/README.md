@@ -307,3 +307,5 @@ The predicted CMP flag pairs for A0 are `19/0B`, `14/09`, `12/00` and
 `18/01` respectively. The pairs distinguish all four D registers and
 both source buffers for every width. ADD writes only the selected low
 register bits or the first 1, 2 or 4 bytes of the A0 slot.
+The [Core 13020 captures](../core13020.md#banked-add-and-cmp-through-a0)
+matched all 216 records, including the flag pairs and both pointer offsets.

@@ -516,6 +516,12 @@ is 105. Verify the TEX receipt, input snapshots, bounds, guard bytes
 and selected addresses before running the REX control. Check every
 unchanged register and byte and require exactly one byte per REX.
 
+On [Core 13035](../core13035.md#new-texture-registers-and-coordinates)
+both captures matched the model from the earlier tests in full. Three
+operations per program matched both predictions. REX wrote one byte at
+each corresponding TEX address. This measures the tested combinations
+on this build. The architectural questions remain open.
+
 SHA-256 of each complete prediction, including the input snapshots and guards.
 
 | Program | Direct | Model from the earlier captures |

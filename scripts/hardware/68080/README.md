@@ -10,6 +10,10 @@ independent predictions. Seven additional controls reproduced the earlier
 addressing, texture, SPLATL, MOVE2 and rounding observations.
 Three [TEX and REX field controls](core13035.md#tex-and-rex-register-selection)
 then separated the bank used for Y, the stride and the data register.
+Two [further controls](core13035.md#new-texture-registers-and-coordinates)
+reproduced that selection with different registers and coordinates.
+All 120 TEX and 120 REX operations matched the model from the earlier
+captures. Only six matched a direct reading of the written operands.
 The assembler keeps the full decoder fields pending clarification.
 Six [register-list controls](core13035.md#data-and-vector-register-lists)
 matched all 30 cases, including the high repeat bit, wraparound and

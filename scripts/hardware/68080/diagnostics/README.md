@@ -40,7 +40,8 @@ test assumptions only with evidence.
 
 ## Follow-up captures
 
-Keep `capture.i` beside these sources when assembling. The shared writer
+Keep `capture.i` beside these sources when assembling. For `vector_math`
+and `vector_logic` also keep `vector_sources.i` alongside. The shared writer
 produces the same bytes as the standalone versions used for checkpoint 53.
 See the [matrix](../core13020.md) for all observations.
 
@@ -178,3 +179,36 @@ identify the exact binaries, including the original raw counter controls.
   $10, $01, $02, $04 and $08, in that order. Both paths sample CCR
   before setting the marker. D7 starts at $10000 and D31 at $40000.
   The last three groups select D31 with DBNE, DBNE.W and DBNE.L.
+* `fp_conditions` (904 bytes) records 108 pairs of D7 and path (3 taken,
+  15 fall-through), then FP1, FP2, FP17 and FP18 as doubles. Each FDBcc.L
+  and FDBRA.L follows comparisons 8 vs 2, 2 vs 8 and 8 vs 8. The final
+  nine rows use FDBGT, FDBLT.W and FDBEQ.L after FTST of 8, −1 and 0.
+
+## AMMX register and memory controls
+
+The [results](../core13020.md#condition-and-vector-controls) identify
+the assembler and Hunks. Sizes include the same four-byte guards. All
+vector slots contain 16 bytes, including those left partly untouched.
+
+* `vector_logic` (584 bytes) uses the `vector_math` groups and readbacks.
+  Each starts with BSEL into a destination filled with $5A. VAND, VOR,
+  VEOR, VANDN, VNOR, VMUL88, VMULHW and VMULLW follow.
+* `vector_bits` (392 bytes) takes V31 to V8, V15 to V24, then (A0) to
+  V24. Each records VLSR1, VLSL1, C2P and P2C of the same original,
+  then V0, V8, V15, V24 and V31 in order, omitting the destination.
+* `vector_splat` (408 bytes) uses D7, D15, D23, D31, (A0) and immediate.
+  Each records SPLATB, SPLATW, SPLATL and the opposite destination bank.
+  V24 and V8 alternate as destination. The final four longs are the D
+  sources in order. See [the immediate control](../core13020.md#splatl-immediate).
+* `raw_splat` (1352 bytes) has 28 rows of V8, V24, D0, D1, D2 and D3.
+  The first 16 vary the long immediate, destination, next two words and
+  instruction alignment. Four byte, four word, two D7 and two indirect
+  rows follow in source order. Each pair of MOVEQs updates D0 and D1.
+  D2 and D3 start at −3 and −4. The long data would set them if executed.
+* `vector_pixels` (216 bytes) records VMULA from V2 then (A0), PACKPIX
+  from V17/V2 then V2/V17, both UNPACKPIX registers from V18 then (A0),
+  and V0, V1, V2, V17 and V18. The two conversions use independent inputs.
+* `vector_masks` (1448 bytes) has V17 and V1, 32 STOREMASK slots, V17
+  and V1 again, then all 32 D mask registers. VMOVE16C.BM and .WM each
+  have 19 slots for counts 0–17 and 31. All 32 D count registers follow.
+  Plain indirect stores advance by a separate LEA. Unwritten bytes stay $CC.

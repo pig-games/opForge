@@ -8,6 +8,9 @@ The [Core 13035 matrix](core13035.md) covers the A6000 with EXP48.28 and
 ApolloOS 9.9.21b. All 720 banked arithmetic and logic records matched the
 independent predictions. Seven additional controls reproduced the earlier
 addressing, texture, SPLATL, MOVE2 and rounding observations.
+Three [TEX and REX field controls](core13035.md#tex-and-rex-register-selection)
+then separated the bank used for Y, the stride and the data register.
+The assembler keeps the full decoder fields pending clarification.
 
 The [Core 13020 matrix](core13020.md) covers EXP48.26 with ApolloOS
 9.9.19 beta and the [later ADD and CMP run](core13020.md#banked-add-and-cmp-through-a0)

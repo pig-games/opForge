@@ -44,7 +44,8 @@ Keep `capture.i` beside these sources when assembling. For `vector_math`
 and `vector_logic` include `vector_sources.i` in the same directory.
 For `bank_integer` and `bank_eor` also keep `bank_pairs.i`. The shared writer
 produces the same bytes as the standalone versions used for checkpoint 53.
-See the [matrix](../core13020.md) for all observations.
+See the [Core 13020](../core13020.md) and [Core 13035](../core13035.md)
+matrices for the observations on each configuration.
 
 | Fixture | Bytes | Contents in order |
 | --- | ---: | --- |
@@ -354,3 +355,42 @@ operations leave X unchanged, clear V and C, and set N and Z from the
 result. Preserve the high bits of a partial register destination or
 the remaining bytes of a partial memory destination. The unselected
 registers, A8 slot, A8 offset and all guards must stay intact.
+
+## TEX and REX field controls
+
+All three programs use `texture_fields.i` and `capture.i`. The two
+`_axes` programs also use `texture_axes.i`. Run the two read controls
+first. Inspect their full receipts, inputs, changed registers, offsets
+and guards before considering the store control. Each tested address
+interpretation must stay within its own 128-byte buffer.
+
+Every result array begins and ends with $A5 and $5A guard longs. Each
+register snapshot holds 24 big-endian longs. Read D1/D3/D4/D5, then the
+same four numbers plus 8, 16 and 24. A3–A5 and A11–A13 follow. The last
+two longs are the offsets of A2 and A10.
+
+* `raw_tex_fields` (9,512 bytes) has three groups of 33 snapshots.
+  The first is a baseline without TEX. Each of the next 32 uses fresh
+  inputs. Iterate base A2 then A10, stride D5/D13/D21/D29, destination
+  D1/D9/D17/D25 in the innermost loop. Offsets from the lower buffer
+  are 0 and 128. Lower byte i equals i, upper byte i equals $80+i.
+* `raw_tex_axes` and `raw_rex_axes` (17,672 bytes each) contain 48 rows
+  of 368 bytes. Each row has two independent 128-byte buffers, each
+  between $A5 and $5A guard longs, followed by one register snapshot.
+  A2 and A10 start at row offsets 4 and 140. TEX reads the same byte
+  patterns as above. REX starts with lower $CC and upper $DD. Check
+  every byte, including the other buffer. Expect one write per row.
+
+Rows 0–31 repeat the 32 combinations. Rows 32–39 vary one input field
+at a time. Rows 40–41 swap X and Y. Rows 42–43 change D17's high bits
+or low byte. Rows 44–47 change the low three data bits and cross the
+banks in reverse order. The [observed field selection](../core13035.md#tex-and-rex-register-selection)
+differs from reading all operands literally. Preserve both the direct
+predictions and actual values when comparing another core.
+
+For the [local FS-UAE comparison](../../../../agents/rules/fs-uae.md#guest-stack-for-native-cli-checks),
+set `OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536` when running
+`native_m68080_texture_probes_fs_uae`. With the inherited guest stack,
+the AmigaOS assembler rejected the multi-file `raw_tex_fields` during
+preparation. With 65,536 bytes it reproduced all three full Hunks and
+the 96-instruction mnemonic control. This checks assembly only.

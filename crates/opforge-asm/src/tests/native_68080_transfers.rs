@@ -249,9 +249,31 @@ fn native_m68080_tuple_addends_fs_uae() {
     run_motorola_catalog_cases("68080", ".fpu 68080\namount = 4\n", cases);
 }
 
-fn bank_probe_cases() -> Vec<Case> {
+fn diagnostic_hunk(name: &str, includes: &[&'static str], size: usize) -> Case {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/hardware/68080/diagnostics");
+    let dir = scratch();
+    let entry = fs::read_to_string(source.join(format!("{name}.asm"))).unwrap();
+    let output = format!("\"build/{name}.hunk\"");
+    assert_eq!(entry.matches(&output).count(), 1);
+    let mut files = vec![("entry.asm", entry.replace(&output, "\"out.bin\""))];
+    for include in includes.iter().copied().chain(["capture.i"]) {
+        let contents = fs::read_to_string(source.join(include)).unwrap();
+        fs::write(dir.0.join(include), &contents).unwrap();
+        files.push((include, contents));
+    }
+    let hunk = artifact_oracle(&dir.0, &files[0].1, &[], &[], None).unwrap();
+    assert!(hunk.starts_with(&[0, 0, 3, 0xf3]));
+    assert_eq!(hunk.len(), size, "{name}");
+    Case {
+        name: name.into(),
+        cpu: "68080".into(),
+        files,
+        expected: Some(hunk),
+    }
+}
+
+fn bank_probe_cases() -> Vec<Case> {
     [
         ("raw_bank_read", 144, 21904),
         ("raw_bank_write", 72, 11140),
@@ -260,19 +282,8 @@ fn bank_probe_cases() -> Vec<Case> {
     ]
     .into_iter()
     .map(|(name, rows, size)| {
-        let dir = scratch();
-        let entry = fs::read_to_string(source.join(format!("{name}.asm"))).unwrap();
-        let output = format!("\"build/{name}.hunk\"");
-        assert_eq!(entry.matches(&output).count(), 1);
-        let mut files = vec![("entry.asm", entry.replace(&output, "\"out.bin\""))];
-        for include in ["bank_alu.i", "capture.i"] {
-            let contents = fs::read_to_string(source.join(include)).unwrap();
-            fs::write(dir.0.join(include), &contents).unwrap();
-            files.push((include, contents));
-        }
-        let hunk = artifact_oracle(&dir.0, &files[0].1, &[], &[], None).unwrap();
-        assert!(hunk.starts_with(&[0, 0, 3, 0xf3]));
-        assert_eq!(hunk.len(), size, "{name}");
+        let case = diagnostic_hunk(name, &["bank_alu.i"], size);
+        let hunk = case.expected.as_ref().unwrap();
         assert_eq!(
             hunk.windows(SEED_LOADS.len())
                 .filter(|w| *w == SEED_LOADS)
@@ -280,12 +291,7 @@ fn bank_probe_cases() -> Vec<Case> {
             rows,
             "{name}"
         );
-        Case {
-            name: name.into(),
-            cpu: "68080".into(),
-            files,
-            expected: Some(hunk),
-        }
+        case
     })
     .collect()
 }
@@ -293,6 +299,92 @@ fn bank_probe_cases() -> Vec<Case> {
 #[test]
 fn m68080_bank_probes_reseed_every_observation() {
     bank_probe_cases();
+}
+
+fn texture_probe_cases() -> Vec<Case> {
+    use std::fmt::Write as _;
+
+    let axes = ["texture_fields.i", "texture_axes.i"];
+    let fields = diagnostic_hunk("raw_tex_fields", &["texture_fields.i"], 12156);
+    let reads = diagnostic_hunk("raw_tex_axes", &axes, 19288);
+    let writes = diagnostic_hunk("raw_rex_axes", &axes, 19288);
+    let mut source = String::from(".module main\n.cpu 68080\n.section code, kind=code\n");
+    let mut expected = Vec::new();
+    // The first 32 rows cross all three banks. The remaining rows vary
+    // one input, swap coordinates or move the data operand to D3's group.
+    let mut operands = Vec::new();
+    for base in [2_u16, 10] {
+        for stride in [5, 13, 21, 29] {
+            for data in [1, 9, 17, 25] {
+                operands.push((base, 3, 4, stride, data));
+            }
+        }
+    }
+    operands.extend([(10, 3, 4, 5, 1); 6]);
+    operands.extend([(2, 3, 4, 5, 1); 2]);
+    operands.extend([(10, 4, 3, 5, 1), (2, 4, 3, 5, 1)]);
+    operands.extend([(2, 3, 4, 21, 1); 2]);
+    for (stride, data) in [(5, 27), (13, 19), (21, 11), (29, 3)] {
+        operands.push((10, 3, 4, stride, data));
+    }
+
+    // AMMX 69/70 with confirmed mode 110 and address selectors. Each
+    // six-byte instruction is bracketed by two four-byte BSRs. The field
+    // probe also records the initial state before each group of 32.
+    for (row, (base, x, y, stride, data)) in operands.into_iter().enumerate() {
+        let ea = format!("(A{base},A{x},A{y}*D{stride})");
+        writeln!(source, " TEX {ea},D{data}\n REX D{data},{ea}").unwrap();
+        let first =
+            0xfe30 | ((base & 8) << 5) | (base & 7) | ((stride & 16) << 3) | ((data & 16) << 2);
+        let second = ((stride & 15) << 12) | ((data & 15) << 8);
+        let third = 0x8008 | (y << 12) | x;
+        for (case, opcode) in [(&reads, 0x3e), (&writes, 0x3f)] {
+            let words = [first, second | opcode, third]
+                .map(u16::to_be_bytes)
+                .concat();
+            let at = 116 + 14 * row;
+            assert_eq!(
+                &case.expected.as_ref().unwrap()[at..at + 6],
+                words,
+                "{ea} row {row}"
+            );
+            if row < 32 && opcode == 0x3e {
+                for seed in 0..3 {
+                    let at = 140 + (8 + 32 * 14) * seed + 14 * row;
+                    assert_eq!(
+                        &fields.expected.as_ref().unwrap()[at..at + 6],
+                        words,
+                        "seed {seed} row {row}"
+                    );
+                }
+            }
+            expected.extend(words);
+        }
+    }
+    source.push_str(".endsection\n.output \"out.bin\", format=hunk, sections=code\n.endmodule\n");
+    let dir = scratch();
+    let hunk = artifact_oracle(&dir.0, &source, &[], &[], None).unwrap();
+    assert_eq!(expected.len(), 96 * 6);
+    assert_eq!(&hunk[32..hunk.len() - 4], expected);
+    let mnemonics = Case {
+        name: "texture-bank-words".into(),
+        cpu: "68080".into(),
+        files: vec![("entry.asm", source)],
+        expected: Some(hunk),
+    };
+    vec![fields, reads, writes, mnemonics]
+}
+
+#[test]
+fn m68080_texture_probes_keep_all_three_selectors_independent() {
+    texture_probe_cases();
+}
+
+#[test]
+#[ignore = "requires FS-UAE and fresh full Hunk output for the texture controls"]
+fn native_m68080_texture_probes_fs_uae() {
+    let (root, image) = guest_image_for(&["68080"]);
+    run_declared(&root, &image, &texture_probe_cases());
 }
 
 // A field from an enclosing scope is a scalar. A potential whole-operand

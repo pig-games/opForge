@@ -5172,7 +5172,7 @@ fn m68080_current_banked_move2_and_texture_words() {
     // Word 2 AA,BB,CC are independent two-bit bank selectors.
     // TEX/REX W1 B,D extend the four-bit scalar fields in W2.
     let cases: &[(&str, &[u8])] = &[
-        // Lock the decoder words independently of Core 13020 bank behavior.
+        // Lock the decoder words independently of Core 13020/13035 bank behavior.
         (
             "    TEX (A2,A3,A4*D5),D1",
             &[0xfe, 0x32, 0x51, 0x3e, 0xc0, 0x0b],
@@ -5184,6 +5184,18 @@ fn m68080_current_banked_move2_and_texture_words() {
         (
             "    TEX (A10,A3,A4*D5),D1",
             &[0xff, 0x32, 0x51, 0x3e, 0xc0, 0x0b],
+        ),
+        (
+            "    TEX (A10,A4,A3*D5),D1",
+            &[0xff, 0x32, 0x51, 0x3e, 0xb0, 0x0c],
+        ),
+        (
+            "    TEX (A10,A3,A4*D21),D11",
+            &[0xff, 0xb2, 0x5b, 0x3e, 0xc0, 0x0b],
+        ),
+        (
+            "    REX D19,(A10,A3,A4*D13)",
+            &[0xff, 0x72, 0xd3, 0x3f, 0xc0, 0x0b],
         ),
         (
             "    TEX (A2,A3,A4*D5),D17",
@@ -5259,6 +5271,8 @@ fn m68080_current_banked_move2_and_texture_words() {
             "    MOVE2.L (A2)+,.pair(V17,D27)",
             "    TEX (A0,A1,A2*V8),D15",
             "    TEX (A8,A9,A2*D20),D25",
+            "    TEX (A10,A3,A12*D5),D1",
+            "    REX D1,(A10,A11,A4*D5)",
             "    REX D25,(A9,A3,A12*D21)",
             "    REX V31,(A7,A0,A1*D0)",
         ] {

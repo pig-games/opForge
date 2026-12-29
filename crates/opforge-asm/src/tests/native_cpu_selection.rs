@@ -2217,6 +2217,18 @@ fn native_m68080_tex_expression_paths_fs_uae() {
             "REX D4,(A0,A2,A1*D3)",
             Some(&[0xfe, 0x30, 0x34, 0x3f, 0x90, 0x0a]),
         ),
+        (
+            "apollo-off-texture-banks",
+            ".apollo off\n TEX (A2,A3,A4*D21),D1\n REX D17,(A2,A3,A4*D5)",
+            Some(&[
+                0xfe, 0xb2, 0x51, 0x3e, 0xc0, 0x0b, 0xfe, 0x72, 0x51, 0x3f, 0xc0, 0x0b,
+            ]),
+        ),
+        (
+            "apollo-off-retired-tex",
+            ".apollo off\n TEX8.512 (A0,(A1,A2)),D0",
+            None,
+        ),
         ("retired-tex8", "TEX8.512 (A0,(A1,A2)),D0", None),
         ("retired-tex16", "TEX16.256 (A0,(A1,A2)),D1", None),
         ("retired-tex24", "TEX24.64 (A0,(A1,A2))*D0,D2", None),

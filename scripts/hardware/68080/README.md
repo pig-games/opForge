@@ -101,6 +101,35 @@ advances, both halves of the shifted vector, masked bytes and guards
 before reporting success. It requires the updated 68080 encoder.
 Run it separately from the original manifest.
 
+### Comparing the Mac and AmigaOS assemblers
+
+The host check builds all 18 fixtures and 69 diagnostics. It redirects each
+program's output to `out.bin` in a fresh directory and keeps the original
+instructions, data and includes.
+
+```sh
+cargo test --locked -p asm --lib m68080_remaining_hardware_probes_assemble_as_complete_hunks
+```
+
+For the guest comparison, set up the [FS-UAE environment](../../../agents/rules/fs-uae.md#environment-and-invocation)
+and a current AmigaOS CLI with the 68080 package embedded. Set
+`OPFORGE_MACRO_IMAGE` to that CLI's absolute path. Run serially with the
+[larger guest stack](../../../agents/rules/fs-uae.md#guest-stack-for-native-cli-checks).
+
+```sh
+OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536 cargo test --locked -p asm --lib -- \
+  --ignored --nocapture --test-threads=1 \
+  native_m68080_bank_probe_hunks_fs_uae native_m68080_texture_probes_fs_uae \
+  native_m68080_repeat_probes_fs_uae native_m68080_arithmetic_probes_fs_uae \
+  native_m68080_remaining_probe_hunks_fs_uae
+```
+
+The four focused groups check 19 diagnostics and their instruction controls.
+The remaining group discovers the other 68 programs in both directories.
+Each program requires fresh guest completion, exit code zero and a complete
+Hunk matching the Rust assembler byte for byte. FS-UAE runs the assembler
+only. Keep the A6000 execution receipts separate.
+
 ### Legacy Core 13018 CLI runner
 
 This runner uses a different transport with remote shell support and cannot

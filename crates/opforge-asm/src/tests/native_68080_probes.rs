@@ -4,32 +4,85 @@
 //! Rebuild complete hardware diagnostics and compare their literal control
 //! sites with independent decoder fields and mnemonic-only programs.
 use super::{artifact_oracle, scratch, Case, SEED_LOADS};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn diagnostic_hunk(name: &str, includes: &[&'static str], size: usize) -> Case {
-    let source =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/hardware/68080/diagnostics");
+fn probe_dir(folder: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/hardware/68080")
+        .join(folder)
+}
+
+fn probe_hunk(source: &Path, name: &str, includes: &[&'static str]) -> Case {
     let dir = scratch();
     let entry = fs::read_to_string(source.join(format!("{name}.asm"))).unwrap();
     let output = format!("\"build/{name}.hunk\"");
-    assert_eq!(entry.matches(&output).count(), 1);
+    assert_eq!(entry.matches(&output).count(), 1, "{name}");
     let mut files = vec![("entry.asm", entry.replace(&output, "\"out.bin\""))];
+    // Some programs include capture.i through a shared setup file.
     for include in includes.iter().copied().chain(["capture.i"]) {
+        let quoted = format!("\"{include}\"");
+        if !files.iter().any(|(_, text)| text.contains(&quoted)) {
+            continue;
+        }
         let contents = fs::read_to_string(source.join(include)).unwrap();
         fs::write(dir.0.join(include), &contents).unwrap();
         files.push((include, contents));
     }
-    let hunk = artifact_oracle(&dir.0, &files[0].1, &[], &[], None).unwrap();
-    assert!(hunk.starts_with(&[0, 0, 3, 0xf3]));
-    assert_eq!(hunk.len(), size, "{name}");
+    let hunk = artifact_oracle(&dir.0, &files[0].1, &[], &[], None)
+        .unwrap_or_else(|err| panic!("{name}: {err}"));
+    assert!(hunk.starts_with(&[0, 0, 3, 0xf3]), "{name}");
+    assert!(hunk.ends_with(&[0, 0, 3, 0xf2]), "{name}");
     Case {
         name: name.into(),
         cpu: "68080".into(),
         files,
         expected: Some(hunk),
     }
+}
+
+fn diagnostic_hunk(name: &str, includes: &[&'static str], size: usize) -> Case {
+    let case = probe_hunk(&probe_dir("diagnostics"), name, includes);
+    assert_eq!(case.expected.as_ref().unwrap().len(), size, "{name}");
+    case
+}
+
+// Keep the focused tests' word and size checks. Derive their names from the
+// cases themselves so a new standalone program always gets a guest run.
+pub(super) fn remaining_probe_cases() -> Vec<Case> {
+    let focused = bank_probe_cases()
+        .into_iter()
+        .chain(texture_probe_cases())
+        .chain(repeat_probe_cases())
+        .chain(arithmetic_probe_cases())
+        .map(|case| case.name)
+        .collect::<BTreeSet<_>>();
+    let mut cases = Vec::new();
+    let mut names = BTreeSet::new();
+    for (folder, minimum) in [("fixtures", 18), ("diagnostics", 69)] {
+        let dir = probe_dir(folder);
+        let mut paths = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "asm"))
+            .collect::<Vec<_>>();
+        paths.sort();
+        assert!(paths.len() >= minimum, "missing 68080 {folder}");
+        for path in paths {
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            assert!(names.insert(name.to_owned()), "duplicate probe {name}");
+            if !focused.contains(name) {
+                cases.push(probe_hunk(
+                    &dir,
+                    name,
+                    &["bank_pairs.i", "vector_sources.i"],
+                ));
+            }
+        }
+    }
+    cases
 }
 
 pub(super) fn bank_probe_cases() -> Vec<Case> {

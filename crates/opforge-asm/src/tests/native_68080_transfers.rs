@@ -257,6 +257,18 @@ fn m68080_bank_probes_reseed_every_observation() {
 }
 
 #[test]
+fn m68080_remaining_hardware_probes_assemble_as_complete_hunks() {
+    assert!(!probes::remaining_probe_cases().is_empty());
+}
+
+#[test]
+#[ignore = "requires FS-UAE and fresh Hunk output for the remaining hardware programs"]
+fn native_m68080_remaining_probe_hunks_fs_uae() {
+    let (root, image) = guest_image_for(&["68080"]);
+    run_declared(&root, &image, &probes::remaining_probe_cases());
+}
+
+#[test]
 fn m68080_texture_probes_keep_all_three_selectors_independent() {
     texture_probe_cases();
 }

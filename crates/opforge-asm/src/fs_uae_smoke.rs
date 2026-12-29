@@ -4277,6 +4277,10 @@ pub(crate) mod compact_cli_input;
 mod native_cpu_selection;
 
 #[cfg(test)]
+#[path = "tests/native_68080_transfers.rs"]
+mod native_68080_transfers;
+
+#[cfg(test)]
 #[path = "tests/native_riscv32_packages.rs"]
 mod native_riscv32_packages;
 

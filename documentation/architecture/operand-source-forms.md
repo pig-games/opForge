@@ -133,6 +133,27 @@ The native path evaluator uses the bounded tuple selector for the prefix
 form and the existing nested traversal for a leading parenthesis. The
 package still supplies the register classes, scale and displacement rules.
 
+The native binder reads the physical statement head selected by PRVM.
+A dotted displacement such as `target.W` can be a package member before
+the opening parenthesis or in the first slot inside it. The active package
+must have a tuple projection for that head, qualifier, operand position,
+field, item and arity. A whole-operand member rule alone cannot select a
+tuple field. Exact register names keep priority. A visible declaration
+for the full spelling, such as `Frame.w`, supplies its scalar value in
+either position. The scope lookup allocates no identities. Nested source
+names outside the package dictionary compile as scalar expressions,
+preserving their fixups.
+
+A later declaration of the exact dotted name also takes priority over an
+inferred suffix. The host requests layout stabilization when an unresolved
+suffix can change the instruction width and all following addresses. The
+native binder retains both the full spelling and the possible base until
+the lexical scope is complete. If the full name wins, identity remapping
+marks the suffix in the prepared record. The tuple reader then selects
+the scalar and advances past the entire member without resizing the
+record. Otherwise the base and package field remain separate. An explicit
+`(target).W` continues to request the package field.
+
 The BS43 header adds an eight-byte identifier for the ordered spelling domain
 at offset 254 and a four-byte dictionary capacity at offset 262. Both use
 big-endian order. Packages generated together carry the same domain and capacity.

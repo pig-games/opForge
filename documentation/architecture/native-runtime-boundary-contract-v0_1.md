@@ -218,13 +218,30 @@ class. A shared bucket or a table with more than 254 rows uses ordered search.
 Binding a package clears the previous lease even if the package address is
 unchanged. Unordered instruction tables retain the full scan.
 
+For value triples with a package-proven immediate position, the exporter
+uses shape 13 for a trailing `#` and shape 11 for a leading or middle
+`#`. This matches the split made by both preparation and encoding.
+The sequence still checks each operand role and the immediate range.
+
 The [tuple reader](../../native/motorola68000/amigaos/assembler/prepare/tuples.asm)
 selects an item only after validating the complete numeric operand.
 A leading scalar counts as the first item. Parentheses around a single
-scalar expose the inner capsule. Name and product spans keep their original
-bounds. A failed selection restores the input bounds and clears the arity.
+scalar expose the inner capsule. A field-qualified scalar keeps its complete
+member span for package selection. Omitted slots are single tokens and
+require three items. Name and product spans keep their original bounds.
+A failed selection restores the input bounds and clears the arity.
 The reader checks framing only. Register meaning and expression evaluation
 stay with the package and expression owners.
+
+An opening parenthesis after an operator belongs to the scalar expression.
+The nested reader uses the preceding token kind, skipping its payload.
+For example, the product in `(A0,D1.W*(1+0))` retains its entire scale.
+
+In flat output, a tuple fixup uses the same translation proof for
+`label+constant` as a width-selecting scalar. A single address keeps
+its identity even for a fixed-width instruction. A numeric sum has no
+target. The selected package program owns any PC adjustment and field
+range check. Hunk fixups continue to use section provenance.
 
 ## Selected instruction result
 

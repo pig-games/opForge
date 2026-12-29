@@ -3,6 +3,8 @@
 	.module opforge.assembler.prepare.shapes
 	.cpu 68020
 	.use opforge.assembler.prepare.expression as expression
+	.use opforge.assembler.source.records as source
+	.use opforge.vm.prvm.abi as abi
 
 NAME_TAG_MAX = 1
 OPEN_PAREN = 14
@@ -42,23 +44,37 @@ done
 ; otherwise 0 (unknown/nonmember). Other registers preserved; CCR reflects D0.
 ; No values, names or package data are consulted.
 isMember	.block
+	bsr.w memberKind
+	cmpi.l #MEMBER_PACKAGE, d0
+	beq.w yes
+	moveq #0, d0
+	rts
+yes
+	moveq #1, d0
+	rts
+	.bend  ; isMember
+
+; A0/A1=bounded operand. D0=0 for nonmembers, otherwise one of the
+; following kinds. Preserve all other registers. Check the same capsule
+; and suffix bounds for a package field and a resolved dotted symbol.
+MEMBER_PACKAGE = 1
+MEMBER_EXACT = 2
+memberKind	.block
 	movem.l d1-d3/a0-a2, -(sp)
 	move.l a1, d0
 	sub.l a0, d0
-	cmpi.l #8, d0
+	cmpi.l #source.TUPLE_SUFFIX_BYTES+2, d0
 	blo.w no
-	cmpi.b #14, (a0)+
+	cmpi.b #abi.PRVM_TOKEN_KIND_OPEN_PAREN, (a0)+
 	bne.w no
 	movea.l a1, a2
-	subq.l #6, a2
-	cmpi.b #15, (a2)
+	suba.w #source.TUPLE_SUFFIX_BYTES, a2
+	cmpi.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, source.TupleSuffix.Close(a2)
 	bne.w no
-	cmpi.b #7, 1(a2)
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, source.TupleSuffix.Dot(a2)
 	bne.w no
-	cmpi.b #1, 2(a2)
+	cmpi.b #source.TOKEN_NAME_MAX, source.TupleSuffix.Field+source.NameToken.Kind(a2)
 	bhi.w no
-	tst.b 5(a2)
-	bne.w no
 	; A compiled expression is opaque: literal bytes must never be scanned
 	; as punctuation or symbol tokens.
 	jsr expression.capsuleSpan
@@ -67,14 +83,21 @@ isMember	.block
 	adda.l d1, a0
 	cmpa.l a2, a0
 	bne.w no
-	moveq #1, d0
+	tst.b source.TupleSuffix.Field+source.NameToken.Qualifier(a2)
+	beq.w packageMember
+	cmpi.b #source.EXACT_TUPLE_QUALIFIER, source.TupleSuffix.Field+source.NameToken.Qualifier(a2)
+	bne.w no
+	moveq #MEMBER_EXACT, d0
+	bra.w done
+packageMember
+	moveq #MEMBER_PACKAGE, d0
 	bra.w done
 no
 	moveq #0, d0
 done
 	movem.l (sp)+, d1-d3/a0-a2
 	rts
-	.bend  ; isMember
+	.bend  ; memberKind
 
 ; A0/A1=bounded operand. D0=1 only for a complete nonempty sequence of
 ; unqualified numeric names joined by '-' or '/'. This proves a raw list root

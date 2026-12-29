@@ -2290,7 +2290,7 @@ recordReady
 	beq.w wrappedRegister
 	cmpi.b #11, d0
 	beq.w tupleItem
-	cmpi.b #12, d0
+	cmpi.b #package.PROJECTION_TUPLE_VALUE, d0
 	beq.w tupleItem
 	cmpi.b #13, d0
 	beq.w tupleItem
@@ -2701,7 +2701,7 @@ inputReady
 	beq.w memberTarget
 	cmpi.b #package.PROJECTION_TUPLE_MEMBER, package.Projection.Kind(a4)
 	beq.w tupleMemberTarget
-	cmpi.b #12, package.Projection.Kind(a4)
+	cmpi.b #package.PROJECTION_TUPLE_VALUE, package.Projection.Kind(a4)
 	bne.w bad
 	bsr.w operandSpan
 	tst.l d0
@@ -2736,7 +2736,7 @@ targetSpanReady
 	; undefined label has no usable section provenance yet; ExprVM owns that
 	; unresolved decision. Preserve the bounded span for resolved-value proof.
 	movem.l a0-a1, -(sp)
-	cmpi.b #12, package.Projection.Kind(a4)
+	cmpi.b #package.PROJECTION_TUPLE_VALUE, package.Projection.Kind(a4)
 	bne.w scalarValue
 	bsr.w projectionTupleItem
 	bra.w valueProjected
@@ -2791,17 +2791,23 @@ targetName
 	cmpi.b #expression.COMPILED_TAG, (a0)
 	bne.w targetReady
 affineIdentity
-	; Flat output erases address provenance in ordinary arithmetic. When
-	; choosing a width, retain a single label through an absolute addend
-	; just as for exact names. Only the first scalar operand drives width.
+	; Flat arithmetic erases address provenance. A tuple fixup still
+	; distinguishes an absolute displacement from a label plus an addend,
+	; including when the row has a fixed width. The package owns the PC bias.
 	tst.w package.Context.Relocatable(a2)
 	bne.w ordinaryAffine
+	cmpi.b #package.PROJECTION_TUPLE_VALUE, package.Projection.Kind(a4)
+	beq.w flatTarget
+	cmpi.b #package.PROJECTION_TUPLE_MEMBER, package.Projection.Kind(a4)
+	beq.w flatTarget
+	; Only the first scalar operand drives width selection.
 	tst.b package.Row.Unstable(a5)
 	beq.w ordinaryAffine
 	tst.b package.Projection.Operand(a4)
 	bne.w ordinaryAffine
 	cmpi.b #PROJECTION_EXPRESSION, package.Projection.Kind(a4)
 	bne.w ordinaryAffine
+flatTarget
 	jsr references.proveTranslation
 	cmpi.l #references.STATUS_CLEAR, d0
 	beq.w targetReady
@@ -3320,7 +3326,7 @@ projectionTupleItem	.block
 	beq.w arity
 	bsr.w tupleProjectionSpan
 	bne.w return
-	cmpi.b #12, package.Projection.Kind(a4)
+	cmpi.b #package.PROJECTION_TUPLE_VALUE, package.Projection.Kind(a4)
 	beq.w scalar
 	cmpi.b #PROJECTION_TUPLE_IDENTITY, package.Projection.Kind(a4)
 	beq.w identity

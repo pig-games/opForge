@@ -288,6 +288,10 @@ Keep `bank_alu.i` and `capture.i` beside both probes. Assemble from the
 diagnostics directory with a local `build` directory. Run `raw_bank_read`
 first. Check every pointer and buffer before running `raw_bank_write`.
 Both programs emit the tested instructions as literal words.
+The setup macro derives the A8 offset as the A0 offset plus 12, including
+in predecrement trials. This keeps every macro within nine parameters.
+The AmigaOS and host assemblers produce the same two Hunks as the
+original hardware controls.
 
 The [banked MOVE](#banked-move-through-a0) 52-byte record layout also
 applies here. The read probe has 144 records (7,496 bytes including the

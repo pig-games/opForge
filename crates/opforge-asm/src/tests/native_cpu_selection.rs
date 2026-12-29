@@ -3794,7 +3794,7 @@ fn native_m680x_auto_index_fs_uae() {
     run_catalog_cases(&["motorola6800"], &cases);
 }
 
-fn run_motorola_catalog_cases(
+pub(super) fn run_motorola_catalog_cases(
     cpu: &str,
     preamble: &str,
     instructions: &[(&str, &str, Option<&[u8]>)],

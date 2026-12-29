@@ -1528,6 +1528,9 @@ fn write_candidate(
         | "direct_register_register"
         | "register_direct_register"
         | "immediate_direct_register" => 11,
+        // The native classifier distinguishes a hash on the third operand
+        // before it checks the projected register and memory roles.
+        _ if value_triple_immediate == Some(2) => 13,
         _ if value_triple_immediate.is_some() => 11,
         "register_register_immediate" => 12,
         "direct_direct_immediate" => 13,
@@ -1701,8 +1704,8 @@ fn write_candidate(
     Ok(())
 }
 
-// Native uses its value-triple envelope for these operand orders. Its
-// coarser shape is safe only when the leading match proves all three slots.
+// The native triple shapes are coarser than these operand orders. Use
+// them only when the leading match proves all three slots.
 fn value_triple_immediate(shape: &str, recipe: &CandidateRecipe) -> Option<u8> {
     let operand = match shape {
         "immediate_register_register" => 0,

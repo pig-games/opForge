@@ -15,15 +15,15 @@ Trials .macro
         ; Run after raw_bank_read. INT 250 and 312/315/318.
         ; AA selects the source D7/D15/D23/D31. BB stays zero.
         ; Long, byte, word. Each group uses (A0), (A0)+, -(A0).
-        .Banks $df90,$7104,$7108,$710c,4,16
-        .Banks $df98,$7104,$7108,$710c,4,16
-        .Banks $dfa0,$7104,$7108,$710c,8,20
-        .Banks $df10,$7104,$7108,$710c,4,16
-        .Banks $df18,$7104,$7108,$710c,4,16
-        .Banks $df20,$7104,$7108,$710c,5,17
-        .Banks $df50,$7104,$7108,$710c,4,16
-        .Banks $df58,$7104,$7108,$710c,4,16
-        .Banks $df60,$7104,$7108,$710c,6,18
+        .Banks $df90,$7104,$7108,$710c,4
+        .Banks $df98,$7104,$7108,$710c,4
+        .Banks $dfa0,$7104,$7108,$710c,8
+        .Banks $df10,$7104,$7108,$710c,4
+        .Banks $df18,$7104,$7108,$710c,4
+        .Banks $df20,$7104,$7108,$710c,5
+        .Banks $df50,$7104,$7108,$710c,4
+        .Banks $df58,$7104,$7108,$710c,4
+        .Banks $df60,$7104,$7108,$710c,6
 .endmacro
 Message .macro
         .byte "OBS raw_bank_write",10,0

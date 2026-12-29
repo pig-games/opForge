@@ -6711,14 +6711,15 @@ selectFileIdentity	.block
 
 ; Writer's optional member callback: A0=writer.Frame,A1=current token.
 ; D0=0 member/1 ordinary/2 invalid,D1=base ID,D2=field ID,D3=base qualifier;
-; CCR=D0. Preserve D4-D7/A2-A6; inspect only captured lexical storage.
+; CCR=D0. Preserve D4-D7/A2-A6. Pass the lexical scope for name precedence.
 bindMember	.block
-	movem.l a2-a3, -(sp)
+	movem.l a2-a4, -(sp)
 	movea.l writer.Frame.Context(a0), a2
+	lea SCOPE_STATE(a2), a4
 	movea.l PACKAGE_BASE(a2), a2
 	lea lookupPackage, a3
 	jsr members.bind
-	movem.l (sp)+, a2-a3
+	movem.l (sp)+, a2-a4
 	tst.l d0
 	rts
 	.bend  ; bindMember

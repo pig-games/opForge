@@ -107,7 +107,7 @@ done
 ; A0/A1=exact raw operand,A2=raw package header; A3/A4=destination.
 ; D0/CCR=status,
 ; A0/A3 advance. Preserves D1-D7/A1-A2/A4-A6. Partial output is scratch.
-; Retains parentheses/brackets and tuple commas; leaves use products.prepare.
+; Retains parentheses/brackets and tuple commas. Source symbols are scalars.
 prepare	.block
 	movem.l d1-d7/a1-a2/a4-a6, -(sp)
 	move.l a2, d7
@@ -554,6 +554,13 @@ open
 	bne.w opened
 	cmpa.l a0, a2
 	beq.w opened
+	; A group after an operator belongs to its expression. Track the
+	; preceding token kind, since its last payload byte may be anything.
+	cmpi.b #abi.PRVM_TOKEN_KIND_OPERATOR_FIRST, d6
+	blo.w prefix
+	cmpi.b #abi.PRVM_TOKEN_KIND_OPERATOR_LAST, d6
+	bls.w opened
+prefix
 	movea.l a2, a5
 opened
 	addq.l #1, d4
@@ -562,6 +569,7 @@ close
 	subq.l #1, d4
 	bmi.w bad
 token
+	move.b (a2), d6
 	bsr.w tokenBytes
 	bne.w bad
 	adda.l d1, a2
@@ -576,6 +584,25 @@ scanned
 	beq.w wrapper
 	cmpi.b #RAW_BRACKET_OPEN, d2
 	beq.w wrapper
+	; As for a bare operand, binding has already assigned package identities
+	; to register leaves. Compile a lone source name just like a sum or
+	; literal so tuple projections can evaluate it and retain fixup identity.
+	cmpi.b #RAW_NAME_MAX, d2
+	bhi.w product
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #source.NAME_TOKEN_BYTES, d0
+	bne.w product
+	movea.l d7, a2
+	move.w source.NameToken.Id(a0), d0
+	cmp.w package.Header.NameCount(a2), d0
+	blo.w product
+	jsr expression.compile
+	bne.w done
+	cmpa.l a1, a0
+	bne.w bad
+	bra.w done
+product
 	jsr products.prepare
 	bra.w done
 member

@@ -1423,9 +1423,19 @@ fn project_runtime_input(
         };
         let matched = match expr {
             Expr::Member { field: actual, .. } => actual.eq_ignore_ascii_case(field),
-            Expr::Identifier(name, _) => name
-                .rsplit_once('.')
-                .is_some_and(|(_, actual)| actual.eq_ignore_ascii_case(field)),
+            // An exact declaration is a scalar tuple item. A forward name
+            // can otherwise change from a field projection to a scalar
+            // after sizing, leaving later labels at provisional offsets.
+            Expr::Identifier(name, _) => name.rsplit_once('.').is_some_and(|(_, actual)| {
+                let ctx = expr_ctx.assembler_ctx;
+                if !actual.eq_ignore_ascii_case(field) || ctx.has_symbol(name) {
+                    return false;
+                }
+                if ctx.pass() == 1 {
+                    ctx.request_layout_stabilization();
+                }
+                true
+            }),
             _ => false,
         };
         return Ok(matched.then_some(0));

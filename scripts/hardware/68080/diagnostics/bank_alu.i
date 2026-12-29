@@ -6,7 +6,7 @@
         DATASTM D23,#0,(A0)+
         DATASTM D31,#0,(A0)+
         LEA observed,A1
-Setup .macro seeds,slot,other,flags,base,alias
+Setup .macro seeds,slot,other,flags,base
         LEA .seeds,A0
         DATALDM (A0)+,D7,#0
         DATALDM (A0)+,D15,#0
@@ -15,7 +15,7 @@ Setup .macro seeds,slot,other,flags,base,alias
         MOVE.L #.slot,4(A1)
         MOVE.L #.other,16(A1)
         LEA .base(A1),A0
-        LEA .alias(A1),A8
+        LEA .base+12(A1),A8
         MOVEQ #.flags,D6
         MOVE D6,CCR
 .endmacro
@@ -34,25 +34,25 @@ Record .macro
         DATASTM D23,#0,(A1)+
         DATASTM D31,#0,(A1)+
 .endmacro
-Four .macro opcode,p1,p2,p3,base,alias,seeds,slot,other,flags
-        .Setup .seeds,.slot,.other,.flags,.base,.alias
+Four .macro opcode,p1,p2,p3,base,seeds,slot,other,flags
+        .Setup .seeds,.slot,.other,.flags,.base
         .word .opcode
         .Record
-        .Setup .seeds,.slot,.other,.flags,.base,.alias
+        .Setup .seeds,.slot,.other,.flags,.base
         .word .p1,.opcode
         .Record
-        .Setup .seeds,.slot,.other,.flags,.base,.alias
+        .Setup .seeds,.slot,.other,.flags,.base
         .word .p2,.opcode
         .Record
-        .Setup .seeds,.slot,.other,.flags,.base,.alias
+        .Setup .seeds,.slot,.other,.flags,.base
         .word .p3,.opcode
         .Record
 .endmacro
-Banks .macro opcode,p1,p2,p3,base,alias
+Banks .macro opcode,p1,p2,p3,base
         ; The two CCR observations for each CMP identify all eight
         ; combinations of the four D registers with either memory slot.
-        .Four .opcode,.p1,.p2,.p3,.base,.alias,first,$40404040,$c0817253,$13
-        .Four .opcode,.p1,.p2,.p3,.base,.alias,second,$b0a39189,$30515253,$0c
+        .Four .opcode,.p1,.p2,.p3,.base,first,$40404040,$c0817253,$13
+        .Four .opcode,.p1,.p2,.p3,.base,second,$b0a39189,$30515253,$0c
 .endmacro
         .Trials
         LEA saved,A0

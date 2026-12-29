@@ -93,7 +93,6 @@ const PARAM_PERM_SECOND: &str = "enc.m68080.perm-second";
 const PARAM_AMMX_THREE_REGISTER_SECOND: &str = "enc.m68080.ammx-three-register-second";
 const PARAM_AMMX_VEA_BASE_FIRST: &str = "enc.m68080.ammx-vea-base-first";
 const PARAM_MOVE16_COUNT_SECOND: &str = "enc.m68080.move16-count-second";
-const FIXUP_EXTENDED_SHORT: &str = "fix.m68080.extended-short";
 const PARAM_SCALAR_BYTE: &str = "enc.template.scalar-byte";
 const VALUE_PERM_SELECTOR: &str = "scalar.m68080.perm-selector";
 const VALUE_PACKED_THREE_BIT_COUNT: &str = "scalar.packed-three-bit-count";
@@ -112,6 +111,7 @@ const DIAG_MOVE2_SOURCE: &str = "encoding.move2.source";
 const DIAG_MOVEH_SOURCE: &str = "encoding.moveh.source";
 const DIAG_WORD_COUNTER_DISPLACEMENT: &str = "encoding.m68080.word-counter-displacement";
 const DIAG_LONG_COUNTER_DISPLACEMENT: &str = "encoding.m68080.long-counter-displacement";
+const DIAG_SHORT_DISPLACEMENT: &str = "encoding.m68080.short-displacement";
 const DIAG_EXTENDED_SHORT_DISPLACEMENT: &str = "encoding.m68080.extended-short-displacement";
 const DIAG_AMMX_PAIR_ALIGNMENT: &str = "encoding.m68080.ammx-pair-alignment";
 const DIAG_AMMX_PAIR_SEQUENCE: &str = "encoding.m68080.ammx-pair-sequence";
@@ -137,35 +137,6 @@ pub(super) const DIAG_RETIRED_AMMX: &str = "encoding.m68080.retired-ammx";
 pub(super) const DIAG_RETIRED_FPU: &str = "encoding.m68080.retired-fpu";
 const DIAG_CURRENT_LONG_PAIR: &str = "encoding.m68080.current-long-pair";
 pub(super) const DIAG_RETIRED_FSAVE: &str = "encoding.m68080.retired-fsave";
-
-const EXTENDED_SHORT_BRANCHES: &[(&str, u32)] = &[
-    ("BRA.S+", 0x60),
-    ("BSR.S+", 0x61),
-    ("BHI.S+", 0x62),
-    ("BLS.S+", 0x63),
-    ("BCC.S+", 0x64),
-    ("BHS.S+", 0x64),
-    ("BCS.S+", 0x65),
-    ("BLO.S+", 0x65),
-    ("BNE.S+", 0x66),
-    ("BEQ.S+", 0x67),
-    ("BVC.S+", 0x68),
-    ("BVS.S+", 0x69),
-    ("BPL.S+", 0x6a),
-    ("BMI.S+", 0x6b),
-    ("BGE.S+", 0x6c),
-    ("BLT.S+", 0x6d),
-    ("BGT.S+", 0x6e),
-    ("BLE.S+", 0x6f),
-];
-
-fn extended_short_spellings() -> impl Iterator<Item = (String, u32)> {
-    EXTENDED_SHORT_BRANCHES.iter().flat_map(|&(name, opcode)| {
-        [name.to_string(), name.replace(".S+", ".B+")]
-            .into_iter()
-            .map(move |name| (name, opcode))
-    })
-}
 
 const AMMX_THREE_REGISTER_OPCODES: &[(&str, u32)] = &[
     ("PADD.B", 0x10),
@@ -453,6 +424,7 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
     programs.extend(current_vector::vector_word_programs(&owner)?);
     programs.extend(current_vector::full_extension_programs(&owner)?);
     programs.push(branches::program(&owner)?);
+    programs.extend(branches::short_programs(&owner)?);
     programs.extend(pc_relative::programs(&owner)?);
     for bits in [0, 0x800, 0x8000, 0x8800] {
         programs.push(brief_index::program(&owner, bits)?);
@@ -740,38 +712,6 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
         },
         SemanticProgramDescriptor {
             owner: owner.clone(),
-            id: FIXUP_EXTENDED_SHORT.to_string(),
-            kind: SemanticProgramKind::Fixup,
-            program: compile_fixup_program(&[FixupEncodingStep {
-                input: 0,
-                width: 1,
-                endian: EncodingEndian::Big,
-                base: FixupBase::Position {
-                    adjustment: 2,
-                    target_references_only: false,
-                },
-                range: FixupRange::Signed,
-                unresolved: UnresolvedValuePolicy::Placeholder(1),
-                relocation: PortableRelocationKind::None,
-                transform: Some(FixupTransform::RangeMap {
-                    alignment: 2,
-                    mappings: vec![
-                        FixupRangeMapping {
-                            min: -256,
-                            max: -132,
-                            adjustment: 129,
-                        },
-                        FixupRangeMapping {
-                            min: 128,
-                            max: 254,
-                            adjustment: -127,
-                        },
-                    ],
-                }),
-            }])?,
-        },
-        SemanticProgramDescriptor {
-            owner: owner.clone(),
             id: PARAM_INTEGER_IEEE_SINGLE.to_string(),
             kind: SemanticProgramKind::Encoding,
             program: compile_encoding_program(&[EncodingStep::IntegerToIeee754 {
@@ -872,7 +812,6 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
     .collect::<Vec<_>>();
     mnemonics.extend(branches::forms());
     mnemonics.extend(counters::forms());
-    mnemonics.extend(extended_short_spellings().map(|(mnemonic, _)| mnemonic));
     mnemonics.extend(
         AMMX_THREE_REGISTER_OPCODES
             .iter()
@@ -988,7 +927,7 @@ pub fn instruction_programs() -> Vec<VmProgramDescriptor> {
 /// Completed m68080-only forms that older CPU packages must reject without
 /// reaching Rust CPU/family callbacks.
 pub fn legacy_rejection_form_mnemonics() -> Vec<String> {
-    let mut forms = extended_short_spellings()
+    let mut forms = branches::short_forms(true)
         .map(|(mnemonic, _)| mnemonic)
         .collect::<Vec<_>>();
     forms.extend(
@@ -1202,7 +1141,7 @@ fn rejection_mode_selectors(owner: ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         width_rank: 0,
     }
     };
-    let mut selectors = extended_short_spellings()
+    let mut selectors = branches::short_forms(true)
         .map(|(mnemonic, _)| ModeSelectorDescriptor {
             owner: owner.clone(),
             mnemonic,
@@ -1935,20 +1874,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     }
 
     selectors.extend(counters::selectors(&owner));
-    selectors.extend(extended_short_spellings().map(|(mnemonic, opcode)| {
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic,
-            shape_key: "direct".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_SCALAR_BYTE}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{opcode};fixup:{FIXUP_EXTENDED_SHORT}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}expr0{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_EXTENDED_SHORT_DISPLACEMENT}"
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 0,
-        }
-    }));
     selectors.push(ModeSelectorDescriptor {
         owner: owner.clone(),
         mnemonic: "FSIN".to_string(),
@@ -2358,6 +2283,10 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
         DiagnosticDescriptor {
             code: DIAG_LONG_COUNTER_DISPLACEMENT.to_string(),
             message_template: "{mnemonic} branch displacement must be even before applying the long-counter signal".to_string(),
+        },
+        DiagnosticDescriptor {
+            code: DIAG_SHORT_DISPLACEMENT.to_string(),
+            message_template: "{mnemonic} short branch displacement must be even, nonzero and in -128..126 on m68080".to_string(),
         },
         DiagnosticDescriptor {
             code: DIAG_EXTENDED_SHORT_DISPLACEMENT.to_string(),

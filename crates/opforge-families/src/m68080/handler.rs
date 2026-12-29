@@ -8,7 +8,7 @@ use crate::families::m68k::{
     operand::{ControlRegisterKind, FullExtensionBase},
     parse_fpu_mnemonic, parse_m68010_mnemonic, parse_m68080_mnemonic, parse_mnemonic,
     validate_fpu_target_for_cpu, EffectiveAddressKind, M68010MnemonicKind, M68080MnemonicKind,
-    M68KFamilyHandler, MnemonicKind, OperationSize,
+    M68KFamilyHandler, OperationSize,
 };
 use crate::m68020::M68020CpuHandler;
 use crate::m68040::M68040CpuHandler;
@@ -375,8 +375,12 @@ impl M68080CpuHandler {
             );
         }
 
-        if let Some(result) = self.try_encode_extended_short_branch(mnemonic, operands, ctx) {
-            return result;
+        if let Some(parsed) = parse_mnemonic(mnemonic) {
+            if let Some(result) = M68KFamilyHandler::try_encode_m68080_extended_short_branch(
+                &parsed, mnemonic, operands, ctx,
+            ) {
+                return result;
+            }
         }
 
         if let Some(parsed) = parse_m68010_mnemonic(mnemonic) {
@@ -1468,101 +1472,6 @@ impl M68080CpuHandler {
             (ad_bit << 15) | (register_bits << 12) | (bank << 8) | control_bits,
         );
         EncodeResult::ok(bytes)
-    }
-
-    fn try_encode_extended_short_branch(
-        &self,
-        mnemonic: &str,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> Option<EncodeResult<Vec<u8>>> {
-        let parsed = parse_mnemonic(mnemonic)?;
-        if !parsed.has_unknown_size_suffix
-            || !(mnemonic.to_ascii_uppercase().ends_with(".S+")
-                || mnemonic.to_ascii_uppercase().ends_with(".B+"))
-        {
-            return None;
-        }
-
-        let condition_bits = match parsed.kind {
-            MnemonicKind::Bra => 0x0,
-            MnemonicKind::Bsr => 0x1,
-            MnemonicKind::Bcc(condition) => condition.opcode_bits(),
-            _ => return None,
-        };
-
-        Some(self.encode_extended_short_branch(mnemonic, condition_bits, operands, ctx))
-    }
-
-    fn encode_extended_short_branch(
-        &self,
-        mnemonic: &str,
-        condition_bits: u16,
-        operands: &[Operand],
-        ctx: &dyn AssemblerContext,
-    ) -> EncodeResult<Vec<u8>> {
-        let [target] = operands else {
-            return EncodeResult::error(format!("{mnemonic} expects one branch target"));
-        };
-        let Operand::BranchTarget { expr, .. } = target else {
-            return EncodeResult::error_with_span(
-                format!("{mnemonic} requires a branch target expression"),
-                target.span(),
-            );
-        };
-
-        let (offset, unresolved) = match M68KFamilyHandler::eval_expr_or_placeholder(expr, ctx, 0) {
-            Ok(result) => result,
-            Err(err) => return EncodeResult::error_with_span(err, target.span()),
-        };
-
-        if !unresolved && (offset & 1) != 0 {
-            return EncodeResult::error_with_span(
-                format!("{mnemonic} branch displacement must be even on m68080"),
-                target.span(),
-            );
-        }
-
-        let encoded_displacement = if unresolved {
-            0x01_u8
-        } else {
-            match Self::encode_extended_short_displacement(offset) {
-                Some(value) => value,
-                None => {
-                    return EncodeResult::error_with_span(
-                        format!(
-                            "{mnemonic} extended-short displacement out of range: offset {offset}"
-                        ),
-                        target.span(),
-                    );
-                }
-            }
-        };
-
-        let mut bytes = Vec::new();
-        M68KFamilyHandler::emit_word(
-            &mut bytes,
-            0x6000 | (condition_bits << 8) | encoded_displacement as u16,
-        );
-        EncodeResult::ok(bytes)
-    }
-
-    fn encode_extended_short_displacement(offset: i64) -> Option<u8> {
-        if (offset & 1) != 0 {
-            return None;
-        }
-
-        let encoded = if (128..=254).contains(&offset) {
-            offset - 127
-        } else if (-256..=-132).contains(&offset) {
-            offset + 129
-        } else {
-            return None;
-        };
-
-        (-128..=127)
-            .contains(&encoded)
-            .then_some((encoded as i8) as u8)
     }
 
     fn encode_addiw(

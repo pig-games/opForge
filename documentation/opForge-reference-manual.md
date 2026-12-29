@@ -4298,6 +4298,18 @@ With A2 as the base, Y followed A4. Also, `TEX (A2,A3,A4*D21),D1`
 wrote D1 using bits 31–8 from D17. Avoid relying on preservation of
 the destination's high bits with an upper-bank stride or data register.
 
+On the 68080, `BRA`, `BSR` and `Bcc` measure displacement from the
+address of the instruction plus two bytes. For an explicit short branch,
+use `.B` or `.S` for even displacements from −128 through 126, excluding
+zero. Use `.B+` or `.S+` for even displacements from −256 through −132
+or 128 through 254. The plus sign must touch the suffix. In `BRA.S +label`
+it belongs to the target expression.
+
+The low bit selects the extended range. `BRA.B+ $+130` emits `60 01`
+for a displacement of 128. opForge rejects `BRA.B $+3` because the same
+bytes would branch to the wrong address. The low bytes `$00` and `$FF`
+introduce word and long forms. Use `.W` for displacements 0 and −130.
+
 On the 68080, `DBcc` and `FDBcc` use a 16-bit counter by default or
 with `.W`. Use `.L` for a 32-bit counter. When the condition is false,
 the instruction decrements the counter and branches unless the result

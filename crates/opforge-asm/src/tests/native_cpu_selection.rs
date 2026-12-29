@@ -3926,6 +3926,11 @@ fn native_m68k_attached_branch_qualifier_fs_uae() {
                     Some(&[0x60, 0x02, 0x4e, 0x71, 0x4e, 0x71]),
                 ),
                 (
+                    "ordinary-odd-displacement",
+                    "BRA.B $1003\n BNE.S $1005",
+                    (cpu != "m68080").then_some(&[0x60, 0x01, 0x66, 0x01]),
+                ),
+                (
                     "attached-short-near-target",
                     "BRA.S+ target\n nop\ntarget:\n nop",
                     None,

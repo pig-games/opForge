@@ -805,8 +805,13 @@ impl M68KFamilyHandler {
             )),
             Some(OperationSize::Byte) => {
                 let unresolved = Self::expr_is_unresolved(expr, ctx);
+                let apollo = ctx.cpu_state_flag(state::CPU_IS_68080_KEY).unwrap_or(0) != 0;
                 let offset = if unresolved {
-                    1
+                    if apollo {
+                        2
+                    } else {
+                        1
+                    }
                 } else {
                     let target_value = match ctx.eval_expr(expr) {
                         Ok(value) => Self::normalize_wrapped_i32(value),
@@ -817,6 +822,12 @@ impl M68KFamilyHandler {
                     target_value - (ctx.current_address() as i64 + 2)
                 };
 
+                if apollo && offset & 1 != 0 {
+                    return EncodeResult::error_with_span(
+                        format!("{mnemonic}.B branch displacement must be even on m68080"),
+                        target.span(),
+                    );
+                }
                 if !unresolved && offset == 0 {
                     return EncodeResult::error_with_span(
                         format!("{mnemonic}.B cannot encode a zero displacement; use {mnemonic}.W"),

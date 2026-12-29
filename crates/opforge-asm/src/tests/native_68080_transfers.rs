@@ -409,6 +409,72 @@ fn native_m68080_bank_probe_hunks_fs_uae() {
 }
 
 #[test]
+#[ignore = "requires FS-UAE and fresh short branch streams"]
+fn native_m68080_short_displacements_fs_uae() {
+    use super::native_source_cases::run_source_language_batch;
+    use std::fmt::Write as _;
+
+    let (root, image) = guest_image_for(&["68080"]);
+    let mut cases = Vec::new();
+    let conditions = [
+        "BRA", "BSR", "BHI", "BLS", "BCC", "BCS", "BNE", "BEQ", "BVC", "BVS", "BPL", "BMI", "BGE",
+        "BLT", "BGT", "BLE",
+    ];
+    for (name, opcode) in conditions
+        .into_iter()
+        .zip(0x60..=0x6f)
+        .chain([("BHS", 0x64), ("BLO", 0x65)])
+    {
+        for suffix in ["B", "S"] {
+            let mut source = String::from(".module main\n.cpu 68080\n.org $1000\n");
+            let mut expected = Vec::new();
+            // Decode all 254 short opcodes independently. The top bit of
+            // a tagged byte selects the negative or positive outer range.
+            for byte in 1_u8..=254 {
+                let (tag, displacement) = match byte {
+                    b if b & 1 == 0 => ("", i16::from(b as i8)),
+                    b => ("+", i16::from(b & 0x7e) + if b < 128 { 128 } else { -256 }),
+                };
+                let pc = 0x1000 + i16::from(byte) * 2;
+                let target = pc + displacement;
+                writeln!(source, " {name}.{suffix}{tag} ${target:04x}").unwrap();
+                expected.extend([opcode, byte]);
+            }
+            source.push_str(".endmodule\n");
+            cases.push(Case {
+                name: format!("short-{name}-{suffix}"),
+                cpu: "68080".into(),
+                files: vec![("entry.asm", source)],
+                expected: Some(expected),
+            });
+        }
+    }
+    assert_eq!(cases.len(), 36);
+    for (name, body) in [
+        ("odd-positive", "BRA.B $+3"),
+        ("long-marker", "BRA.S $+1"),
+        ("positive-limit", "BNE.B $+129"),
+        ("negative-limit", "BHS.S $-125"),
+        ("word-marker", "BLO.B $+2"),
+        ("extended-hole", "BSR.S+ $-128"),
+        ("extended-far", "BCC.B+ $+258"),
+        ("odd-label", "BRA.B odd\n .byte 0\nodd: nop"),
+        ("odd-origin", ".org $1001\n BRA.B $1004"),
+    ] {
+        cases.push(Case {
+            name: format!("short-reject-{name}"),
+            cpu: "68080".into(),
+            files: vec![(
+                "entry.asm",
+                format!(".module main\n.cpu 68080\n.org $1000\n {body}\n.endmodule\n"),
+            )],
+            expected: None,
+        });
+    }
+    run_source_language_batch(&root, &image, &cases, 9);
+}
+
+#[test]
 #[ignore = "requires FS-UAE and fresh full BANK instruction streams"]
 fn native_m68080_banked_memory_sweep_fs_uae() {
     use super::native_source_cases::run_source_language_batch;

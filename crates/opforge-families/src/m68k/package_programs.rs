@@ -632,7 +632,7 @@ const QUICK_PROGRAMS: &[(&str, u32, bool)] = &[
     ("SUBQ.W", 0x5140, true),
     ("SUBQ.L", 0x5180, true),
 ];
-const BRANCH_OPCODE_BASES: &[(&str, u8)] = &[
+pub(crate) const BRANCH_OPCODE_BASES: &[(&str, u8)] = &[
     ("BRA", 0x60),
     ("BSR", 0x61),
     ("BHI", 0x62),
@@ -1464,9 +1464,17 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             mnemonic: form,
             shape_key: "direct".to_string(),
             mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX}{BRANCH_SIZED}@{opcode},expr0,{candidate},0"
-            ),
+            // The 68080 owns byte branches because bit 0 selects the extended form.
+            operand_plan: {
+                let plan = format!(
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_BRANCH_PREFIX}{BRANCH_SIZED}@{opcode},expr0,{candidate},0"
+                );
+                if candidate == "0" {
+                    format!("{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}{CPU_IS_68080_KEY}=0;{plan}")
+                } else {
+                    plan
+                }
+            },
             priority: 0,
             unstable_widen,
             width_rank,

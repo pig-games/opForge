@@ -301,10 +301,12 @@ impl M68KFamilyHandler {
             return EncodeResult::NotFound;
         };
 
-        if let Some(result) =
-            self.try_encode_m68080_extended_short_branch(&parsed, mnemonic, operands, ctx)
-        {
-            return result;
+        if ctx.cpu_state_flag(state::CPU_IS_68080_KEY).unwrap_or(0) != 0 {
+            if let Some(result) =
+                Self::try_encode_m68080_extended_short_branch(&parsed, mnemonic, operands, ctx)
+            {
+                return result;
+            }
         }
 
         if parsed.has_unknown_size_suffix {
@@ -4051,6 +4053,38 @@ mod tests {
             ),
             &[0x56, 0xCA, 0x00, 0x06],
         );
+    }
+
+    #[test]
+    fn m68080_short_branch_reference_uses_pc_plus_two_and_checks_the_tag() {
+        let cpu = crate::m68080::M68080CpuHandler::new();
+        let ctx = TestContext {
+            current_address: 0x1000,
+            state_flags: HashMap::from([(state::CPU_IS_68080_KEY.into(), 1)]),
+            ..Default::default()
+        };
+        let encode = |name, target: &str| {
+            let operands = [Operand::BranchTarget {
+                expr: Expr::Number(target.into(), span()),
+                span: span(),
+            }];
+            cpu.encode_m68k_instruction(name, &operands, &ctx)
+        };
+        expect_encoded(encode("BRA.B", "$0f82"), &[0x60, 0x80]);
+        expect_encoded(encode("BNE.S", "$1080"), &[0x66, 0x7e]);
+        expect_encoded(encode("BRA.B+", "$1082"), &[0x60, 0x01]);
+        expect_encoded(encode("BSR.S+", "$0f7e"), &[0x61, 0xfd]);
+        for (name, target) in [
+            ("BRA.B", "$1003"),
+            ("BNE.S", "$1001"),
+            ("BSR.B+", "$0f80"),
+            ("BRA.S+", "$1004"),
+        ] {
+            assert!(
+                matches!(encode(name, target), EncodeResult::Error(_, _)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

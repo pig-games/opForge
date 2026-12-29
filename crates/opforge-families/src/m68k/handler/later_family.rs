@@ -75,15 +75,13 @@ impl M68KFamilyHandler {
         EncodeResult::ok(bytes)
     }
 
-    pub(super) fn try_encode_m68080_extended_short_branch(
-        &self,
+    pub(crate) fn try_encode_m68080_extended_short_branch(
         parsed: &ParsedMnemonic,
         mnemonic: &str,
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> Option<EncodeResult<Vec<u8>>> {
-        if ctx.cpu_state_flag(state::CPU_IS_68080_KEY).unwrap_or(0) == 0
-            || !parsed.has_unknown_size_suffix
+        if !parsed.has_unknown_size_suffix
             || !(mnemonic.to_ascii_uppercase().ends_with(".S+")
                 || mnemonic.to_ascii_uppercase().ends_with(".B+"))
         {
@@ -97,11 +95,15 @@ impl M68KFamilyHandler {
             _ => return None,
         };
 
-        Some(self.encode_m68080_extended_short_branch(mnemonic, condition_bits, operands, ctx))
+        Some(Self::encode_m68080_extended_short_branch(
+            mnemonic,
+            condition_bits,
+            operands,
+            ctx,
+        ))
     }
 
     fn encode_m68080_extended_short_branch(
-        &self,
         mnemonic: &str,
         condition_bits: u16,
         operands: &[Operand],

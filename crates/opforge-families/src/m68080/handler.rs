@@ -2102,16 +2102,15 @@ impl M68080CpuHandler {
         else {
             return Err(invalid_shape());
         };
+        // The texture tuple retains its original expressions. Normalize
+        // its nested registers just as for stand-alone operands.
+        let (base, _) =
+            M68KFamilyHandler::parse_address_register(base).ok_or_else(invalid_shape)?;
+        let (bank, low) = Self::ammx_address_register_number(&base).ok_or_else(invalid_shape)?;
+        let (stride, _) =
+            M68KFamilyHandler::parse_data_register(stride).ok_or_else(invalid_shape)?;
         Ok([
-            match base {
-                Expr::Register(name, _) | Expr::Identifier(name, _) => {
-                    let Some((bank, low)) = Self::ammx_address_register_number(name) else {
-                        return Err(invalid_shape());
-                    };
-                    (bank * 8 + u16::from(low)) as u8
-                }
-                _ => return Err(invalid_shape()),
-            },
+            (bank * 8 + u16::from(low)) as u8,
             Self::plain_address_register_number_expr(
                 x,
                 "Texture X coordinate must be A0-A7 or SP",
@@ -2122,15 +2121,7 @@ impl M68080CpuHandler {
                 "Texture Y coordinate must be A0-A7 or SP",
                 *span,
             )?,
-            match stride.as_ref() {
-                Expr::Register(name, _) | Expr::Identifier(name, _) => {
-                    let Some((bank, low)) = Self::banked_data_register_descriptor(name) else {
-                        return Err(invalid_shape());
-                    };
-                    (bank * 8 + low) as u8
-                }
-                _ => return Err(invalid_shape()),
-            },
+            Self::ammx_data_register_name_code(&stride).ok_or_else(invalid_shape)?,
         ])
     }
 
@@ -2187,14 +2178,9 @@ impl M68080CpuHandler {
         message: &str,
         span: Span,
     ) -> Result<u8, EncodeResult<Vec<u8>>> {
-        match expr {
-            Expr::Register(name, _) | Expr::Identifier(name, _) => {
-                let upper = name.to_ascii_uppercase();
-                M68KFamilyHandler::address_register_number(&upper)
-                    .ok_or_else(|| EncodeResult::error_with_span(message, span))
-            }
-            _ => Err(EncodeResult::error_with_span(message, span)),
-        }
+        M68KFamilyHandler::parse_address_register(expr)
+            .and_then(|(name, _)| M68KFamilyHandler::address_register_number(&name))
+            .ok_or_else(|| EncodeResult::error_with_span(message, span))
     }
 
     fn movex_size_bits(

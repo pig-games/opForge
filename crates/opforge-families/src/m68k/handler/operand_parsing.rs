@@ -39,7 +39,7 @@ impl M68KFamilyHandler {
         }
     }
 
-    pub(super) fn parse_data_register(expr: &Expr) -> Option<(String, opcore::tokenizer::Span)> {
+    pub(crate) fn parse_data_register(expr: &Expr) -> Option<(String, opcore::tokenizer::Span)> {
         if let Expr::Register(name, span) = expr {
             if crate::m68080::extended_data_index(name).is_some() {
                 return Some((name.to_ascii_uppercase(), *span));
@@ -53,7 +53,7 @@ impl M68KFamilyHandler {
         }
     }
 
-    pub(super) fn parse_address_register(expr: &Expr) -> Option<(String, opcore::tokenizer::Span)> {
+    pub(crate) fn parse_address_register(expr: &Expr) -> Option<(String, opcore::tokenizer::Span)> {
         // A8-A15 is a CPU-owned alias of the historical B0-B7 bank. Only
         // accept a token classified as a register by that CPU's dictionary.
         if let Expr::Register(name, span) = expr {

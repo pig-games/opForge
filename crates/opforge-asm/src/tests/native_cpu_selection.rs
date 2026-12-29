@@ -2234,6 +2234,30 @@ fn native_m68080_tex_expression_paths_fs_uae() {
         ("retired-tex24", "TEX24.64 (A0,(A1,A2))*D0,D2", None),
         ("retired-texb", "TEX.B (A0,A1*D3,A2),D4", None),
         ("retired-mov3q", "MOV3Q #7,D3", None),
+        (
+            "tex-field-upper-base",
+            "TEX (A14,A5,A3*D4),D6",
+            Some(&[0xff, 0x36, 0x46, 0x3e, 0xb0, 0x0d]),
+        ),
+        (
+            "tex-field-aliases",
+            "tex (b6,a5,a3*d4),d6\n rex e14,(a6,a5,a3*d4)",
+            Some(&[
+                0xff, 0x36, 0x46, 0x3e, 0xb0, 0x0d, 0xfe, 0x76, 0x46, 0x3f, 0xb0, 0x0d,
+            ]),
+        ),
+        (
+            "tex-field-limit",
+            "REX E23,(B7,SP,SP*E23)",
+            Some(&[0xff, 0xf7, 0xff, 0x3f, 0xf0, 0x0f]),
+        ),
+        ("tex-field-base", "TEX (A16,A5,A3*D4),D6", None),
+        ("tex-field-x", "TEX (A14,A13,A3*D4),D6", None),
+        ("tex-field-y", "REX D22,(A6,A5,A11*D4)", None),
+        ("tex-field-b-y", "REX D22,(A6,A5,B3*D4)", None),
+        ("tex-field-stride", "TEX (A14,A5,A3*D32),D6", None),
+        ("tex-field-e-stride", "REX D22,(A6,A5,A3*E24)", None),
+        ("tex-field-nondata", "TEX (A14,A5,A3*A4),D6", None),
     ];
     run_motorola_catalog_cases("68080", ".apollo on\n", cases);
 }

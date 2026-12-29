@@ -4056,6 +4056,58 @@ mod tests {
     }
 
     #[test]
+    fn m68080_texture_reference_normalizes_only_legal_register_fields() {
+        let cpu = crate::m68080::M68080CpuHandler::new();
+        let ctx = TestContext {
+            state_flags: HashMap::from([(state::CPU_IS_68080_KEY.into(), 1)]),
+            ..Default::default()
+        };
+        let encode = |source: &str| {
+            let registers = register_checker_from_fn(|name| {
+                is_register(name)
+                    || crate::m68080::package_programs::M68080_REGISTER_IDS
+                        .iter()
+                        .any(|reg| reg.eq_ignore_ascii_case(name))
+            });
+            let mut parser = parser_from_line_with_registers(source, 1, registers).unwrap();
+            let LineAst::Statement(s) = parser.parse_compat_mixed_line().unwrap() else {
+                panic!("expected instruction for {source}")
+            };
+            let op = s.mnemonic.as_deref().unwrap();
+            let parsed = M68KFamilyHandler::new()
+                .parse_operands(op, &s.operands)
+                .unwrap();
+            let resolved = cpu.resolve_m68k_operands(op, &parsed, &ctx).unwrap();
+            cpu.encode_m68k_instruction(op, &resolved, &ctx)
+        };
+        // AMMX 69/70 with mode 110 and address selectors. These are
+        // encoded operands, independent of the registers selected on silicon.
+        let upper = [0xff, 0x36, 0x46, 0x3e, 0xb0, 0x0d];
+        let store = [0xfe, 0x76, 0x46, 0x3f, 0xb0, 0x0d];
+        let last = [0xff, 0xf7, 0xff, 0x3f, 0xf0, 0x0f];
+        expect_encoded(encode(" TEX (A14,A5,A3*D4),D6"), &upper);
+        expect_encoded(encode(" tex (b6,a5,a3*d4),d6"), &upper);
+        expect_encoded(encode(" REX D22,(A6,A5,A3*D4)"), &store);
+        expect_encoded(encode(" rex e14,(a6,a5,a3*d4)"), &store);
+        expect_encoded(encode(" REX D31,(A15,A7,A7*D31)"), &last);
+        expect_encoded(encode(" REX E23,(B7,SP,SP*E23)"), &last);
+        for source in [
+            " TEX (A16,A5,A3*D4),D6",
+            " TEX (A14,A13,A3*D4),D6",
+            " REX D22,(A6,A5,A11*D4)",
+            " REX D22,(A6,A5,B3*D4)",
+            " TEX (A14,A5,A3*D32),D6",
+            " REX D22,(A6,A5,A3*E24)",
+            " TEX (A14,A5,A3*A4),D6",
+        ] {
+            assert!(
+                matches!(encode(source), EncodeResult::Error(_, _)),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn m68080_short_branch_reference_uses_pc_plus_two_and_checks_the_tag() {
         let cpu = crate::m68080::M68080CpuHandler::new();
         let ctx = TestContext {

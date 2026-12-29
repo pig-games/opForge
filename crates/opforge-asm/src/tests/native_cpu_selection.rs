@@ -2746,7 +2746,19 @@ fn native_m68080_counter_widths_fs_uae() {
 #[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh current MAC native assembly proof"]
 fn native_m68080_current_mac_directions_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
+        ("acc-read", "MOVEC ACC0,D0", Some(&[0x4e, 0x7a, 8, 0x1c])),
+        (
+            "acc-write",
+            "MOVEC D1,ACC1",
+            Some(&[0x4e, 0x7b, 0x18, 0x1d]),
+        ),
+        ("pair", "MULS.L D17,D26:D19", Some(&[0x4c, 1, 0x3e, 0x9a])),
         ("plain", "MAAC D1,D2,ACC0", Some(&[0x4c, 1, 0x20, 0x20])),
+        (
+            "immediate",
+            "MAAC.L #$12345678,D2,ACC0",
+            Some(&[0x4c, 0x3c, 0x20, 0x20, 0x12, 0x34, 0x56, 0x78]),
+        ),
         ("left", "MAAC D1,D2<<,ACC0", Some(&[0x4c, 1, 0x20, 0x24])),
         (
             "right-banked",
@@ -2780,13 +2792,39 @@ fn native_m68080_current_mac_directions_fs_uae() {
 fn native_m68080_current_scaled_eas_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
         (
+            "base",
+            "VMOVE16C (A0),V31,D16",
+            Some(&[4, 0xd0, 0x0c, 0xc7]),
+        ),
+        (
+            "displaced",
+            "VMOVE16C 6(A0),V31,D16",
+            Some(&[4, 0xe8, 0x0c, 0xc7, 0, 6]),
+        ),
+        (
+            "no-displacement",
+            "VMOVE16C (A0,D1.W),V31,D16",
+            Some(&[4, 0xf0, 0x0c, 0xc7, 0x10, 0]),
+        ),
+        (
+            "tuple",
+            "VMOVE16C (6,A0,D1.W*4),V31,D16",
+            Some(&[4, 0xf0, 0x0c, 0xc7, 0x14, 6]),
+        ),
+        // Count uses W2[15:12] for bits 3..0 and W2[11] for bit 4.
+        (
             "unscaled",
             "VMOVE16C 6(A0,D1.W),V31,D16",
-            Some(&[0x04, 0xf0, 0x84, 0xc7, 0x10, 6]),
+            Some(&[0x04, 0xf0, 0x0c, 0xc7, 0x10, 6]),
         ),
         (
             "scaled",
             "VMOVE16C 6(A0,D1.W*4),V31,D16",
+            Some(&[0x04, 0xf0, 0x0c, 0xc7, 0x14, 6]),
+        ),
+        (
+            "scaled-low-count",
+            "VMOVE16C 6(A0,D1.W*4),V31,D8",
             Some(&[0x04, 0xf0, 0x84, 0xc7, 0x14, 6]),
         ),
         (
@@ -2804,7 +2842,44 @@ fn native_m68080_current_scaled_eas_fs_uae() {
             "FSTORE.S FP15,4(A2,A1.L*8)",
             Some(&[0xfc, 0x32, 0xf0, 0x22, 0x9e, 4]),
         ),
+        (
+            "pc-forward",
+            "FLOAD.L after(PC,D1.W*4),FP20\nafter: NOP",
+            Some(&[0xfc, 0xbb, 0x40, 1, 0x14, 2, 0x4e, 0x71]),
+        ),
+        (
+            "pc-backward",
+            "NOP\nbefore: NOP\n FLOAD.L before(PC,D1.W*4),FP20",
+            Some(&[0x4e, 0x71, 0x4e, 0x71, 0xfc, 0xbb, 0x40, 1, 0x14, 0xfa]),
+        ),
+        (
+            "pc-literal",
+            "FLOAD.L 14(PC,D1.W*4),FP20",
+            Some(&[0xfc, 0xbb, 0x40, 1, 0x14, 14]),
+        ),
+        (
+            "explicit-one",
+            "VMOVE16C 6(A0,D1.W*1),V31,D16",
+            Some(&[4, 0xf0, 0x0c, 0xc7, 0x10, 6]),
+        ),
+        (
+            "folded",
+            "VMOVE16C 6(A0,D1.W*(2+2)),V31,D16",
+            Some(&[4, 0xf0, 0x0c, 0xc7, 0x14, 6]),
+        ),
+        (
+            "scalar",
+            "MOVE.L 6(A0,D1.W*4),D7",
+            Some(&[0x2e, 0x30, 0x14, 6]),
+        ),
         ("invalid-scale", "VMOVE16C 6(A0,D1.W*3),V31,D16", None),
+        ("invalid-index", "VMOVE16C 6(A0,D1.B*4),V31,D16", None),
+        ("two-factors", "VMOVE16C 6(A0,D1.W*2*4),V31,D16", None),
+        (
+            "unresolved-scale",
+            "VMOVE16C 6(A0,D1.W*missing),V31,D16",
+            None,
+        ),
         ("memory-indirect", "VAND ([4,A2,D1.W],8),V1,V2", None),
     ];
     run_motorola_catalog_cases("68080", "", cases);

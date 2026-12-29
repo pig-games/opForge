@@ -157,6 +157,14 @@ eight private bytes. A separate 256-byte syntax copy reuses lexical qualifier
 normalization without changing the source record. No persistent symbol flags,
 serialized policy, VM opcode or target-specific grammar is introduced.
 
+The call-value projection now reads a selected packed number when the
+child spans exactly one numeric token. This preserves the direction literal
+inserted by PRVM. Other scalar inputs retain the compiled evaluator.
+The encoding module's routines, imports, storage and diagnostic surface are
+unchanged. The operand-path helper uses the existing bounded tuple selector
+for a scalar prefix followed by parentheses. See the
+[operand source forms](operand-source-forms.md) for both contracts.
+
 ### How to read and maintain the audit
 
 `scripts/workflow/check_native_runtime_boundary_inventory.py` pins full source

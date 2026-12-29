@@ -3138,6 +3138,18 @@ projectionCallValue	.block
 	bhi.w bad
 	jsr tuples.callArgument
 	bne.w bad
+	; Dotted calls preserve numeric syntax, including literals supplied by
+	; operand surfaces. An exact number has no references or placement effects.
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #source.NUMBER_BYTES, d0
+	bne.w capsule
+	cmpi.b #abi.PRVM_TOKEN_KIND_NUMBER, (a0)
+	bne.w capsule
+	move.l source.NumberToken.Value(a0), d3
+	moveq #0, d2
+	bra.w done
+capsule
 	bsr.w evaluateScalar
 	bne.w bad
 	cmpa.l a1, a0

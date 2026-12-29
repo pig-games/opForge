@@ -4,6 +4,7 @@
 	.cpu 68020
 	.use opforge.packages.format as package
 	.use opforge.assembler.prepare.nested_operands as nested
+	.use opforge.assembler.prepare.tuples as tuples
 	.use opforge.assembler.prepare.products as products
 	.use opforge.assembler.layout.hunk_references as references
 	.use opforge.assembler.prepare.expression as expression
@@ -145,10 +146,31 @@ next
 	beq.w productChild
 	moveq #nested.RAW_PAREN_OPEN, d1
 	cmpi.b #UNWRAP_PAREN, d6
-	beq.w unwrap
+	beq.w parenthesis
 	cmpi.b #UNWRAP_BRACKET, d6
 	bne.w bad
 	moveq #nested.RAW_BRACKET_OPEN, d1
+	bra.w unwrap
+parenthesis
+	; A scalar prefix before parentheses is tuple child zero. Consume the
+	; two container steps together only for this bounded tuple spelling.
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #nested.RAW_PAREN_OPEN, (a0)
+	beq.w unwrap
+	cmpi.b #TUPLE_CHILD, (a3)
+	bne.w bad
+	tst.w 2(a3)
+	bne.w bad
+	moveq #0, d1
+	move.b 1(a3), d1
+	addq.l #STEP_BYTES, a3
+	cmpa.l a5, a3
+	bhs.w bad
+	moveq #0, d0
+	jsr tuples.select
+	bne.w done
+	bra.w next
 unwrap
 	jsr nested.unwrap
 	bne.w done

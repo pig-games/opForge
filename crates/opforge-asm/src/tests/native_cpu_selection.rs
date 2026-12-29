@@ -2683,6 +2683,33 @@ fn native_z80_signed_index_displacements_fs_uae() {
 }
 
 #[test]
+#[ignore = "requires FS-UAE and fresh 68080 register BANK assembly proof"]
+fn native_m68080_banked_eor_fs_uae() {
+    let cases = catalog_instruction_cases(
+        "68080",
+        "",
+        &[
+            (
+                "eor-widths",
+                "EOR.B D23,D24\n EOR.W D31,D0\n EOR.L D7,D8",
+                Some(&[
+                    0x71, 0x0b, 0xbf, 0, 0x71, 0x0c, 0xbf, 0x40, 0x71, 1, 0xbf, 0x80,
+                ]),
+            ),
+            (
+                "eor-directions",
+                "EOR.L D15,D16\n EOR.L D16,D15\n EOR.L D7,D0",
+                Some(&[0x71, 6, 0xbf, 0x80, 0x71, 9, 0xb1, 0x87, 0xbf, 0x80]),
+            ),
+            ("eor-address", "EOR.L D9,A0", None),
+            ("eor-three", "EOR.L D15,D16,D17", None),
+        ],
+    );
+    let (root, image) = super::native_source_cases::guest_image_for(&["68080"]);
+    super::native_source_cases::run_source_language_batch(&root, &image, &cases, cases.len());
+}
+
+#[test]
 #[ignore = "requires FS-UAE and fresh 68080 counter assembly proof"]
 fn native_m68080_counter_widths_fs_uae() {
     let cases = catalog_instruction_cases(

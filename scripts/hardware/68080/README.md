@@ -72,6 +72,15 @@ address $101C and unsigned equal, below and above comparisons with a D0 decoy.
 It writes a PASS marker to `output.bin` in the job directory. Keep this probe
 separate from the original sixteen and their manifest.
 
+`banked_conditions` is another standalone trusted probe. Banked EOR
+results drive DBcc, then a floating-point comparison drives FDBGT.L.
+Signed and unsigned round-toward-zero stores check two exact inputs.
+SPLATL and VLSR1 consume the signed result. STOREMASK uses the computed
+D20 value. The probe checks the D register aliases, counters, pointer
+advances, both halves of the shifted vector, masked bytes and guards
+before reporting success. It requires the updated 68080 encoder.
+Run it separately from the original manifest.
+
 ### Legacy Core 13018 CLI runner
 
 This runner uses a different transport with remote shell support and cannot

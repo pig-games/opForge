@@ -471,7 +471,7 @@ impl M68080CpuHandler {
             }
             [src, dst]
                 if ordinary_size
-                    && matches!(kind, "MOVE" | "ADD" | "SUB" | "CMP" | "AND" | "OR") =>
+                    && matches!(kind, "MOVE" | "ADD" | "SUB" | "CMP" | "AND" | "OR" | "EOR") =>
             {
                 let (a, sl) = scalar(src)
                     .or_else(|| (kind == "MOVE" && low_memory(src)).then(|| (0, src.clone())))?;

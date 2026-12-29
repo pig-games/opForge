@@ -41,7 +41,8 @@ test assumptions only with evidence.
 ## Follow-up captures
 
 Keep `capture.i` beside these sources when assembling. For `vector_math`
-and `vector_logic` also keep `vector_sources.i` alongside. The shared writer
+and `vector_logic` include `vector_sources.i` in the same directory.
+For `bank_integer` and `bank_eor` also keep `bank_pairs.i`. The shared writer
 produces the same bytes as the standalone versions used for checkpoint 53.
 See the [matrix](../core13020.md) for all observations.
 
@@ -212,3 +213,29 @@ vector slots contain 16 bytes, including those left partly untouched.
   and V1 again, then all 32 D mask registers. VMOVE16C.BM and .WM each
   have 19 slots for counts 0–17 and 31. All 32 D count registers follow.
   Plain indirect stores advance by a separate LEA. Unwritten bytes stay $CC.
+
+## Conversions, MOVE2 and integer banks
+
+The [matrix](../core13020.md#conversion-and-integer-controls) identifies
+the exact Hunks. Sizes include the $A5 and $5A guards.
+
+* `fp_round` (1112 bytes) has 46 rows of 24 bytes. FP18 then FP2 each
+  receive 13 signed and 10 unsigned inputs. Rows contain the D1 and
+  memory results, then the source and opposite bank as binary64.
+* `move2_widths` (2120 bytes) has 48 rows of 44 bytes. The first 12
+  bytes are a store slot and guard, initially $CC. Eight longs follow
+  with CCR, A0 advance, D2, D3, D18, D27, A2 and A3. Each pair gets
+  three loads (negative first, zero first, positive first) and one store.
+* `raw_move2` (1288 bytes) has 40 rows of those same eight longs with
+  no store slot. Each width uses A2/A3, A2/D27 and D18/A3. Each pair
+  gets two register seeds with inputs in both orders. The last four
+  rows use two sequential MOVEA.W instructions.
+* `bank_integer` (5192 bytes) records 144 rows of D7, D15, D23, D31,
+  D0, D8, D16, D24 and CCR. Each long operation uses all 16 combinations
+  of the first and second groups of four registers. Bytes and words use
+  D7→D8, D15→D16, D23→D24 and D31→D0. Each trial starts with CCR $13.
+* `bank_single` (2568 bytes) has 128 rows of D7, D15, D23, D31 and CCR.
+  Each unary operation or immediate value targets each register in turn.
+* `bank_eor` (3464 bytes) has 96 rows in `bank_integer` format. Each
+  width uses all 16 bank combinations, then the same pairs reversed.
+  The original raw run predates support for the banked EOR spelling.

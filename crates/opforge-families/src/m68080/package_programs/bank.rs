@@ -156,6 +156,19 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         for (src, dst) in [(0, 12), (12, 0), (12, 12)] {
             let guard = format!("{},{}", reg(0, src), reg(1, dst));
             let p = prefix(&bank(0, src), &bank(1, dst));
+            // INT 285/287/289 put the EOR source in REG and its target
+            // in EA. BANK still extends source with AA and target with BB.
+            add(
+                &format!("EOR.{name}"),
+                "register_register",
+                &guard,
+                &format!(
+                    "{p}encode:{PARAM_FIELDS_0_9}{sep}{lit}{},{},{}",
+                    0xb100 + alu_size,
+                    low(1, dst),
+                    low(0, src)
+                ),
+            );
             add(
                 &format!("MOVE.{name}"),
                 "register_register",

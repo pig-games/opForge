@@ -4178,11 +4178,26 @@ arithmetic, splat, pack, and multiple-register operations can use upper
 address registers in indirect, postincrement, predecrement, and signed
 16-bit displacement memory operands. Hardware qualification is separate.
 
+For two data registers, `MOVE`, `ADD`, `SUB`, `CMP`, `AND`, `OR` and
+`EOR` with `.B`, `.W` or `.L` can select D0–D31. opForge adds a BANK
+word when either register is above D7. In `EOR.L D15,D16` the prefix
+extends the source and destination in that order even though the
+instruction places the source in REG and destination in EA. The bytes
+are `71 06 BF 80`. Reversing the operands gives `71 09 B1 87`.
+
+On Core 13020, `SPLATL #imm32,Vn` broadcast the next four instruction
+bytes after the immediate. Use a register or memory source on this core.
+For example, load a constant into D7 and use `SPLATL D7,V8`.
+Byte and word immediates worked in the tested cases.
+
 For 68080 `MOVE2.B`, `MOVE2.W`, and `MOVE2.L` transfers, use a
 memory effective address and a pair of data or address registers. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
 and emits `0E 51 24 03`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits
-`0E 51 2C 03`. Flags follow two consecutive MOVE instructions; predecrement
-behavior is undefined.
+`0E 51 2C 03`. On Core 13020, byte and word loads into address registers
+replaced only the low byte or word. Ordinary `MOVEA.W` sign-extends.
+The tested postincrement cases gave the flags of two consecutive moves.
+Avoid depending on the flags across core revisions. Predecrement behavior
+is undefined.
 
 For long integer arithmetic, `MULU.L`, `MULS.L`, `DIVU.L`, and
 `DIVS.L` accept D0–D31 as single-result data-register destinations.

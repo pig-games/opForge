@@ -5275,6 +5275,15 @@ fn m68080_current_banked_move2_and_texture_words() {
 #[test]
 fn m68080_current_classic_bank_prefix_words() {
     let cases: &[(&str, &[u8])] = &[
+        // INT 250 and 285/287/289. EOR encodes the source in REG,
+        // destination in EA. The BANK fields remain in source order.
+        ("    EOR.B D23,D24", &[0x71, 0x0b, 0xbf, 0x00]),
+        ("    EOR.W D31,D0", &[0x71, 0x0c, 0xbf, 0x40]),
+        ("    EOR.L D7,D8", &[0x71, 0x01, 0xbf, 0x80]),
+        ("    EOR.L D15,D16", &[0x71, 0x06, 0xbf, 0x80]),
+        ("    EOR.L D16,D15", &[0x71, 0x09, 0xb1, 0x87]),
+        ("    EOR.L E8,E7", &[0x71, 0x09, 0xb1, 0x87]),
+        ("    EOR.L D7,D0", &[0xbf, 0x80]),
         ("    MOVE.L D10,D27", &[0x71, 0x07, 0x26, 0x02]),
         ("    MOVE.L E2,E19", &[0x71, 0x07, 0x26, 0x02]),
         ("    MOVE.L D18,(A1)", &[0x71, 0x08, 0x22, 0x82]),
@@ -5325,6 +5334,10 @@ fn m68080_current_classic_bank_prefix_words() {
             "    MOVEQ #-129,D19",
             "    LSL.L #9,D1,D18",
             "    ADD.L D0,D1,A0",
+            "    EOR.L D9,A0",
+            "    EOR.W A1,D19",
+            "    EOR.B D32,D16",
+            "    EOR.L D15,D16,D17",
             "    MOV3Q #7,D0",
         ] {
             let (_, diagnostics) =
@@ -5971,6 +5984,7 @@ fn m68080_current_fpu_unary_words() {
 fn m68080_current_behavioral_probes_build_hunk() {
     for name in [
         "indexed_upper_compare",
+        "banked_conditions",
         "fp_transfer_roundtrip",
         "fp_mul_high",
         "fp_storem_wrap",

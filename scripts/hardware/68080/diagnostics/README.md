@@ -252,3 +252,32 @@ D7, D15, D23 and D31 in that order. Each register gets a load from
 (A0)+, a store to (A0)+ and a copy to the next listed register with
 wraparound. MOVEH.W follows with loads and stores only.
 See the [hardware results](../core13020.md#scalar-transfers).
+
+## Finite rounding
+
+`fp_nearest` (1456 bytes) and `raw_round` (2656 bytes) each start with
+the $A5 guard and a long FPCR readback. An ending FPCR readback and
+the $5A guard follow the 24 or 44 records. Each 60-byte record has
+six doubles, two singles and four bytes of $CC padding. The doubles
+are FINT and FINTRZ with register input, then the same operations
+from memory, then the original source and the opposite bank (−11.25).
+The singles are FSTORE.S to a D register and to memory.
+
+The source is FP17 in the first test and FP1 in the raw control.
+Inputs are binary64 data in source order. The raw control samples
+adjacent doubles at half-integers and fractions of one binary32 step
+near 1, then repeats the magnitudes with the sign bit set.
+See the [rounding observations](../core13020.md#finite-rounding).
+
+## Banked MOVE through A0
+
+`bank_memory` (3752 bytes) has 72 records of 52 bytes between the
+outer guards. The first 24 bytes of each row contain two four-byte
+slots at offsets 4 and 16, each surrounded by four bytes of $CC.
+The initial values are $D356E29A and $3C9255E1. Seven longs follow
+with CCR, final A0 and A8 offsets from the row start, then D7, D15,
+D23 and D31. Each size (byte, word, long) uses these registers in turn.
+Each register gets indirect, postincrement and predecrement trials,
+load then store, resetting the data and pointers for each operation.
+The predecrement trials start both pointers one operand width past
+their slots. See the [MOVE results](../core13020.md#banked-move-through-a0).

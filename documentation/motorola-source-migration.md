@@ -801,6 +801,15 @@ manually migrating to the current forms. For example, use
 `STOREMASK V3,D17,(A2)` for a 16-bit byte write mask.
 Pair-producing instructions require an even destination V register.
 
+On A6000 Cores 13020 and 13035, use A0–A7 for VMOVE and FPU
+memory operands. Use a register or memory source for `SPLATL`.
+For TEX and REX, keep the base in A0–A7 and the stride and data
+in D0–D7. Confirm that these registers are free before assigning them.
+For an indexed VMOVE16 source on Core 13020, compute the address
+with `LEA` into a free low address register, then use an indirect load.
+See the [68080 instruction forms](opForge-reference-manual.md#68080-instruction-forms)
+and the [A6000 hardware results](../scripts/hardware/68080/README.md).
+
 Do not use the historical `MOT_MASK3` helper to reproduce old STOREM3
 instructions on the current target. The converter does not translate
 old instruction semantics automatically. Use the exact matching CPU

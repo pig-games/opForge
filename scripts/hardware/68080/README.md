@@ -18,6 +18,9 @@ The [arithmetic controls](core13035.md#vector-and-paired-arithmetic)
 reproduced 584 vector bytes from Core 13020 and matched all 168 paired
 integer records. All 144 [finite predicate pairs](core13035.md#finite-fpu-predicates)
 agreed in both FSNE and FBEQ orders.
+Across the two configurations, [ten identical executables](core13035.md#identical-executables-across-two-cores)
+returned identical logs and 20,580 output bytes per core. The comparisons
+include disputed behavior.
 
 The [Core 13020 matrix](core13020.md) covers EXP48.26 with ApolloOS
 9.9.19 beta and the [later ADD and CMP run](core13020.md#banked-add-and-cmp-through-a0)

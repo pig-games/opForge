@@ -1613,7 +1613,9 @@ and 0x13 (PSUBW).  It must be extended to also handle:
 
 The following table lists AMMX opcode fields. For masked stores, the
 register or mode field occupies bits above the low opcode byte. See the
-[68080 compatibility table](reviews/68080-compatibility.md) for core evidence.
+[historical compatibility table](reviews/68080-compatibility.md) for Core 12895
+and [A6000 qualification](../scripts/hardware/68080/README.md) for the
+current decoder and tested configurations.
 
 | Hex | Binary (9‑0) | Instruction |
 |-----|--------------|-------------|

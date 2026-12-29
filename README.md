@@ -81,12 +81,13 @@ through `68080`. `68010` keeps baseline `68000` addressing, `68020`/`68030`/
 `68040` add the shipped `68020+` full-extension addressing surface, and
 `68040` adds `MOVE16` while rejecting `CALLM`, `RTM`, and `MOVEC CAAR`.
 
-The shipped `68080` surface now includes the full currently documented integer,
-AMMX, and legacy FPU assembler-visible families in scope for this revision,
-including E/B register namespaces and `.fpu 68080`. `.cpu 68080` defaults to
-the Apollo-enabled full profile; `.apollo on` is accepted as an explicit no-op,
-and `.apollo off` is rejected deterministically because strict compatibility
-mode is not implemented in this full-profile build.
+The [current 68080 instruction forms](documentation/opForge-reference-manual.md#68080-instruction-forms)
+include banked integer operations, 128-bit AMMX and the FC FPU.
+`.cpu 68080` selects the decoder. Both `.apollo on` and `.apollo off`
+are accepted. Neither restores historical encodings. For measured behavior
+and known differences, see the A6000 results for
+[Core 13020](scripts/hardware/68080/core13020.md) and
+[Core 13035](scripts/hardware/68080/core13035.md).
 
 The current MMU scope remains intentionally narrow: `PFLUSH` is accepted on
 `68030` and `68040`, and the existing `68040` MMU-related `MOVEC` register

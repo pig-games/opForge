@@ -4166,6 +4166,11 @@ historical decoder encodings.
 
 #### 68080 instruction forms
 
+The hardware notes in this section refer to the A6000 with UniCorn
+Core 13020 (EXP48.26) and Core 13035 (EXP48.28). The assembler keeps
+the requested register fields even where those cores selected a
+different register. Check other core revisions separately.
+
 The upper address registers `A8`–`A15` also have the aliases `B0`–`B7`.
 The current decoder defines `LEA`, long `ADDQ`/`SUBQ`, and long `CMP`
 forms for these registers, not the historical direct `MOVE.L` or `MOVEA.L`
@@ -4195,16 +4200,21 @@ emits `71 01 DE 90`, `CMP.L (A0),D15` emits `71 01 BE 90` and
 `ADD.L D15,(A0)` emits `71 04 DF 90`. For `EOR.L D15,(A0)` the
 words are `71 04 BF 90`. D0–D7 need no prefix.
 
-On Core 13020, `SPLATL #imm32,Vn` broadcast the next four instruction
-bytes after the immediate. Use a register or memory source on this core.
+On Core 13035 all six operations selected the requested data register
+in the tested forms through A0 with D7, D15, D23 and D31. The same
+ADD and CMP programs also matched on Core 13020.
+
+On both cores, `SPLATL #imm32,Vn` broadcast the four bytes following
+the immediate. Those bytes also executed. Use a register or memory source.
 For example, load a constant into D7 and use `SPLATL D7,V8`.
 Byte and word immediates worked in the tested cases.
 
 For 68080 `MOVE2.B`, `MOVE2.W`, and `MOVE2.L` transfers, use a
 memory effective address and a pair of data or address registers. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
 and emits `0E 51 24 03`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits
-`0E 51 2C 03`. On Core 13020, byte and word loads into address registers
-replaced only the low byte or word. Ordinary `MOVEA.W` sign-extends.
+`0E 51 2C 03`. On both cores, byte and word postincrement loads into
+address registers replaced only the low byte or word. Ordinary `MOVEA.W`
+sign-extends.
 The tested postincrement cases gave the flags of two consecutive moves.
 Avoid depending on the flags across core revisions. Predecrement behavior
 is undefined.
@@ -4238,7 +4248,8 @@ data at scales 1, 2, 4 and 8. Use a displacement or compute the address
 first. With A2 available as scratch, `LEA 0(A0,D3.W*4),A2` followed by
 `VMOVE16 (A2),(A1)` copied the expected bytes. The same sequence with
 `D3.L*4` also worked.
-Use A0–A7 for VMOVE memory operands on this core. VMOVE8 and VMOVE16
+
+Use A0–A7 for VMOVE memory operands on both cores. VMOVE8 and VMOVE16
 with A10/A11 encoded used A2/A3 for indirect, postincrement,
 predecrement and displaced-source tests. The assembler preserves the
 requested bank. VLOADM and VSTOREM used A10/A11 in the same tests.
@@ -4272,10 +4283,20 @@ loads a texture byte and `REX Dn,(An,Ax,Ay*Dm)` stores one. `Dm` supplies
 the stride. Use A0–A15 for the base, A0–A7 for the coordinates,
 and D0–D31 for the stride and data. For example, `TEX (A0,A2,A1*D3),D4` emits
 `FE 30 34 3E 90 0A` and `REX D4,(A0,A2,A1*D3)` emits
-`FE 30 34 3F 90 0A`. Coordinates are 16.16 fixed-point address registers;
-only their integer parts are used. On Core 13020 use low registers for
-base, stride and data. In tests, D21 stride followed D5, REX with D17
-stored D1, and the A10 base omitted the stride contribution.
+`FE 30 34 3F 90 0A`. The tested positive 16.16 coordinates used their
+integer parts.
+
+On both cores, use A0–A7 for the base and D0–D7 for stride and data.
+The D21 stride followed D5, and REX with D17 stored the low byte of D1.
+In an earlier A10 test the offset equalled X alone. That test left
+A12 unspecified.
+
+On Core 13035, `TEX (A10,A3,A4*D5),D1` and the corresponding REX
+used A12 for Y. With A3 = 3.5, A4 = 2.25 and D5 = 6, changing A12
+from 0.25 to 3.25 to 5.25 moved the offset from 3 to 21 to 33 bytes.
+With A2 as the base, Y followed A4. Also, `TEX (A2,A3,A4*D21),D1`
+wrote D1 using bits 31–8 from D17. Avoid relying on preservation of
+the destination's high bits with an upper-bank stride or data register.
 
 On the 68080, `DBcc` and `FDBcc` use a 16-bit counter by default or
 with `.W`. Use `.L` for a 32-bit counter. When the condition is false,
@@ -4344,6 +4365,10 @@ loads A10 and A11. Both advance A0 by eight bytes. The address register
 list wraps from A15 to A0. For example, `ADDRSTM A14,#3,(A6)+` stores
 A14, A15, A0 and A1. Take care with loads that include A7 (SP).
 
+On Core 13035, `DATASTM D30,#3,-(A1)` reduced A1 by 16 and stored
+D30, D31, D0 and D1 in ascending memory order. `VSTOREM V30,#3,-(A1)`
+reduced A1 by 64 and stored V30, V31, V0 and V1 in that order.
+
 The 68080 target accepts 128-bit vector operations only; it does not
 encode 64-bit AMMX, retired texture variants or historical Line-A forms.
 
@@ -4373,7 +4398,7 @@ D0–D7 for `.L` or `.S`. Upper address registers A8–A15 (B0–B7)
 can be encoded for indirect, postincrement, predecrement and signed
 16-bit displacement memory operands; multiple-register transfers
 accept upper indirect and update modes. Use A0–A7 for FPU memory operands
-on Core 13020. With A10/A11 encoded, double transfers used A2/A3 for
+on both cores. With A10/A11 encoded, double transfers used A2/A3 for
 indirect, postincrement, predecrement and displaced-source tests.
 Postincrement also selected the low pointers for .L, .S, FADD.D and
 two-register FLOADM.D and FSTOREM.D. This applies to the address
@@ -4382,6 +4407,11 @@ registers. Both low and high FP registers were tested.
 Use `FSTORERZ.L` for signed and `FSTOREURZ.L` for unsigned
 long conversion rounded toward zero. Ordinary displacement, scaled brief indexed, and non-indirect
 full-extension indexed address forms are supported for scalar memory operands.
+
+With FPCR zero on both cores, `FINT` rounded 2.5 to 3 and -2.5 to -3.
+`FINTRZ` gave 2 and -2. For the binary64 value `$3FF0000018000000`,
+`FSTORE.S` produced `$3F800000`. Rounding to nearest would give
+`$3F800001`. These observations cover finite inputs with FPCR zero.
 
 For a symbolic PC-relative source on a current 68080 FPU instruction,
 the PC base is the address of the first EA extension word, four bytes

@@ -65,15 +65,22 @@ fn ordinary_short_branches_cannot_select_an_extended_or_long_form() {
         " BLE.S $0003",
         " BRA.S $0002",
         " BRA.B $0082",
+        " BEQ.S $+142",
         " BNE.B+ $-128",
         " BNE.S+ $+258",
     ] {
         let (status, error) = assemble_line_status(m68080_cpu_id, line);
         assert_eq!(status, LineStatus::Error, "{line} {error:?}");
+        let mnemonic = line.split_whitespace().next().unwrap();
+        let expected = if mnemonic.ends_with('+') {
+            format!("{mnemonic} extended-short displacement out of range")
+        } else {
+            format!("{mnemonic} branch displacement out of range")
+        };
         assert!(
             error
                 .as_deref()
-                .is_some_and(|message| message.contains("displacement")),
+                .is_some_and(|message| message.contains(&expected)),
             "{line} {error:?}"
         );
     }

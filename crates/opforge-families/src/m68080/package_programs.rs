@@ -2286,7 +2286,7 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
         },
         DiagnosticDescriptor {
             code: DIAG_SHORT_DISPLACEMENT.to_string(),
-            message_template: "{mnemonic} short branch displacement must be even, nonzero and in -128..126 on m68080".to_string(),
+            message_template: "{mnemonic} branch displacement out of range (m68080 requires an even, nonzero value from -128 to 126)".to_string(),
         },
         DiagnosticDescriptor {
             code: DIAG_EXTENDED_SHORT_DISPLACEMENT.to_string(),

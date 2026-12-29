@@ -1337,7 +1337,16 @@ requests the corresponding helper only on a matching operand. Other
 forms still use the CPU encoder. The adapter handles explicit absolute
 operand widths, dot-local names,
 octal `PERM` immediates and trailing `*` comments after recognized complete
-operands. Use `--syntax-optimizations vasm-speed` for the whole group
+operands.
+
+On the 68080, `vmove16 (a0),v1 * Read source` works in both assemblers
+with `.syntax mot`. Leave space before the star and start the comment
+with two words that begin with letters. A single word after `V1` can
+look like multiplication. For a short comment, write
+`vmove16 (a0),v1 ; Read`. An expression such as `jmp target * 2` still
+multiplies the target address by two.
+
+Use `--syntax-optimizations vasm-speed` for the whole group
 or select `--syntax-alias SHORT_BEQ=BEQ`,
 `--syntax-alias SHORT_BCS=BCS`, `--syntax-alias RESTORE_A=MOVEM.L` or
 [`--syntax-alias WORD_FMUL=FMUL.S`](#moving-classic-instructions-on-the-68080) explicitly.

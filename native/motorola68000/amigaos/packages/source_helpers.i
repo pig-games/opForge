@@ -200,24 +200,13 @@ wordMultiply	.block
 	bne.w bad
 	cmpi.l #32767, d4
 	bhi.w bad
-	move.l a3, d0
-	sub.l a2, d0
-	cmpi.l #4, d0
-	blo.w bad
+	cmpa.l a3, a2
+	bhs.w bad
 	cmpi.b #',', (a2)+
 	bne.w bad
-	move.b (a2)+, d0
-	ori.b #32, d0
-	cmpi.b #'f', d0
+	bsr.w classicFp
 	bne.w bad
-	move.b (a2)+, d0
-	ori.b #32, d0
-	cmpi.b #'p', d0
-	bne.w bad
-	move.b (a2)+, d0
-	subi.b #'0', d0
-	cmpi.b #7, d0
-	bhi.w bad
+	addq.l #3, a2
 	bsr.w endOfCall
 	movea.l (sp)+, a2
 	rts
@@ -225,6 +214,29 @@ bad
 	movea.l (sp)+, a2
 	bra.w reject
 	.bend  ; wordMultiply
+
+; A2/A3=bounded input. D0/CCR=0 for an FP0..FP7 prefix, else 1.
+; The caller checks the token boundary. Preserve all other registers.
+classicFp	.block
+	move.l a3, d0
+	sub.l a2, d0
+	cmpi.l #3, d0
+	blo.w reject
+	move.b (a2), d0
+	ori.b #32, d0
+	cmpi.b #'f', d0
+	bne.w reject
+	move.b 1(a2), d0
+	ori.b #32, d0
+	cmpi.b #'p', d0
+	bne.w reject
+	move.b 2(a2), d0
+	subi.b #'0', d0
+	cmpi.b #7, d0
+	bhi.w reject
+	moveq #0, d0
+	rts
+	.bend  ; classicFp
 
 	.priv
 ; A2/A3=bounded arguments,D5=declared rule. D0/CCR=status. Arithmetic,

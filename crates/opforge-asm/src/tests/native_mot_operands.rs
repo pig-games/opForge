@@ -323,6 +323,39 @@ fn apollo() -> Vec<Case> {
             Some("60 0c 0e d0 54 01 fe 01 12 30 0e c2 54 18 51 c8 ff f3 4c c1 10 1a 4c c1 1f ff"),
         ),
         case(
+            "prose-after-registers",
+            "68080",
+            " VMOVE16 (A0),V31 * Read last
+ mergeb (a2),v17,v30 * Split bytes
+ add.l (a0),e7 * Get register
+ fmul fp8,fp16,fp24 * Double product",
+            Some("0e d0 54 c7 fe d2 1e 22 71 01 de 90 fc c8 08 eb"),
+        ),
+        case(
+            "prose-after-identifier",
+            "68080",
+            " bra.s jump * Skip header\n nop\njump: rts",
+            Some("60 02 4e 71 4e 75"),
+        ),
+        case(
+            "fp-register-comment",
+            "68080",
+            " fload.l #42,FP7 * Init",
+            Some("fc 3c 70 01 00 00 00 2a"),
+        ),
+        case(
+            "target-product",
+            "68080",
+            " jmp target * 2\ntarget: rts",
+            Some("4e f9 00 00 00 0c 4e 75"),
+        ),
+        case("bad-register-prose", "68080", " vmove16 (a0),v32 * Read source", None),
+        case("missing-destination", "68080", " vmove16 (a0), * incomplete operand", None),
+        case("short-vector-tail", "68080", " vmove16 (a0),v1 * Read", None),
+        case("short-fp-tail", "68080", " fload.l #42,fp8 * Init", None),
+        case("numeric-vector-tail", "68080", " vmove16 (a0),v1 * 2", None),
+        case("attached-vector-star", "68080", " vmove16 (a0),v1*foo bar", None),
+        case(
             "take",
             "68080",
             "start:

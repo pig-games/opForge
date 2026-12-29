@@ -432,3 +432,44 @@ The AmigaOS comparison is `native_m68080_repeat_probes_fs_uae` with
 the same 65,536-byte guest stack. The seed macros take explicit loop
 indices. Both assemblers reproduced the original A6000 executables
 with this spelling.
+
+## Paired arithmetic and flags
+
+Assemble `raw_product.asm` and `raw_divide.asm` separately with
+`pair_ccr.i` and `capture.i`. The [Core 13035 observations](../core13035.md#vector-and-paired-arithmetic)
+give the six instruction encodings. Each seed triple supplies D17, D26
+and D19. The two trials use CCR $00 and $1F in that order. The capture
+subroutine samples CCR immediately on entry.
+
+| Program | Output bytes | Rows in execution order |
+| --- | ---: | --- |
+| raw_product | 3,128 | 30 MULS.L, 30 MULU.L |
+| raw_divide | 5,624 | 44 DIVS.L, 28 DIVSL.L, 24 DIVU.L, 12 DIVUL.L |
+
+Between four-byte $A5 and $5A guards, each 52-byte row holds 13
+big-endian longs. Read CCR (masked with $1F), then D1–D3, D9–D11,
+D17–D19 and D25–D27. Check both D26 and D19 and every unchanged register.
+Products use the full 64 bits for N and Z. For division, predict N and Z
+from the quotient, including zero with nonzero remainder. D26 supplies
+the high dividend only for DIVS.L and DIVU.L. All divisor and quotient
+combinations fit even if the corresponding register in another data
+bank is selected.
+
+## Finite predicate consumers
+
+Assemble `raw_predicate.asm` with `capture.i`. The 1,552-byte output
+contains a four-byte $A5 guard, FPCR, twelve 128-byte groups, FPCR again
+and a four-byte $5A guard. Each group uses one binary64 seed pair from
+the source. The [producer table](../core13035.md#finite-fpu-predicates)
+lists the three FCMP forms in order down the first column, followed by
+the three FTST forms down the third. A2 points at the FP1 seed.
+
+Each producer has two eight-byte records, D1 then D2 as big-endian longs.
+The first starts D1 at $A5C35A69 and executes FSNE before FBEQ. The
+second starts at $5A96C3A5 and reverses the order. The final 32 bytes
+of each group hold FP1, FP2, FP17 and FP18 as binary64 values. Compare
+the zero signs as raw bits even when the predicates report equality.
+
+Run `native_m68080_arithmetic_probes_fs_uae` with the same 65,536-byte
+guest stack to check assembly of these three probes, `vector_math` and
+a separate mnemonic control. The emulator does not execute the probes.

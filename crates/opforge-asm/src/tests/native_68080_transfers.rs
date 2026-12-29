@@ -8,7 +8,7 @@ use super::native_source_cases::{guest_image_for, run_declared, Case};
 
 #[path = "native_68080_probes.rs"]
 mod probes;
-use probes::{bank_probe_cases, repeat_probe_cases, texture_probe_cases};
+use probes::{arithmetic_probe_cases, bank_probe_cases, repeat_probe_cases, texture_probe_cases};
 
 const SEED_LOADS: &[u8] = &[
     0xfe, 0x18, 0x70, 0x02, 0xfe, 0x18, 0xf0, 0x02, 0xfe, 0x98, 0x70, 0x02, 0xfe, 0x98, 0xf0, 0x02,
@@ -278,6 +278,18 @@ fn m68080_repeat_probes_cover_the_high_count_bit_and_wrap() {
 fn native_m68080_repeat_probes_fs_uae() {
     let (root, image) = guest_image_for(&["68080"]);
     run_declared(&root, &image, &repeat_probe_cases());
+}
+
+#[test]
+fn m68080_arithmetic_probes_preserve_the_tested_instruction_words() {
+    arithmetic_probe_cases();
+}
+
+#[test]
+#[ignore = "requires FS-UAE and fresh full Hunk output for arithmetic controls"]
+fn native_m68080_arithmetic_probes_fs_uae() {
+    let (root, image) = guest_image_for(&["68080"]);
+    run_declared(&root, &image, &arithmetic_probe_cases());
 }
 
 // A field from an enclosing scope is a scalar. A potential whole-operand

@@ -179,3 +179,91 @@ pub(super) fn repeat_probe_cases() -> Vec<Case> {
     cases.push(mnemonic_hunk("repeat-words", &source, &expected));
     cases
 }
+
+pub(super) fn arithmetic_probe_cases() -> Vec<Case> {
+    let vector = diagnostic_hunk("vector_math", &["vector_sources.i"], 1504);
+    let hunk = vector.expected.as_ref().unwrap();
+    // AMMX 34–41, 62. The same nine operations use two register
+    // combinations and one memory source, all with W2 bit 6 clear.
+    for (base, first) in [(122, 0xff80u16), (256, 0xfe40), (386, 0xfed0)] {
+        for (i, op) in (0x10..=0x17).chain([0x28]).enumerate() {
+            let at = base + 8 * i;
+            let words = [first, 0xf800 | op].map(u16::to_be_bytes).concat();
+            assert_eq!(&hunk[at..at + 4], words);
+        }
+    }
+
+    let mut cases = vec![vector];
+    let mut source = String::from(".fpu 68080\n");
+    let mut expected = Vec::new();
+    for (name, size, ops) in [
+        (
+            "raw_product",
+            5112,
+            &[("MULS", 0x4c013e9au32, 15), ("MULU", 0x4c01369a, 15)][..],
+        ),
+        (
+            "raw_divide",
+            8760,
+            &[
+                ("DIVS", 0x4c413e9a, 22),
+                ("DIVSL", 0x4c413a9a, 14),
+                ("DIVU", 0x4c41369a, 12),
+                ("DIVUL", 0x4c41329a, 6),
+            ][..],
+        ),
+    ] {
+        let case = diagnostic_hunk(name, &["pair_ccr.i"], size);
+        let hunk = case.expected.as_ref().unwrap();
+        let mut at = 98;
+        for &(op, encoding, count) in ops {
+            writeln!(source, " {op}.L D17,D26:D19").unwrap();
+            let words = encoding.to_be_bytes();
+            expected.extend(words);
+            for _ in 0..count {
+                for pos in [at, at + 20] {
+                    assert_eq!(&hunk[pos..pos + 4], words, "{op} at {pos}");
+                }
+                at += 36;
+            }
+        }
+        cases.push(case);
+    }
+
+    let predicates = diagnostic_hunk("raw_predicate", &[], 6792);
+    let hunk = predicates.expected.as_ref().unwrap();
+    for (i, (op, encoding)) in [
+        ("FCMP FP1,FP18", 0xfc4132edu32),
+        ("FCMP FP18,FP1", 0xfd0231ed),
+        ("FCMP.D (A2),FP18", 0xfc52324d),
+        ("FTST FP1", 0xfc0140ed),
+        ("FTST FP18", 0xfd0240ed),
+        ("FTST.D (A2)", 0xfc12404d),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        writeln!(source, " {op}").unwrap();
+        let words = encoding.to_be_bytes();
+        expected.extend(words);
+        for group in 0..12 {
+            let at = 110 + group * 386 + i * 60;
+            for pos in [at, at + 30] {
+                assert_eq!(&hunk[pos..pos + 4], words, "{op} at {pos}");
+            }
+            assert_eq!(
+                &hunk[at + 4..at + 14],
+                &[0xf2, 0x41, 0, 14, 0xf2, 0x81, 0, 4, 0x74, 15]
+            );
+            assert_eq!(
+                &hunk[at + 34..at + 44],
+                &[0xf2, 0x81, 0, 4, 0x74, 15, 0xf2, 0x41, 0, 14]
+            );
+        }
+    }
+    cases.push(predicates);
+    source.push_str(" FSNE D1\n FBEQ after\n MOVEQ #15,D2\nafter:\n NOP\n");
+    expected.extend([0xf2, 0x41, 0, 14, 0xf2, 0x81, 0, 4, 0x74, 15, 0x4e, 0x71]);
+    cases.push(mnemonic_hunk("arithmetic-words", &source, &expected));
+    cases
+}

@@ -375,9 +375,14 @@ impl M68KFamilyHandler {
                 EncodeResult::NotFound
             }
             MnemonicKind::Bra | MnemonicKind::Bsr | MnemonicKind::Bcc(_) => EncodeResult::NotFound,
-            MnemonicKind::Dbcc(condition) => {
-                self.encode_dbcc(&parsed.display_name, condition, parsed.size, operands, ctx)
-            }
+            MnemonicKind::Dbcc(condition) => Self::encode_counter_branch(
+                &parsed.display_name,
+                0x50c8 | (condition.opcode_bits() << 8),
+                None,
+                parsed.size,
+                operands,
+                ctx,
+            ),
             MnemonicKind::Muls if matches!(parsed.size, Some(OperationSize::Long)) => {
                 EncodeResult::NotFound
             }
@@ -4046,6 +4051,52 @@ mod tests {
             ),
             &[0x56, 0xCA, 0x00, 0x06],
         );
+    }
+
+    #[test]
+    fn m68080_counter_reference_uses_the_displacement_word() {
+        let handler = crate::m68080::M68080CpuHandler::new();
+        let ctx = TestContext {
+            current_address: 0x1000,
+            state_flags: HashMap::from([
+                (state::CPU_IS_68080_KEY.into(), 1),
+                (state::FPU_TARGET_KEY.into(), 4),
+            ]),
+            ..Default::default()
+        };
+        let encode = |name: &str, reg: &str, target: &str| {
+            let operands = [
+                Operand::DataRegister {
+                    register: reg.into(),
+                    span: span(),
+                },
+                Operand::BranchTarget {
+                    expr: Expr::Number(target.into(), span()),
+                    span: span(),
+                },
+            ];
+            if name.starts_with('F') {
+                handler.encode_m68k_instruction(name, &operands, &ctx)
+            } else {
+                M68KFamilyHandler::new().encode_instruction(name, &operands, &ctx)
+            }
+        };
+        expect_encoded(encode("DBNE.L", "D0", "$1008"), &[0x56, 0xc8, 0, 7]);
+        expect_encoded(
+            encode("DBNE.W", "D15", "$1008"),
+            &[0x71, 5, 0x56, 0xcf, 0, 4],
+        );
+        expect_encoded(
+            encode("DBNE.L", "D31", "$0ff8"),
+            &[0x71, 15, 0x56, 0xcf, 0xff, 0xf5],
+        );
+        expect_encoded(encode("FDBNE.L", "D0", "$1008"), &[0xf2, 0x48, 0, 14, 0, 5]);
+        for name in ["DBRA", "DBNE.W", "FDBNE", "FDBNE.L"] {
+            assert!(
+                matches!(encode(name, "D0", "$1009"), EncodeResult::Error(_, _)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

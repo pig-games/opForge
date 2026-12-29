@@ -941,9 +941,10 @@ and external references. The objects differ in unit names and symbol/debug
 records. Their code, external fields and final linked executable match.
 
 **Branch encodings.** The [68080 package](../crates/opforge-families/src/m68080/package_programs.rs)
-now measures `DBcc.L` from the displacement word (instruction address + 2).
-For `FDBcc.L` the condition word precedes it, so the base is instruction
-address + 4. Both set the low bit after checking the displacement.
+measures `DBcc` and `FDBcc` from the displacement word. This is the
+instruction address + 2 for D0–D7 integer counters and + 4 with a BANK
+prefix or an FPU condition word. The default and `.W` use word counters.
+All three spellings require even displacements. Only `.L` sets bit 0.
 The two EndianSwap8 loops encode as `51c8 ffef` and `51c8 fff7`.
 This smaller example emits `4e71 51c8 fffd` in both assemblers.
 

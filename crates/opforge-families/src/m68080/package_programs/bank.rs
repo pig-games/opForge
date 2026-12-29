@@ -103,6 +103,19 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             ),
         );
     }
+    // DBcc reads and writes the same counter. Mirror its bank in AA and BB.
+    for (name, base, width) in counters::integer() {
+        add(
+            &name,
+            "register_direct",
+            &reg(0, 12),
+            &format!(
+                "{unary_prefix}encode:{PARAM_FIELD_0}{sep}{lit}{base},{};{}",
+                low(0, 12),
+                width.fixup(true)
+            ),
+        );
+    }
     let dest_prefix = prefix(&bank(1, 12), &bank(1, 12));
     // CMP.L Bn,Dn has only one banked data-register field: BANK mirrors
     // that destination into AA/BB, while the opcode selects the B source.

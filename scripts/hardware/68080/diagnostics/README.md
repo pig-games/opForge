@@ -147,3 +147,34 @@ inputs](../core13020.md#upper-address-mode-comparison).
   and final A11 relative to row start. The lower and upper 16-byte
   destinations begin at row offsets 28 and 48. Subtract these offsets
   for the store advances. Bytes 16–27, 44–47 and 64–67 are guards.
+
+## Arithmetic and counter controls
+
+All sizes include the two four-byte guards ($A5A5A5A5 and $5A5A5A5A).
+The output starts after the first guard and ends before the last.
+The [Core 13020 results](../core13020.md#independent-arithmetic-controls)
+identify the exact binaries, including the original raw counter controls.
+
+* `vector_math` (584 bytes) has three groups of twelve 16-byte vectors.
+  Operands are V16/V31/V8, V0/V15/V24 and (A0)/V31/V24. Each group
+  records VADD, VSUB, VADDUS and VSUBUS in byte then word order, followed
+  by VAVG.B. The last three vectors read back the inputs and the other
+  destination bank. The memory input is reloaded into V0 for readback.
+* `fp_math` (264 bytes) records FP24 and FP8 as binary64 after each of
+  14 operations in source order. The last four doubles are FP1, FP2,
+  FP17 and FP18. All input values have exact binary64 representations.
+* `counter_edges` (152 bytes) has 18 pairs of D0 and path marker D1.
+  Each unsuffixed mnemonic is followed by its long form. DBRA starts
+  at 0, 1 and $10000. DBNE starts at $10000 with NE false then true.
+  FDBNE tests 0, 1 and $10000 with FTST of zero, then $10000 with FTST
+  of one. A branch to the intended word gives 3 and fall-through gives 15.
+* `counter_banks` (128 bytes) has six rows of D7, D15, D23, D31 and D1.
+  A short branch skips the landing pad before each backward test, so
+  neither path can repeat the test. The first four cases use DBRA.L.
+  The last two use DBNE.L D31 with NE false then true. D1 has the same
+  meaning as in `counter_edges`.
+* `counter_flags` (1768 bytes) has 110 rows of D7, D31, path (0 taken,
+  1 fall-through) and CCR bits 4–0. Each spelling in the source uses
+  $10, $01, $02, $04 and $08, in that order. Both paths sample CCR
+  before setting the marker. D7 starts at $10000 and D31 at $40000.
+  The last three groups select D31 with DBNE, DBNE.W and DBNE.L.

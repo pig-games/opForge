@@ -1355,84 +1355,18 @@ impl M68020CpuHandler {
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
     ) -> EncodeResult<Vec<u8>> {
-        let is_68080 = ctx
-            .cpu_state_flag(crate::families::m68k::state::CPU_IS_68080_KEY)
-            .unwrap_or(0)
-            != 0;
-        let long_counter = match size {
-            None => false,
-            Some(OperationSize::Long) if is_68080 => true,
-            Some(_) => {
-                return EncodeResult::error(format!("{mnemonic} does not accept a size suffix"));
-            }
-        };
-
-        let [counter, target] = operands else {
-            return EncodeResult::error(format!("{mnemonic} expects a data register and target"));
-        };
-        let counter_register = match counter {
-            Operand::DataRegister { register, .. } => register,
-            _ => {
-                return EncodeResult::error_with_span(
-                    format!("{mnemonic} counter must be a data register"),
-                    counter.span(),
-                );
-            }
-        };
-        let Some(counter_bits) = M68KFamilyHandler::data_register_number(counter_register) else {
-            return EncodeResult::error_with_span(
-                format!("invalid {mnemonic} counter register"),
-                counter.span(),
-            );
-        };
-        let Operand::BranchTarget { expr, .. } = target else {
-            return EncodeResult::error_with_span(
-                format!("{mnemonic} requires a branch target expression"),
-                target.span(),
-            );
-        };
-
         let condition = match Self::fpu_condition_from_mnemonic(mnemonic, "FDB") {
             Ok(condition) => condition,
             Err(err) => return err,
         };
-        let (target_value, unresolved) =
-            match M68KFamilyHandler::eval_expr_or_placeholder(expr, ctx, 0) {
-                Ok(result) => result,
-                Err(err) => return EncodeResult::error_with_span(err, target.span()),
-            };
-        let offset = if unresolved {
-            0
-        } else if long_counter {
-            target_value - ctx.current_address() as i64
-        } else {
-            target_value - (ctx.current_address() as i64 + 4)
-        };
-        if long_counter && !unresolved && (offset & 1) != 0 {
-            return EncodeResult::error_with_span(
-                format!(
-                    "{mnemonic} branch displacement must be even before applying the long-counter signal"
-                ),
-                target.span(),
-            );
-        }
-        let encoded_offset = if long_counter { offset | 1 } else { offset };
-        let Some(encoded_displacement) = M68KFamilyHandler::encode_signed_word(encoded_offset)
-        else {
-            return EncodeResult::error_with_span(
-                format!("{mnemonic} branch displacement out of range: offset {offset}"),
-                target.span(),
-            );
-        };
-
-        let mut bytes = Vec::new();
-        M68KFamilyHandler::emit_word(
-            &mut bytes,
-            Self::fpu_opcode_word(0x0048 | counter_bits as u16),
-        );
-        M68KFamilyHandler::emit_word(&mut bytes, condition);
-        M68KFamilyHandler::emit_word(&mut bytes, encoded_displacement);
-        EncodeResult::ok(bytes)
+        M68KFamilyHandler::encode_counter_branch(
+            mnemonic,
+            Self::fpu_opcode_word(0x0048),
+            Some(condition),
+            size,
+            operands,
+            ctx,
+        )
     }
 
     fn encode_fscc(

@@ -113,8 +113,9 @@ a copy of more than 65,536 eight-byte groups.
 
 The initial AMMX trial exposed missing support for the tested postincrement
 `LOAD` and `STORE` forms and SR instructions used to manage Apollo task
-context. The `DBRA.L` trial also needs an independent hardware check of the
-displacement base. These remain separate from the paired-move trial.
+context. [Core 13020 counter controls](../../scripts/hardware/68080/core13020.md#counter-width-and-banking)
+confirmed the displacement base for `DBRA.L` with and without BANK.
+The performance trial remains separate from the paired-move trial.
 Apollo reports alignment penalties on Core 12841 and different write
 combining on Core 13000+. Use the physical core revision when comparing the
 scalar and AMMX kernels. The block-growth trial establishes the build seam.

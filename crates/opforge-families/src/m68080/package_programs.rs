@@ -35,7 +35,8 @@ use package::{
 use types::hierarchy::ScopedOwner;
 
 use crate::families::m68k::package_programs::{
-    DIAG_MOVE_UNSUPPORTED_SIZE, DIAG_NO_SIZE_SUFFIX, FIXUP_PC_WORD, VALUE_IMMEDIATE_WORD,
+    DBCC_OPCODE_BASES, DIAG_MOVE_UNSUPPORTED_SIZE, DIAG_NO_SIZE_SUFFIX, FIXUP_PC_WORD,
+    VALUE_IMMEDIATE_WORD,
 };
 
 use super::{
@@ -47,6 +48,7 @@ use super::{
 mod bank;
 mod branches;
 mod brief_index;
+mod counters;
 mod current_fpu_control;
 mod current_integer;
 mod current_mac;
@@ -91,8 +93,6 @@ const PARAM_PERM_SECOND: &str = "enc.m68080.perm-second";
 const PARAM_AMMX_THREE_REGISTER_SECOND: &str = "enc.m68080.ammx-three-register-second";
 const PARAM_AMMX_VEA_BASE_FIRST: &str = "enc.m68080.ammx-vea-base-first";
 const PARAM_MOVE16_COUNT_SECOND: &str = "enc.m68080.move16-count-second";
-const FIXUP_LONG_COUNTER: &str = "fix.m68080.long-counter";
-const FIXUP_FPU_LONG_COUNTER: &str = "fix.m68080.fpu-long-counter";
 const FIXUP_EXTENDED_SHORT: &str = "fix.m68080.extended-short";
 const PARAM_SCALAR_BYTE: &str = "enc.template.scalar-byte";
 const VALUE_PERM_SELECTOR: &str = "scalar.m68080.perm-selector";
@@ -110,6 +110,7 @@ const DIAG_MOVEX_MISSING_SIZE: &str = "encoding.movex.missing-size";
 const DIAG_MOVEH_SIZE: &str = "encoding.moveh.size";
 const DIAG_MOVE2_SOURCE: &str = "encoding.move2.source";
 const DIAG_MOVEH_SOURCE: &str = "encoding.moveh.source";
+const DIAG_WORD_COUNTER_DISPLACEMENT: &str = "encoding.m68080.word-counter-displacement";
 const DIAG_LONG_COUNTER_DISPLACEMENT: &str = "encoding.m68080.long-counter-displacement";
 const DIAG_EXTENDED_SHORT_DISPLACEMENT: &str = "encoding.m68080.extended-short-displacement";
 const DIAG_AMMX_PAIR_ALIGNMENT: &str = "encoding.m68080.ammx-pair-alignment";
@@ -456,31 +457,7 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
     for bits in [0, 0x800, 0x8000, 0x8800] {
         programs.push(brief_index::program(&owner, bits)?);
     }
-    // The PC base is the address of the displacement word. FDBcc
-    // has an extra condition word before it. Bit zero selects a long counter.
-    for (id, adjustment) in [(FIXUP_LONG_COUNTER, 2), (FIXUP_FPU_LONG_COUNTER, 4)] {
-        programs.push(SemanticProgramDescriptor {
-            owner: owner.clone(),
-            id: id.to_string(),
-            kind: SemanticProgramKind::Fixup,
-            program: compile_fixup_program(&[FixupEncodingStep {
-                input: 0,
-                width: 2,
-                endian: EncodingEndian::Big,
-                base: FixupBase::Position {
-                    adjustment,
-                    target_references_only: true,
-                },
-                range: FixupRange::Signed,
-                unresolved: UnresolvedValuePolicy::Placeholder(1),
-                relocation: PortableRelocationKind::None,
-                transform: Some(FixupTransform::AlignedBitOr {
-                    alignment: 2,
-                    mask: 1,
-                }),
-            }])?,
-        });
-    }
+    programs.extend(counters::programs(&owner)?);
     programs.extend([
         SemanticProgramDescriptor {
             owner: owner.clone(),
@@ -865,7 +842,6 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         "MOVEH.B",
         "MOVEH.L",
         "MOVZ2.L",
-        "DBRA.L",
         "C2P",
         "MINTERM",
         "STOREM",
@@ -895,6 +871,7 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
     .map(str::to_string)
     .collect::<Vec<_>>();
     mnemonics.extend(branches::forms());
+    mnemonics.extend(counters::forms());
     mnemonics.extend(extended_short_spellings().map(|(mnemonic, _)| mnemonic));
     mnemonics.extend(
         AMMX_THREE_REGISTER_OPCODES
@@ -961,11 +938,6 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
                 .map(|(suffix, _)| format!("{base}.{suffix}")),
         );
     }
-    mnemonics.extend(
-        FPU_CONDITIONS
-            .iter()
-            .map(|(suffix, _)| format!("FDB{suffix}.L")),
-    );
     for &(base, _) in DIRECT_FPU_OPCODES
         .iter()
         .chain(super::CURRENT_FPU_UNARY_SUBOPS)
@@ -1962,34 +1934,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         });
     }
 
-    selectors.push(ModeSelectorDescriptor {
-        owner: owner.clone(),
-        mnemonic: "DBRA.L".to_string(),
-        shape_key: "register_direct".to_string(),
-        mode_key: "semantic".to_string(),
-        operand_plan: format!(
-            "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class0;fixup:{FIXUP_LONG_COUNTER}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr1{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_LONG_COUNTER_DISPLACEMENT}",
-            0x51c8_u32
-        ),
-        priority: 0,
-        unstable_widen: false,
-        width_rank: 1,
-    });
-    selectors.extend(FPU_CONDITIONS.iter().map(|(suffix, condition)| {
-        ModeSelectorDescriptor {
-            owner: owner.clone(),
-            mnemonic: format!("FDB{suffix}.L"),
-            shape_key: "register_direct".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{},reg0.class0;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{condition};fixup:{FIXUP_FPU_LONG_COUNTER}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr1{MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR}{DIAG_LONG_COUNTER_DISPLACEMENT}",
-                0xf248_u32
-            ),
-            priority: 0,
-            unstable_widen: false,
-            width_rank: 1,
-        }
-    }));
+    selectors.extend(counters::selectors(&owner));
     selectors.extend(extended_short_spellings().map(|(mnemonic, opcode)| {
         ModeSelectorDescriptor {
             owner: owner.clone(),
@@ -2405,6 +2350,10 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
         DiagnosticDescriptor {
             code: DIAG_MOVEH_SOURCE.to_string(),
             message_template: "invalid source effective address for MOVEH".to_string(),
+        },
+        DiagnosticDescriptor {
+            code: DIAG_WORD_COUNTER_DISPLACEMENT.to_string(),
+            message_template: "{mnemonic} branch displacement must be even on m68080 because bit 0 selects a long counter".to_string(),
         },
         DiagnosticDescriptor {
             code: DIAG_LONG_COUNTER_DISPLACEMENT.to_string(),

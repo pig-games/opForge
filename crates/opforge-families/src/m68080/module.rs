@@ -266,7 +266,9 @@ impl CpuModule for M68080CpuModule {
         // encoder. One CPU-owned shape rejection below covers each retired
         // form; do not retain a separate reject for every old EA spelling.
         selectors.retain(|selector| !super::superseded_fpu_form(&selector.mnemonic));
-        selectors.retain(|selector| !selector.mnemonic.eq_ignore_ascii_case("FSAVE"));
+        // The classic FDBNE row accepts odd displacements. The 68080
+        // counter plans check bit 0 for every predicate and both widths.
+        selectors.retain(|selector| !matches!(selector.mnemonic.as_str(), "FSAVE" | "FDBNE"));
         // The current decoder owns all long arithmetic encodings. Never
         // fall back to a classic pair encoding for unconfirmed forms.
         selectors.retain(|selector| {

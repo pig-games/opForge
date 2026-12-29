@@ -2683,6 +2683,39 @@ fn native_z80_signed_index_displacements_fs_uae() {
 }
 
 #[test]
+#[ignore = "requires FS-UAE and fresh 68080 counter assembly proof"]
+fn native_m68080_counter_widths_fs_uae() {
+    let cases = catalog_instruction_cases(
+        "68080",
+        ".fpu 68080\n",
+        &[
+            (
+                "dbcc-width",
+                "DBNE D0,next\nnext: DBNE.L D0,last\nlast: NOP",
+                Some(&[0x56, 0xc8, 0, 2, 0x56, 0xc8, 0, 3, 0x4e, 0x71]),
+            ),
+            (
+                "dbcc-bank",
+                "first: DBF.W D15,next\nnext: NOP\n DBNE.L D31,first",
+                Some(&[
+                    0x71, 5, 0x51, 0xcf, 0, 2, 0x4e, 0x71, 0x71, 15, 0x56, 0xcf, 0xff, 0xf5,
+                ]),
+            ),
+            (
+                "fdbcc-width",
+                "FDBEQ.W D0,next\nnext: FDBNE.L D7,last\nlast: NOP",
+                Some(&[0xf2, 0x48, 0, 1, 0, 2, 0xf2, 0x4f, 0, 14, 0, 3, 0x4e, 0x71]),
+            ),
+            ("dbcc-odd", "DBRA D0,$1007", None),
+            ("dbcc-bank-odd", "DBNE.L D31,$1009", None),
+            ("fdbcc-odd", "FDBNE D0,$1009", None),
+        ],
+    );
+    let (root, image) = super::native_source_cases::guest_image_for(&["68080"]);
+    super::native_source_cases::run_source_language_batch(&root, &image, &cases, cases.len());
+}
+
+#[test]
 #[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh current MAC native assembly proof"]
 fn native_m68080_current_mac_directions_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[

@@ -9491,18 +9491,24 @@ fn serialized_fixup_v7_executes_neutral_aligned_and_range_map_projections() {
     let execute =
         |program, value| model.execute_fixup_program(&resolved, program, &[target(value)], context);
 
-    assert_eq!(
-        execute("fix.m68080.long-counter", 0x1008)
-            .expect("aligned long-counter")
-            .bytes,
-        [0, 7]
-    );
-    assert_eq!(
-        execute("fix.m68080.fpu-long-counter", 0x1008)
-            .expect("aligned floating point long-counter")
-            .bytes,
-        [0, 5]
-    );
+    for (program, expected) in [
+        ("fix.m68080.word-counter", 6),
+        ("fix.m68080.word-counter-at-4", 4),
+        ("fix.m68080.long-counter", 7),
+        ("fix.m68080.long-counter-at-4", 5),
+    ] {
+        assert_eq!(
+            execute(program, 0x1008)
+                .expect("aligned counter target")
+                .bytes,
+            [0, expected],
+            "{program}"
+        );
+        assert!(matches!(
+            execute(program, 0x1009).expect_err("odd counter target must fail"),
+            RuntimeBridgeError::FixupVm(FixupVmError::AlignmentViolation { .. })
+        ));
+    }
     let deferred = model
         .execute_fixup_program(
             &resolved,
@@ -9518,10 +9524,6 @@ fn serialized_fixup_v7_executes_neutral_aligned_and_range_map_projections() {
         .expect("long-counter placeholder");
     assert_eq!(deferred.bytes, [0, 1]);
     assert_eq!(deferred.deferred_inputs, [0]);
-    assert!(matches!(
-        execute("fix.m68080.long-counter", 0x1009).expect_err("odd long-counter must fail"),
-        RuntimeBridgeError::FixupVm(FixupVmError::AlignmentViolation { .. })
-    ));
 
     for (target_value, expected) in [
         (0x0f02, 0x81_u8),

@@ -4252,13 +4252,25 @@ only their integer parts are used. On Core 13020 use low registers for
 base, stride and data. In tests, D21 stride followed D5, REX with D17
 stored D1, and the A10 base omitted the stride contribution.
 
-The 68080 long-counter branches `DBcc.L` and
-`FDBcc.L` use the displacement word as the base: instruction address + 2
-for `DBcc.L`, + 4 for `FDBcc.L` (after the condition word). The encoder
-checks the displacement before setting its low bit. For example, `loop: nop`
-followed by `dbra.l d0,loop` emits `4E 71 51 C8 FF FD`. The 68080 form
-`CLR.L A1` emits `42 89`.
-These instruction forms do not require `mot` notation.
+On the 68080, `DBcc` and `FDBcc` use a 16-bit counter by default or
+with `.W`. Use `.L` for a 32-bit counter. When the condition is false,
+the instruction decrements the counter and branches unless the result
+is all ones at the selected width. A true condition leaves the counter
+unchanged and execution continues at the next instruction.
+
+`DBcc` accepts D0–D31. For D8–D31 opForge emits a BANK prefix with
+matching source and destination banks. `FDBcc` accepts D0–D7 and needs
+the 68080 FPU. The signed displacement is measured from the displacement
+word, at instruction + 2 for an ordinary integer counter or + 4 after a
+BANK prefix or FPU condition word. Its low bit selects the counter width.
+Both widths require an even displacement from −32768 through 32766.
+
+For example, `loop: nop` followed by `dbra.l d0,loop` emits
+`4E 71 51 C8 FF FD`. With `dbne.l d31,loop` instead, the two instructions
+emit `4E 71 71 0F 56 CF FF FB`.
+
+The 68080 form `CLR.L A1` emits `42 89`. These instruction forms work
+with standard opForge notation.
 
 `CLR8 (A0)+` and `CLR16 4(A2)` clear 8 and 16 bytes respectively.
 The destination is a writable memory effective address; alignment is not

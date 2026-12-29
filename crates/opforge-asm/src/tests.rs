@@ -4,6 +4,9 @@ mod tkvm_abi_wire;
 #[path = "tests/m68080_address_integer.rs"]
 mod m68080_address_integer;
 
+#[path = "tests/m68080_long_counter.rs"]
+mod m68080_long_counter;
+
 #[path = "tests/conditional_short_circuit.rs"]
 mod conditional_short_circuit;
 #[path = "tests/native_api_surface.rs"]

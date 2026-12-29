@@ -672,7 +672,7 @@ const TRAPCC_CONDITIONS: &[(&str, u32)] = &[
     ("TRAPGT", 14),
     ("TRAPLE", 15),
 ];
-const DBCC_OPCODE_BASES: &[(&str, u32)] = &[
+pub(crate) const DBCC_OPCODE_BASES: &[(&str, u32)] = &[
     ("DBT", 0x50c8),
     ("DBF", 0x51c8),
     ("DBRA", 0x51c8),
@@ -1472,6 +1472,8 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             width_rank,
         })
     }));
+    // On the 68080 displacement bit zero selects the counter width.
+    // The CPU owns the alignment check even without a suffix.
     selectors.extend(DBCC_OPCODE_BASES.iter().map(|(mnemonic, base)| {
         ModeSelectorDescriptor {
             owner: ScopedOwner::Family("motorola68000".to_string()),
@@ -1479,7 +1481,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
             shape_key: "register_direct".to_string(),
             mode_key: "semantic".to_string(),
             operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},reg0.class0;fixup:{FIXUP_PC_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr1"
+                "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}{CPU_IS_68080_KEY}=0;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}encode:{PARAM_FIELD_0}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{base},reg0.class0;fixup:{FIXUP_PC_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:expr1"
             ),
             priority: 0,
             unstable_widen: false,

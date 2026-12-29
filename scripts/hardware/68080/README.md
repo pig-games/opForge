@@ -11,6 +11,9 @@ addressing, texture, SPLATL, MOVE2 and rounding observations.
 Three [TEX and REX field controls](core13035.md#tex-and-rex-register-selection)
 then separated the bank used for Y, the stride and the data register.
 The assembler keeps the full decoder fields pending clarification.
+Six [register-list controls](core13035.md#data-and-vector-register-lists)
+matched all 30 cases, including the high repeat bit, wraparound and
+the order of predecrement stores.
 
 The [Core 13020 matrix](core13020.md) covers EXP48.26 with ApolloOS
 9.9.19 beta and the [later ADD and CMP run](core13020.md#banked-add-and-cmp-through-a0)

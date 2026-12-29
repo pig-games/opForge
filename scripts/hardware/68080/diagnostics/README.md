@@ -394,3 +394,41 @@ set `OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536` when running
 the AmigaOS assembler rejected the multi-file `raw_tex_fields` during
 preparation. With 65,536 bytes it reproduced all three full Hunks and
 the 96-instruction mnemonic control. This checks assembly only.
+
+## Register-list controls
+
+The six `raw_data_*` and `raw_vector_*` programs use `repeat_start.i`,
+`repeat_data.i` or `repeat_vector.i`, `repeat_rows.i` and `capture.i`.
+Assemble each entry separately. Inspect the two `_load` captures first,
+then `_store` and finally `_pre`. Loads use (A0)+. Stores use (A1)+
+or `-(A1)`. Each row reseeds all 32 registers and captures them individually.
+Scalar registers D0–D7 use ordinary MOVE.L. The remaining setup and
+readback transfers have a literal repeat of zero.
+
+The [Core 13035 results](../core13035.md#data-and-vector-register-lists)
+list the six executables and every test word. Rows use start/repeat
+30/0, 31/1, 30/3, 30/16 and 30/31 in order. A register occupies 4 data
+bytes or 16 vector bytes. Let B be the size of all 32 registers, 128
+or 512 bytes. The file holds a four-byte $A5 guard, five rows and a
+four-byte $5A guard, totalling 2,008 or 7,768 bytes.
+
+| Row offset | Bytes | Contents |
+| ---: | ---: | --- |
+| 0 | 4 | Signed change to the tested address register |
+| 4 | 4 | Advance during individual readback, expected B |
+| 8 | B | Registers 0 through 31 after the transfer |
+| 8 + B | 4 | $A5 guard |
+| 12 + B | B | Lower window, initially $DD |
+| 12 + 2B | B | Upper window, seeded memory in increasing index order |
+| 12 + 3B | 4 | $5A guard |
+
+Both A0 and A1 start at the upper window. A postincrement transfer
+uses the beginning of that window. A predecrement store uses the end of
+the lower one. Check the first selected register at the lowest address
+and compare all unused bytes. A load must leave both windows unchanged.
+A store must leave the entire register file unchanged.
+
+The AmigaOS comparison is `native_m68080_repeat_probes_fs_uae` with
+the same 65,536-byte guest stack. The seed macros take explicit loop
+indices. Both assemblers reproduced the original A6000 executables
+with this spelling.

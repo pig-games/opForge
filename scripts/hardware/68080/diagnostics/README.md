@@ -313,10 +313,14 @@ both source buffers for every width. ADD writes only the selected low
 register bits or the first 1, 2 or 4 bytes of the A0 slot.
 The [Core 13020 captures](../core13020.md#banked-add-and-cmp-through-a0)
 matched all 216 records, including the flag pairs and both pointer offsets.
+The [Core 13035 captures](../core13035.md#banked-arithmetic-through-a0)
+reproduced both outputs byte for byte.
 
 ## Banked SUB and logic through A0
 
-These are unrun hardware controls. The decoder's INT 250 prefix extends
+All 504 [Core 13035 records](../core13035.md#banked-arithmetic-through-a0)
+matched the independent predictions. These two controls remain unrun
+on Core 13020. The decoder's INT 250 prefix extends
 the data register through BB when reading memory and AA when writing it.
 See the [decoder and BANK references](../core13020.md#banked-add-and-cmp-through-a0).
 

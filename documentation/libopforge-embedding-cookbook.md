@@ -80,7 +80,13 @@ If your tool also exposes line-level editing features, pair this with `libopforg
 
 For an assembler that owns layout, use the [single-instruction
 API](libopforge-c-api.md#single-68080-instructions) to obtain the exact
-bytes of a self-contained 68080 instruction. Use `move.l 4+_Table,d0`
+bytes of a self-contained 68080 instruction. For example, `move.l (a1)+,-(a2)`
+returns `25 19` and `move.l 4(a0),-8(a1)` returns `23 68 00 04 FF F8`.
+Both are complete without a relocation. When using GCC inline assembly,
+declare any updated pointer as a read/write address register (`"+a"`) and
+describe memory and condition-code effects.
+
+Use `move.l 4+_Table,d0`
 to read the second longword, `move.l d0,8+_Table` to write the third,
 and `lea 4+_Table,a0` or `movea.l #4+_Table,a0` to obtain the second
 element's address. Call the [symbolic fragment API](libopforge-c-api.md#symbolic-absolute-operands)

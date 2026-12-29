@@ -317,7 +317,11 @@ void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
  * newline, labels, comments or directives). No terminator needed. No I/O.
  * Independent calls may run concurrently. Inspect status and opforge_diag_*
  * on the returned report, then release it with opforge_asm_report_free.
- * See documentation/libopforge-c-api.md for the supported operand subset. */
+ * The three encoders return COMPLETE with no fixup for fixed forms using
+ * Dn, An, (An), (An)+, -(An) or signed literal d16(An), including SP.
+ * The package checks each combination. 0(An) retains its displacement.
+ * Only MOVEQ, ADDQ and SUBQ accept numeric immediates. See
+ * documentation/libopforge-c-api.md for the full operand contract. */
 opforge_asm_report *opforge_asm_encode_68080_instruction(const char *source, size_t len);
 
 enum {

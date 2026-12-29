@@ -83,6 +83,7 @@ fn encode_fragment(source: &str, mode: Mode) -> Result<InstructionFragment, Frag
         ));
     }
     if source.is_empty()
+        || source.trim_start().starts_with('.')
         || !source
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b" \t.,()#+-$_".contains(&b))
@@ -90,7 +91,7 @@ fn encode_fragment(source: &str, mode: Mode) -> Result<InstructionFragment, Frag
         return Err(fragment_error(
             source,
             Need::None,
-            "expected one instruction (at most 256 ASCII bytes, no labels, comments or separators)",
+            "expected one instruction (at most 256 ASCII bytes, no directives, labels, comments or separators)",
             None,
         ));
     }

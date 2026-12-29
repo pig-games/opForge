@@ -333,6 +333,15 @@ the ownership documented in [opforge.h](../crates/opforge-ffi/opforge.h).
 For example, assembly lockstep data is borrowed, while a separately allocated
 processor lockstep report has its own free function.
 
+For a host assembler that owns section layout, use the
+[single-instruction API](libopforge-c-api.md#single-68080-instructions).
+The [68k family](../crates/opforge-families/src/m68k/fragment.rs) recognizes
+fixed effective addresses and implicit PC dependencies. The package validates
+and encodes the instruction. The [fragment facade](../crates/opforge-asm/src/fragment.rs)
+checks the resulting fixups before the C adapter publishes any bytes.
+Keep target-specific addressing rules in the family. A new fixed form
+covered by those rules needs no new C entry point or GAS dispatch case.
+
 Keep the header and Rust definitions synchronized. Run `cargo test -p ffi --locked`
 after changes. The ABI test checks C sizes, alignment, field offsets, signatures
 and shared-library exports. Compiled clients exercise the release boundary

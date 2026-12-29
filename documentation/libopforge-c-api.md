@@ -45,7 +45,7 @@ a callback that unwinds, or allocation failure.
 
 ## Single 68080 instructions
 
-Use `libopforge::asm::encode_68080_instruction` in Rust or the two C functions
+Use `libopforge::asm::encode_68080_instruction` in Rust or the C functions
 below when the host owns layout. A successful Rust result is a byte vector.
 The C report owns the same unpadded bytes until `opforge_asm_report_free`.
 No existing request structure changes. The default Desktop build includes
@@ -65,23 +65,34 @@ return ok ? 0 : 1;
 Supply one ASCII instruction of 1–256 bytes without a terminating NUL.
 Independent calls may run concurrently. No files are read or written.
 Input in column one is an instruction. Locations refer to line 1 of the
-supplied text, with one-based columns. The supported subset uses the
-built-in 68080 package and its normal operand checks.
+supplied text, with one-based columns.
 
-| Operation | Operand limits |
+All three fragment entry points accept the same fixed instructions. The
+built-in 68080 package checks the mnemonic, size and operand combination. The 68k
+family checks whether the operands and the instruction itself can be encoded
+without knowing the instruction address.
+
+| Fixed form | Examples |
 |---|---|
-| `nop` | None |
-| `move`, `add`, `sub` | Two registers or register-indirect operands in legal combinations |
-| `moveq`, `addq`, `subq` | Literal immediate, optionally signed, and a legal destination |
-| `padd.b`, `padd.w` | Three ordinary data registers |
+| No operands | `nop`, `rts` |
+| D0–D7, A0–A7 and SP | `swap d5`, `exg d2,a3`, `eor.l d2,d0`, `psub.b d0,d1,d2` |
+| Address indirect | `not.l (a0)`, `cmp.l (a0),d7` |
+| Postincrement and predecrement | `move.l (a1)+,-(sp)`, `store d1,(a0)+` |
+| Signed literal displacement from An or SP | `lea -12(sp),a3`, `move.l 4(a0),-8(a1)` |
+| Literal immediate for `moveq`, `addq` or `subq` | `moveq #-1,d0`, `addq.l #1,4(a3)` |
 
-Use D0–D7, A0–A7, SP and simple address indirection such as `(a0)`.
-Use explicit quick forms for constants. The API excludes generic immediate
-forms subject to assembler shortening, absolute addresses, PC-relative
-operands, expressions, labels, branches, directives, aliases, comments,
-macros and multiple instructions. The family checks the statement and
-operand shapes before the VM encodes it. Any output fixup or unrepresented
-relocation also vetoes emission. There is no origin parameter.
+A displacement must be between −32768 and 32767. `0(a0)` retains the
+displacement word. Use `(a0)` for the shorter mode. Ordinary Apollo GAS
+uses `0.w(a0)` to force the same word. A fixed result has no fixup and
+contains exactly the package bytes. For example, `move.l 4(a0),-8(a1)`
+returns `23 68 00 04 FF F8`.
+
+The fixed path excludes generic immediates subject to shortening, indexed
+operands, absolute addresses, symbols, arithmetic expressions, the location
+counter, PC-relative operands and branches. Labels, directives, macros,
+comments and multiple instructions are excluded from all three calls.
+Any unexpected output fixup or unrepresented relocation vetoes emission.
+There is no origin parameter.
 
 On failure the view is empty. Inspect the report message and
 `opforge_diag_*` before freeing it. The view state distinguishes a detected
@@ -247,6 +258,18 @@ physical A6000 with a 68080 caller and link. All four runs returned zero
 and wrote `11 22 33 44 55 66 77 88`. See “PC-relative results” in
 `gas/README.opforge` for the AmigaCtl job IDs.
 
+### Fixed addressing verification
+
+On 2026-12-29 the Apollo GCC probes `fixed.c` and `fixed-main.c` in the
+companion binutils checkout matched stock GAS debug objects and linked
+executables at `-O0` and `-O2`. They checked pointer updates, a register
+operation, indirect memory access, positive and negative displacements
+and both neighboring longwords. FS-UAE used the 68080 probe object with a
+68040 caller and link. The physical A6000 ran fully 68080 builds.
+All four runs exited with code 0 and wrote `55 66 77 88 EE 22 CC 44`.
+See “Fixed addressing results” in `gas/README.opforge` for the AmigaCtl
+job IDs.
+
 ## Feature-parity checklist
 
 The baseline is the public [Rust facade](../crates/opforge-lib/src/lib.rs)
@@ -257,7 +280,7 @@ while Rust retains ownership of assembler semantics.
 
 | Host operation | Baseline C | Desktop C v1 |
 |---|---|---|
-| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including ABS32 and opt-in PC-relative templates for MOVE.L, MOVEA.L or LEA |
+| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including fixed register and memory forms, ABS32 and opt-in PC-relative templates for MOVE.L, MOVEA.L or LEA |
 | One-shot assembly, checks, reusable sessions | Full | Full, one grouped request |
 | CPU, package path, VM/Rust/lockstep, iteration and macro limits, debug and tabs | Full | Full |
 | Defines, include/module roots, output base | Full | Full |

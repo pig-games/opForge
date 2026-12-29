@@ -3,25 +3,41 @@
 #include <stdio.h>
 #include <string.h>
 
-static int check_fragment(const char *text, size_t len, uint32_t state) {
+static int check_fixed(const char *text, size_t len, const char *expected, size_t size) {
+    opforge_asm_report *(*encode[])(const char *, size_t) = {
+        opforge_asm_encode_68080_instruction,
+        opforge_asm_encode_68080_fragment,
+        opforge_asm_encode_68080_relaxable_fragment
+    };
+    for (size_t i = 0; i < sizeof encode / sizeof encode[0]; ++i) {
+        opforge_asm_report *r = encode[i](text, len);
+        opforge_fragment_view view = opforge_asm_report_fragment(r);
+        opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
+        int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
+            && view.state == OPFORGE_FRAGMENT_COMPLETE && view.len == size
+            && view.data && !memcmp(view.data, expected, size)
+            && field.kind == OPFORGE_FIXUP_NONE && !field.symbol;
+        opforge_asm_report_free(r);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+static int check_rejected(const char *text, size_t len, uint32_t state) {
     opforge_asm_report *r = opforge_asm_encode_68080_instruction(text, len);
     opforge_fragment_view view = opforge_asm_report_fragment(r);
-    int ok = r && view.state == state;
-    if (state == OPFORGE_FRAGMENT_COMPLETE) {
-        ok = ok && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
-            && view.len == 2 && view.data && !memcmp(view.data, "\xd0\x81", 2);
-    } else {
-        ok = ok && !view.data && !view.len && opforge_asm_report_message(r);
-        if (!text || !len || len > 256 || (unsigned char)text[0] == 0xff)
-            ok = ok && opforge_asm_report_status(r) == OPFORGE_STATUS_INVALID_REQUEST;
-        else
-            ok = ok && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
-                && opforge_asm_report_error_kind(r)
-                && opforge_diag_count_from_asm_report(r) == 1
-                && opforge_diag_code_from_asm_report(r, 0)
-                && opforge_diag_line_from_asm_report(r, 0) == 1
-                && opforge_diag_column_from_asm_report(r, 0) != 0;
-    }
+    opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
+    int ok = r && view.state == state && !view.data && !view.len
+        && field.kind == OPFORGE_FIXUP_NONE && !field.symbol && opforge_asm_report_message(r);
+    if (!text || !len || len > 256 || (unsigned char)text[0] == 0xff)
+        ok = ok && opforge_asm_report_status(r) == OPFORGE_STATUS_INVALID_REQUEST;
+    else
+        ok = ok && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
+            && opforge_asm_report_error_kind(r)
+            && opforge_diag_count_from_asm_report(r) == 1
+            && opforge_diag_code_from_asm_report(r, 0)
+            && opforge_diag_line_from_asm_report(r, 0) == 1
+            && opforge_diag_column_from_asm_report(r, 0) != 0;
     opforge_asm_report_free(r);
     return ok;
 }
@@ -97,14 +113,19 @@ int main(int argc, char **argv) {
     if (opforge_asm_report_fragment(NULL).state != OPFORGE_FRAGMENT_INVALID
         || opforge_asm_report_fragment_fixup(NULL).kind != OPFORGE_FIXUP_NONE
         || !check_symbolic_fragment()
-        || !check_fragment("move.l #_External,d0", 20, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
-        || !check_fragment(NULL, 1, OPFORGE_FRAGMENT_INVALID)
-        || !check_fragment("", 0, OPFORGE_FRAGMENT_INVALID)
-        || !check_fragment("\xff", 1, OPFORGE_FRAGMENT_INVALID)
-        || !check_fragment("nop\0nop", 7, OPFORGE_FRAGMENT_INVALID)
-        || !check_fragment("bra target", 10, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
-        || !check_fragment("bra 4", 5, OPFORGE_FRAGMENT_NEEDS_LAYOUT)
-        || !check_fragment("add.l d1,d0!", 11, OPFORGE_FRAGMENT_COMPLETE))
+        || !check_rejected("move.l #_External,d0", 20, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
+        || !check_rejected(NULL, 1, OPFORGE_FRAGMENT_INVALID)
+        || !check_rejected("", 0, OPFORGE_FRAGMENT_INVALID)
+        || !check_rejected("\xff", 1, OPFORGE_FRAGMENT_INVALID)
+        || !check_rejected("nop\0nop", 7, OPFORGE_FRAGMENT_INVALID)
+        || !check_rejected("bra target", 10, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
+        || !check_rejected("bra 4", 5, OPFORGE_FRAGMENT_NEEDS_LAYOUT)
+        || !check_rejected("move.l x(a0),d1", 15, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
+        || !check_rejected("lea 0(pc),a0", 12, OPFORGE_FRAGMENT_NEEDS_LAYOUT)
+        || !check_rejected("move.l 32768(a0),d1", 19, OPFORGE_FRAGMENT_INVALID)
+        || !check_fixed("add.l d1,d0!", 11, "\xd0\x81", 2)
+        || !check_fixed("move.l (a1)+,-(sp)", 18, "\x2f\x19", 2)
+        || !check_fixed("move.l 4(a0),-8(a1)", 19, "\x23\x68\x00\x04\xff\xf8", 6))
         return 3;
     if (opforge_asm_request_init(&req, sizeof(req)) != OPFORGE_STATUS_OK) return 1;
     req.source.root_path = argv[1];

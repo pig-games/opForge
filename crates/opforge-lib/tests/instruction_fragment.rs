@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![cfg(not(feature = "vm-runtime-opasm-unbundled"))]
 
-use libopforge::asm::{encode_68080_instruction, FragmentRequirement};
+use libopforge::asm::{
+    encode_68080_fragment, encode_68080_instruction, encode_68080_relaxable_fragment,
+    FragmentFixup, FragmentRequirement,
+};
 
 #[test]
 fn fixed_fragments_have_no_padding_or_state_between_calls() {
@@ -15,6 +18,101 @@ fn fixed_fragments_have_no_padding_or_state_between_calls() {
     ] {
         assert_eq!(encode_68080_instruction(text).unwrap(), expected);
         assert!(encode_68080_instruction("addq.l #9,d0").is_err());
+    }
+}
+
+#[test]
+fn fixed_effective_addresses_are_complete_in_all_fragment_modes() {
+    // Include instructions outside the baseline mnemonic table, two extension
+    // words, and a zero displacement (which still occupies one word).
+    for (source, expected) in [
+        ("rts", &[0x4e, 0x75][..]),
+        ("swap d5", &[0x48, 0x45]),
+        ("extb.l d2", &[0x49, 0xc2]),
+        ("exg d2,a3", &[0xc5, 0x8b]),
+        ("eor.l d2,d0", &[0xb5, 0x80]),
+        ("not.l (a0)", &[0x46, 0x90]),
+        ("cmp.l (a0),d7", &[0xbe, 0x90]),
+        ("lea (a0),a1", &[0x43, 0xd0]),
+        ("move.l (a0)+,d1", &[0x22, 0x18]),
+        ("move.l (a1)+,-(sp)", &[0x2f, 0x19]),
+        ("movea.l (a1)+,a0", &[0x20, 0x59]),
+        ("cmpm.l (a0)+,(a1)+", &[0xb3, 0x88]),
+        ("addx.l -(a1),-(a2)", &[0xd5, 0x89]),
+        ("move16 (a0)+,(a1)+", &[0xf6, 0x20, 0x90, 0x00]),
+        ("move.l $10(a0),d1", &[0x22, 0x28, 0x00, 0x10]),
+        ("move.l 0(a4),d5", &[0x2a, 0x2c, 0x00, 0x00]),
+        (
+            "move.l 32767(a0),-32768(a7)",
+            &[0x2f, 0x68, 0x7f, 0xff, 0x80, 0x00],
+        ),
+        ("LEA -12(SP),A3", &[0x47, 0xef, 0xff, 0xf4]),
+        ("addq.l #1,+4(a3)", &[0x52, 0xab, 0x00, 0x04]),
+        ("subq.l #2,-(a6)", &[0x55, 0xa6]),
+        ("psub.b d0,d1,d2", &[0xfe, 0x00, 0x12, 0x12]),
+        ("store d1,(a0)+", &[0xfe, 0x18, 0x10, 0x04]),
+    ] {
+        assert_eq!(
+            encode_68080_instruction(source).unwrap(),
+            expected,
+            "{source}"
+        );
+        for encode in [encode_68080_fragment, encode_68080_relaxable_fragment] {
+            let fragment = encode(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+            assert_eq!(fragment.bytes, expected, "{source}");
+            assert_eq!(fragment.fixup, None, "{source}");
+        }
+    }
+}
+
+#[test]
+fn fixed_address_admission_cannot_hide_a_reference_or_bypass_package_checks() {
+    use FragmentRequirement::{Layout, None, UnresolvedSymbol};
+    for (source, requirement) in [
+        ("move.l _x(a0),d1", UnresolvedSymbol),
+        ("move.l d1,4+_x(sp)", UnresolvedSymbol),
+        ("lea _x-_x(a0),a1", UnresolvedSymbol),
+        ("addq.l #_x,(a1)+", UnresolvedSymbol),
+        ("move.l ($,a0),d1", Layout),
+        ("move.l (pc)+,d0", Layout),
+        ("move.l d1,-(pc)", Layout),
+        ("lea 0(pc),a0", Layout),
+        ("jmp 4(pc)", Layout),
+        ("bsr.l (a0)", Layout),
+        ("bne.s d0", Layout),
+        ("dbra.l d0,d1", Layout),
+        ("fbne.w d0", Layout),
+        ("fdbne d0,d1", Layout),
+        ("move.l 32768(a0),d1", None),
+        ("move.l d1,-32769(sp)", None),
+        ("move.l $ffffffff(a0),d1", None),
+        ("move.l 4+2(a0),d1", None),
+        ("move.l (d1,a0),d0", None),
+        ("move.l 4(a0,d0),d1", None),
+        ("move.l (d0)+,d1", None),
+        ("move.l -(a0)+,d1", None),
+        ("move.l d1,4(a0)+", None),
+        ("move.l d0,+(a1)", None),
+        ("move.l #0,(a0)+", None),
+        ("addq.l #9,(a0)+", None),
+        ("addq.l d1,d0", None),
+        ("lea (a0)+,a1", None),
+        ("swap a0", None),
+        ("rts d0", None),
+        ("move16 (a0)+", None),
+    ] {
+        assert_eq!(
+            encode_68080_instruction(source).unwrap_err().requirement,
+            requirement,
+            "{source}"
+        );
+        for encode in [encode_68080_fragment, encode_68080_relaxable_fragment] {
+            assert_eq!(
+                encode(source).unwrap_err().requirement,
+                requirement,
+                "{source}"
+            );
+        }
     }
 }
 
@@ -62,7 +160,7 @@ fn fragment_rejects_references_layout_and_non_instructions() {
         "moveq #256,d0",
         "add.l d1,d0,",
         "add.l d1,d0 nop",
-        "move.l (a0)+,d1",
+        "  .nop",
         &"x".repeat(257),
     ] {
         assert!(encode_68080_instruction(text).is_err(), "{text}");
@@ -71,7 +169,6 @@ fn fragment_rejects_references_layout_and_non_instructions() {
 
 #[test]
 fn external_long_immediate_is_an_explicit_host_fixup() {
-    use libopforge::asm::{encode_68080_fragment, FragmentFixup};
     for (expr, name, register, opcode, addend) in [
         ("_External", "_External", "d0", 0x20, 0),
         ("MixedCase_2", "MixedCase_2", "D7", 0x2e, 0),
@@ -107,7 +204,6 @@ fn external_long_immediate_is_an_explicit_host_fixup() {
 
 #[test]
 fn symbolic_memory_and_address_registers_have_one_absolute_long_field() {
-    use libopforge::asm::{encode_68080_fragment, FragmentFixup};
     for (source, opcode, addend) in [
         ("move.l _Table,d0", [0x20, 0x39], 0),
         ("move.l 4+_Table,d7", [0x2e, 0x39], 4),
@@ -146,7 +242,6 @@ fn symbolic_memory_and_address_registers_have_one_absolute_long_field() {
 
 #[test]
 fn pc_relative_templates_require_an_opt_in_host_and_preserve_signed_addends() {
-    use libopforge::asm::{encode_68080_fragment, encode_68080_relaxable_fragment, FragmentFixup};
     for (source, opcode, addend) in [
         ("lea _Table(pc),a0", [0x41, 0xfa], 0),
         ("move.l _Table+4(pc),d7", [0x2e, 0x3a], 4),
@@ -198,7 +293,6 @@ fn pc_relative_templates_require_an_opt_in_host_and_preserve_signed_addends() {
 
 #[test]
 fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
-    use libopforge::asm::encode_68080_fragment;
     for source in [
         "move.l #foo+2147483648,d0",
         "move.l #foo-2147483649,d0",

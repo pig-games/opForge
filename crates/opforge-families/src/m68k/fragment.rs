@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Closed subset for single-instruction embedding.
-//! The package still decides operand legality, sizes and encoding.
+//! Classify 68k operand dependencies for single-instruction embedding.
+//! The package decides operand legality, sizes and encoding.
 
-use super::{parse_mnemonic, MnemonicKind as Kind};
+use super::{parse_fpu_mnemonic, parse_mnemonic, FpuMnemonicKind, MnemonicKind as Kind};
 use opcore::expression::{expr_span, expression_contains, parse_number_text};
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::tokenizer::Span;
@@ -22,25 +22,44 @@ fn register(expr: &Expr, prefix: u8) -> bool {
         || (prefix == b'A' && name.eq_ignore_ascii_case("sp"))
 }
 
-fn fixed_operand(expr: &Expr) -> bool {
-    match expr {
-        Expr::Indirect(inner, _) => register(inner, b'A'),
-        _ => register(expr, b'D') || register(expr, b'A'),
-    }
+fn signed_literal(expr: &Expr) -> Option<i64> {
+    let (sign, value) = match expr {
+        Expr::Unary {
+            op: UnaryOp::Minus,
+            expr,
+            ..
+        } => (-1, expr.as_ref()),
+        Expr::Unary {
+            op: UnaryOp::Plus,
+            expr,
+            ..
+        } => (1, expr.as_ref()),
+        _ => (1, expr),
+    };
+    let Expr::Number(text, span) = value else {
+        return None;
+    };
+    Some(sign * i64::from(parse_number_text(text, *span).ok()?))
 }
 
-fn immediate(expr: &Expr) -> bool {
-    let Expr::Immediate(value, _) = expr else {
-        return false;
-    };
-    match value.as_ref() {
-        Expr::Number(..) => true,
+/// Only accept effective addresses whose encoding is independent of the
+/// instruction's address. A missing output fixup alone cannot prove this.
+fn fixed_effective_address(expr: &Expr) -> bool {
+    match expr {
+        Expr::Indirect(inner, _) => match inner.as_ref() {
+            Expr::Tuple(items, _) => matches!(
+                items.as_slice(),
+                [displacement, base] if register(base, b'A')
+                    && signed_literal(displacement).is_some_and(|n| i16::try_from(n).is_ok())
+            ),
+            base => register(base, b'A'),
+        },
         Expr::Unary {
             op: UnaryOp::Plus | UnaryOp::Minus,
             expr,
             ..
-        } => matches!(**expr, Expr::Number(..)),
-        _ => false,
+        } => matches!(expr.as_ref(), Expr::Indirect(base, _) if register(base, b'A')),
+        _ => register(expr, b'D') || register(expr, b'A'),
     }
 }
 
@@ -181,10 +200,9 @@ fn external_expression<'a>(
     }))
 }
 
+/// Check fixed-fragment safety before package selection. The caller must
+/// still reject any fixup or unrepresented relocation from the encoder.
 pub fn validate(mnemonic: &str, operands: &[Expr]) -> Result<(), (Rejection, Option<Span>)> {
-    let parsed = parse_mnemonic(mnemonic)
-        .filter(|m| !m.has_unknown_size_suffix)
-        .ok_or((Rejection::Unsupported, None))?;
     for expr in operands {
         if expression_contains(expr, |e| {
             matches!(e, Expr::Dollar(_))
@@ -199,22 +217,30 @@ pub fn validate(mnemonic: &str, operands: &[Expr]) -> Result<(), (Rejection, Opt
             return Err((Rejection::Symbol, Some(expr_span(expr))));
         }
     }
-    match (parsed.kind, operands) {
-        (Kind::Bra | Kind::Bsr | Kind::Bcc(_) | Kind::Dbcc(_), _) => Err((Rejection::Layout, None)),
-        (Kind::Nop, []) => Ok(()),
-        (Kind::Padd, [_, _, _]) if operands.iter().all(|e| register(e, b'D')) => Ok(()),
-        // Only explicit quick forms accept immediates. Other immediate forms
-        // admit shortening and produce different lengths in different hosts.
-        (Kind::Moveq | Kind::Addq | Kind::Subq, [src, dst])
-            if immediate(src) && fixed_operand(dst) =>
-        {
-            Ok(())
-        }
-        (Kind::Move | Kind::Add | Kind::Sub, [src, dst])
-            if fixed_operand(src) && fixed_operand(dst) =>
-        {
-            Ok(())
-        }
-        _ => Err((Rejection::Unsupported, None)),
+    // Branches implicitly use the PC even without a PC operand or a symbol.
+    // Consult family metadata only for policy. The package can also declare
+    // instructions outside the baseline mnemonic table.
+    let kind = parse_mnemonic(mnemonic).map(|m| m.kind);
+    if matches!(
+        kind,
+        Some(Kind::Bra | Kind::Bsr | Kind::Bcc(_) | Kind::Dbcc(_))
+    ) || matches!(
+        parse_fpu_mnemonic(mnemonic).map(|m| m.kind),
+        Some(FpuMnemonicKind::Fbranch | FpuMnemonicKind::Fdbcc)
+    ) {
+        return Err((Rejection::Layout, None));
     }
+    // Generic immediate forms can be shortened by the host assembler.
+    let quick = matches!(kind, Some(Kind::Moveq | Kind::Addq | Kind::Subq));
+    for (index, operand) in operands.iter().enumerate() {
+        let fixed = if quick && index == 0 {
+            matches!(operand, Expr::Immediate(value, _) if signed_literal(value).is_some())
+        } else {
+            fixed_effective_address(operand)
+        };
+        if !fixed {
+            return Err((Rejection::Unsupported, Some(expr_span(operand))));
+        }
+    }
+    Ok(())
 }

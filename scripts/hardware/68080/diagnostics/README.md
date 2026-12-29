@@ -239,3 +239,16 @@ the exact Hunks. Sizes include the $A5 and $5A guards.
 * `bank_eor` (3464 bytes) has 96 rows in `bank_integer` format. Each
   width uses all 16 bank combinations, then the same pairs reversed.
   The original raw run predates support for the banked EOR spelling.
+
+## Scalar transfers
+
+`scalar_transfers` (2568 bytes) has 80 records between four $A5 and
+four $5A bytes. Each record contains an eight-byte store slot initially
+filled with $CC, then six longs for CCR, A0 advance, D7, D15, D23 and
+D31. Each case resets all four registers and starts with CCR $13.
+
+MOVS.B, MOVS.W, MOVZ.B, MOVZ.W, MOVEX.W and MOVEX.L each exercise
+D7, D15, D23 and D31 in that order. Each register gets a load from
+(A0)+, a store to (A0)+ and a copy to the next listed register with
+wraparound. MOVEH.W follows with loads and stores only.
+See the [hardware results](../core13020.md#scalar-transfers).

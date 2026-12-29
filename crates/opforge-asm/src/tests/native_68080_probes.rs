@@ -77,6 +77,8 @@ pub(super) fn texture_probe_cases() -> Vec<Case> {
     let fields = diagnostic_hunk("raw_tex_fields", &["texture_fields.i"], 12156);
     let reads = diagnostic_hunk("raw_tex_axes", &axes, 19288);
     let writes = diagnostic_hunk("raw_rex_axes", &axes, 19288);
+    let check_reads = diagnostic_hunk("raw_tex_check", &["texture_check.i"], 49812);
+    let check_writes = diagnostic_hunk("raw_rex_check", &["texture_check.i"], 49812);
     let mut source = String::new();
     let mut expected = Vec::new();
     // The first 32 rows cross all three banks. The remaining rows vary
@@ -96,6 +98,20 @@ pub(super) fn texture_probe_cases() -> Vec<Case> {
     for (stride, data) in [(5, 27), (13, 19), (21, 11), (29, 3)] {
         operands.push((10, 3, 4, stride, data));
     }
+    let check_start = operands.len();
+    // Test the same hypotheses using different registers and fresh inputs.
+    for base in [6, 14] {
+        for stride in [4, 12, 20, 28] {
+            for data in [6, 14, 22, 30] {
+                operands.push((base, 5, 3, stride, data));
+            }
+        }
+    }
+    for base in [6, 14] {
+        for (stride, data) in [(4, 26), (12, 18), (20, 10), (28, 2)] {
+            operands.push((base, 5, 3, stride, data));
+        }
+    }
 
     // AMMX 69/70 with confirmed mode 110 and address selectors. Each
     // six-byte instruction is bracketed by two four-byte BSRs. The field
@@ -107,16 +123,27 @@ pub(super) fn texture_probe_cases() -> Vec<Case> {
             0xfe30 | ((base & 8) << 5) | (base & 7) | ((stride & 16) << 3) | ((data & 16) << 2);
         let second = ((stride & 15) << 12) | ((data & 15) << 8);
         let third = 0x8008 | (y << 12) | x;
-        for (case, opcode) in [(&reads, 0x3e), (&writes, 0x3f)] {
+        let pair = if row < check_start {
+            [&reads, &writes]
+        } else {
+            [&check_reads, &check_writes]
+        };
+        for (case, opcode) in pair.into_iter().zip([0x3e, 0x3f]) {
             let words = [first, second | opcode, third]
                 .map(u16::to_be_bytes)
                 .concat();
-            let at = 116 + 14 * row;
-            assert_eq!(
-                &case.expected.as_ref().unwrap()[at..at + 6],
-                words,
-                "{ea} row {row}"
-            );
+            let hunk = case.expected.as_ref().unwrap();
+            if row < check_start {
+                let at = 116 + 14 * row;
+                assert_eq!(&hunk[at..at + 6], words, "{ea} row {row}");
+            } else {
+                // Each new group starts with a snapshot. Later groups
+                // first advance the seed pointer with a four-byte LEA.
+                for seed in 0..3 {
+                    let at = 94 + (4 + 8 + 40 * 14) * seed + 14 * (row - check_start);
+                    assert_eq!(&hunk[at..at + 6], words, "{ea} seed {seed} row {row}");
+                }
+            }
             if row < 32 && opcode == 0x3e {
                 for seed in 0..3 {
                     let at = 140 + (8 + 32 * 14) * seed + 14 * row;
@@ -130,9 +157,9 @@ pub(super) fn texture_probe_cases() -> Vec<Case> {
             expected.extend(words);
         }
     }
-    assert_eq!(expected.len(), 96 * 6);
+    assert_eq!(expected.len(), (96 + 80) * 6);
     let mnemonics = mnemonic_hunk("texture-bank-words", &source, &expected);
-    vec![fields, reads, writes, mnemonics]
+    vec![fields, reads, writes, check_reads, check_writes, mnemonics]
 }
 
 // AMMX 8, 9, 18 and 21. Word 1 B and D extend the four-bit starting

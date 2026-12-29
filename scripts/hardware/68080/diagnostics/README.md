@@ -433,6 +433,65 @@ the same 65,536-byte guest stack. The seed macros take explicit loop
 indices. Both assemblers reproduced the original A6000 executables
 with this spelling.
 
+## Independent texture predictions
+
+`raw_tex_check.asm` and `raw_rex_check.asm` use `texture_check.i` and
+`capture.i`. They test the [Core 13035 observations](../core13035.md#tex-and-rex-register-selection)
+with different selectors, data and coordinates. The following predictions
+were made before running these two programs. Retain the direct comparison
+even when the second model fits. Keep the affected combinations unqualified.
+
+Each 47,240-byte output has a four-byte $A5 guard, three groups of 41
+rows and a four-byte $5A guard. Each group starts with an input snapshot
+without TEX or REX. Cross A6 and A14 with strides D4, D12, D20 and D28
+and data registers D6, D14, D22 and D30. For the last eight rows per
+group, use the same bases and strides with D26, D18, D10 and D2 paired
+in that order. All rows start with fresh data.
+
+| Row offset | Bytes | Contents |
+| ---: | ---: | --- |
+| 0 | 136 | Four $A5, private 128-byte A6 buffer, four $5A |
+| 136 | 136 | Four $A5, private 128-byte A14 buffer, four $5A |
+| 272 | 80 | D2–D6, D10–D14, D18–D22 and D26–D30 |
+| 352 | 24 | A3–A5 and A11–A13 |
+| 376 | 8 | A6 and A14 relative to row start, expected 4 and 140 |
+
+TEX buffers contain the byte indices 0–127 and 128–255. REX starts
+with $CC and $DD respectively. Use the high word of each positive
+16.16 coordinate. For the direct prediction use A5 + A3 × the written
+stride and the written data register, preserving its upper 24 bits on TEX.
+The second model uses D4 as stride and A3 or A11 as Y according to the
+base bank. Its predicted offsets for the three groups are 18, 93 and 28
+for A6 and 21, 15 and 64 for A14. TEX writes the encoded register and
+merges high bits from the register selected by the stride bank and three
+low data bits. REX takes its byte from D6 or D2.
+
+These are the predictions for seed 0. Offsets are decimal.
+
+| Words | Direct | Model from the earlier captures |
+| --- | --- | --- |
+| `FEB6 463E B00D` | D6 = $2031421A | D6 = $2E3B4812 |
+| `FF36 463E B00D` | D6 = $20314292 | D6 = $20314295 |
+| `FE76 463F B00D` | A6+18 = $7A | A6+18 = $78 |
+| `FE76 4A3F B00D` | A6+18 = $7F | A6+18 = $7C |
+
+The models differ on 117 of the 120 operation rows in each program.
+Across the three seeds, 216 combinations of X, Y and stride plus six
+X-only alternatives have distinct offset triples. The largest offset
+is 105. Verify the TEX receipt, input snapshots, bounds, guard bytes
+and selected addresses before running the REX control. Check every
+unchanged register and byte and require exactly one byte per REX.
+
+SHA-256 of each complete prediction, including the input snapshots and guards.
+
+| Program | Direct | Model from the earlier captures |
+| --- | --- | --- |
+| raw_tex_check | `8530e84ca33466df9a546e2edd3285ecc1ed7c923dc7d866c249322f2a75a1d0` | `a5b705a0310767e5e5ebeb9db5fb592f07c6821da87f71f941751e87b8d2aee3` |
+| raw_rex_check | `caa8d30ebf5d25c27eb5b50078e291facd00899b02d84aed156a4e0349bea41a` | `1de063ae0a6bd559dd56adfa71c6968fee9cd15cd2106b953c726e5035f26bf1` |
+
+The AmigaOS comparison `native_m68080_texture_probes_fs_uae` now
+checks five complete executables and 176 mnemonic instructions.
+
 ## Paired arithmetic and flags
 
 Assemble `raw_product.asm` and `raw_divide.asm` separately with

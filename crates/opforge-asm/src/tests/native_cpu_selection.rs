@@ -2809,6 +2809,21 @@ fn native_m68080_current_mac_directions_fs_uae() {
         ("pair", "MULS.L D17,D26:D19", Some(&[0x4c, 1, 0x3e, 0x9a])),
         ("plain", "MAAC D1,D2,ACC0", Some(&[0x4c, 1, 0x20, 0x20])),
         (
+            "acc-visible-msac",
+            "MSAC D0,D1<<,ACC0\n MSAC D2,D1<<,ACC1\n MSAC D5,D1<<,ACC0\n MSAC D6,D1<<,ACC1",
+            Some(&[
+                0x4c, 0x00, 0x1c, 0x24, 0x4c, 0x02, 0x1c, 0x35, 0x4c, 0x05, 0x1c, 0x24, 0x4c, 0x06,
+                0x1c, 0x35,
+            ]),
+        ),
+        (
+            "mac-index-and-displacement",
+            "MAAC.L 6(A0,D2.L*4),D17,ACC0\n MAAC.L 6(A8),D17,ACC0",
+            Some(&[
+                0x4c, 0x30, 0x10, 0xa0, 0x2c, 0x06, 0x4c, 0x28, 0x11, 0xa0, 0, 6,
+            ]),
+        ),
+        (
             "immediate",
             "MAAC.L #$12345678,D2,ACC0",
             Some(&[0x4c, 0x3c, 0x20, 0x20, 0x12, 0x34, 0x56, 0x78]),

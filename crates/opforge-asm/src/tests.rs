@@ -4982,6 +4982,15 @@ fn m68080_current_mac_long_words() {
         ("    MASAC.L (A3)+,D17,ACC1,ACC0", &[0x4c, 0x1b, 0x14, 0xa1]),
         ("    MSSAC D3,D4,ACC1,ACC1", &[0x4c, 3, 0x4c, 0x31]),
         ("    MAAC 4(A3),D9,ACC0", &[0x4c, 0x2b, 0x10, 0x60, 0, 4]),
+        ("    MSAC D0,D1<<,ACC0", &[0x4c, 0, 0x1c, 0x24]),
+        ("    MSAC D2,D1<<,ACC1", &[0x4c, 2, 0x1c, 0x35]),
+        ("    MSAC D5,D1<<,ACC0", &[0x4c, 5, 0x1c, 0x24]),
+        ("    MSAC D6,D1<<,ACC1", &[0x4c, 6, 0x1c, 0x35]),
+        (
+            "    MAAC.L 6(A0,D2.L*4),D17,ACC0",
+            &[0x4c, 0x30, 0x10, 0xa0, 0x2c, 6],
+        ),
+        ("    MAAC.L 6(A8),D17,ACC0", &[0x4c, 0x28, 0x11, 0xa0, 0, 6]),
         (
             "    MAAC.L #$12345678,D2,ACC0",
             &[0x4c, 0x3c, 0x20, 0x20, 0x12, 0x34, 0x56, 0x78],

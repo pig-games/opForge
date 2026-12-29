@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 6ec55dc9f91a79722f9a081d6f06db7862a993677abd7150ed3685560d0aeb13
+@remark Markdown SHA-256 fca69454e7cc3ed574223893b9c276ca225813e5de68615afb083c547dd362fb
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -5750,12 +5750,27 @@ forms MAAAC, MASAC, and MSSAC take a second accumulator operand and
 respectively add/add, add/subtract, or subtract/subtract. The multiplier
 can use a postfix << or >> to shift the product by one bit. These forms
 accept the optional .L suffix. Identical destinations in MAAAC or MSSAC
-select the single-accumulator operation; identical destinations are
-illegal in MASAC. Use MOVEC ACC0,D0 and MOVEC D1,ACC1 for accumulator
-transfers; reading an accumulator clears it. A read followed by a write
-does not establish a lossless save and restore. When initializing a
-multiplier or transfer count, remember that MOVEX.L reverses byte order.
-Use DATALDM to load an unchanged long from memory.
+select the single-accumulator operation. Identical destinations are
+illegal in MASAC. When initializing a multiplier or transfer count,
+remember that MOVEX.L reverses byte order. Use DATALDM to load an
+unchanged long from memory.
+
+@{b}Reading an accumulator clears it.@{ub} MOVEC ACC0,D0 returns the visible 32
+bits. On Core 13020 these matched product bits 63-32 in single-product
+tests.
+
+Avoid MOVEC D0,ACC0 for initialization or restore. It assembles, but
+Apollo reports that writes had no effect on a V4 test core. Reading after
+a write to a cleared ACC0 also gave zero on Core 13020.
+
+The Apollo MAC notes
+(https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/c6b8f898b0cf96128edded173359be99cabd4e2f/core/cpu-68080/prm/integer/mac.md#L58-L73)
+give a sequence for putting back the visible words. With both accumulators
+already cleared, load D1 with $80000000 and use MSAC D0,D1<<,ACC0 and MSAC
+D2,D1<<,ACC1. These encode as 4C00 1C24 and 4C02 1C35. Each subtraction
+puts the saved value in bits 63-32. The eight overflow bits and eight low
+precision bits are absent from the saved words. This sequence cannot
+restore the complete 48-bit state.
 
 On the 68080, classic MOVE16 (A0)+,(A1)+ emits F6 20 90 00. Current AMMX
 operations use independent 128-bit registers V0-V31, separate from integer

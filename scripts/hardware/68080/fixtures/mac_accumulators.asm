@@ -9,17 +9,16 @@ OpenLibrary = -552
 CloseLibrary = -414
 PutStr = -948
 start:
-        MOVEM.L D2-D4/A2/A6,-(SP)
+        MOVEM.L D2-D6/A2/A6,-(SP)
         LEA saved_multiplier,A0
         DATASTM D17,#0,(A0)
+        MOVEC ACC0,D5
+        MOVEC ACC1,D6
         ; Exact positive product, no low-bit rounding. Compare separately
         ; encoded single/dual aliases and mixed-target results, not an assumed
         ; bit slice of the 48-bit accumulator returned through MOVEC.
         MOVE.L #$40000000,D0
         MOVE.L #$40000000,D1
-        MOVEQ #0,D2
-        MOVEC D2,ACC0
-        MOVEC D2,ACC1
         MAAC D0,D1,ACC0
         MOVEC ACC0,D3
         TST.L D3
@@ -39,9 +38,8 @@ start:
         MOVEC ACC0,D2
         CMP.L D4,D2
         BNE failed
-        MOVEQ #0,D2
-        MOVEC D2,ACC0
-        MOVEC D2,ACC1
+        MOVEC ACC0,D2
+        MOVEC ACC1,D2
         MASAC D0,D1,ACC0,ACC1
         MOVEC ACC0,D2
         CMP.L D3,D2
@@ -77,6 +75,12 @@ failed:
         MOVEQ #10,D2
         LEA fail_msg,A2
 report:
+        MOVEC ACC0,D0
+        MOVEC ACC1,D0
+        ; MSAC reinstates the visible words only. The first reads lose hidden bits.
+        MOVE.L #$80000000,D1
+        MSAC D5,D1<<,ACC0
+        MSAC D6,D1<<,ACC1
         LEA saved_multiplier,A0
         DATALDM (A0),D17,#0
         LEA dos_name,A1
@@ -95,11 +99,8 @@ report:
 no_dos:
         MOVEQ #20,D2
 exit:
-        MOVEQ #0,D0
-        MOVEC D0,ACC0
-        MOVEC D0,ACC1
         MOVE.L D2,D0
-        MOVEM.L (SP)+,D2-D4/A2/A6
+        MOVEM.L (SP)+,D2-D6/A2/A6
         RTS
         .align 4
 saved_multiplier:

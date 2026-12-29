@@ -38,6 +38,40 @@ or be used to weaken their expected values. Diagnose discrepancies against
 the confirmed decoder and current hardware, then update implementation or
 test assumptions only with evidence.
 
+## Accumulator reads and writes
+
+`raw_acc.asm` is an unrun control. Its 16 rows distinguish a write
+that has no effect from one that replaces or clears an existing value.
+The [earlier direct-write trial](../core13020.md#raw-diagnostic-observations)
+started with ACC0 clear. The predictions below use the
+[Apollo MAC notes](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/c6b8f898b0cf96128edded173359be99cabd4e2f/core/cpu-68080/prm/integer/mac.md#L58-L73)
+and the measured MOVEC read direction.
+
+**A read destroys accumulator state.** The current MAC programs save
+the visible words in D5 and D6. MSAC can only put back those 32 bits.
+Run in an isolated session where the eight overflow and eight precision
+bits may be discarded. The earlier hardware results for `mac_diagnostic`,
+`bank_controls` and `mac_accumulators` refer to their original binaries.
+
+The 524-byte output has a leading `$A5A5A5A5`, 16 rows of 32 bytes, a
+zero cursor delta and a trailing `$5A5A5A5A`. Each row contains the
+zero-based row number, D0, D1, D2, two successive reads of ACC0 and
+two of ACC1. The second reads should always be zero.
+
+| Rows | Control | Predicted first reads |
+| --- | --- | --- |
+| 0 | Read after saving and clearing both accumulators | Both zero |
+| 1–5 | With D1 = `$80000000`, `4C00 1C24` and `4C02 1C35` | D0 and D2 respectively, including `$7FFFFFFF` and `$80000000` |
+| 6 | `4E7B 081C` and `4E7B 281D` after clear | Both zero |
+| 7–10 | `4C00 1030` seeds both. No write, write to ACC0, write to ACC1, then write zero to both in separate rows | Both `$0282174A` if writes have no effect |
+| 11 | Distinct visible words followed by distinct writes | `$11223344` and `$89ABCDEF` if writes have no effect |
+| 12–13 | Add one `$01000000` or two `$00800000` products to `$FF000000` in ACC0 | With eight extra bits and per-product truncation, ACC0 gives 1 then 0. ACC1 gives 0 twice |
+| 14–15 | Seed both equally. Read and reapply one visible word before the final carry | `$12345678` and `$12345679`, then `$81234568` and `$81234567` |
+
+The last rows test loss of precision across a read and restore. They do
+not expose the overflow bits. Assemble the whole program and retain the
+literal control words and observed bytes even if a prediction differs.
+
 ## Follow-up captures
 
 Keep `capture.i` beside these sources when assembling. For `vector_math`

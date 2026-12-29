@@ -61,7 +61,7 @@ pub(super) fn remaining_probe_cases() -> Vec<Case> {
         .collect::<BTreeSet<_>>();
     let mut cases = Vec::new();
     let mut names = BTreeSet::new();
-    for (folder, minimum) in [("fixtures", 18), ("diagnostics", 69)] {
+    for (folder, minimum) in [("fixtures", 18), ("diagnostics", 70)] {
         let dir = probe_dir(folder);
         let mut paths = fs::read_dir(&dir)
             .unwrap()
@@ -83,6 +83,53 @@ pub(super) fn remaining_probe_cases() -> Vec<Case> {
         }
     }
     cases
+}
+
+#[test]
+fn m68080_accumulator_probes_keep_movec_writes_confined_to_trials() {
+    // Both reads clear the source. Save the visible values in D5 and D6.
+    let save = [0x4e7a_u16, 0x581c, 0x4e7a, 0x681d];
+    let restore = [0x223c, 0x8000, 0, 0x4c05, 0x1c24, 0x4c06, 0x1c35];
+    for (folder, name, writes) in [
+        ("fixtures", "mac_accumulators", 0),
+        ("diagnostics", "bank_controls", 0),
+        ("diagnostics", "mac_diagnostic", 1),
+        ("diagnostics", "raw_acc", 8),
+    ] {
+        let case = probe_hunk(&probe_dir(folder), name, &[]);
+        let hunk = case.expected.unwrap();
+        let code_longs = u32::from_be_bytes(hunk[28..32].try_into().unwrap()) as usize;
+        let words = hunk[32..32 + 4 * code_longs]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_be_bytes)
+            .collect::<Vec<_>>();
+        let saved = words.windows(save.len()).position(|w| w == save).unwrap();
+        let finish: &[u16] = if name == "raw_acc" {
+            // The raw probe copies D5 and D6 to D0 and D2 before MSAC.
+            &[
+                0x2005, 0x223c, 0x8000, 0, 0x2406, 0x4c00, 0x1c24, 0x4c02, 0x1c35,
+            ]
+        } else {
+            &restore
+        };
+        let restored = words
+            .windows(finish.len())
+            .position(|w| w == finish)
+            .unwrap();
+        assert!(saved < restored, "{name}");
+        let mut count = 0;
+        for (i, pair) in words.windows(2).enumerate() {
+            if pair[0] == 0x4e7b {
+                assert!(saved < i && i < restored, "{name}");
+                assert!(matches!(pair[1], 0x081c | 0x281d), "{name}");
+                count += 1;
+            }
+        }
+        assert_eq!(count, writes, "{name}");
+    }
 }
 
 pub(super) fn bank_probe_cases() -> Vec<Case> {

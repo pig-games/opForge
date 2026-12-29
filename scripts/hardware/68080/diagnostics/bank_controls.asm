@@ -42,8 +42,8 @@ start:
         MOVE.L D4,(A2)+
         MOVE.L #$12345678,D0
         MOVE.L #$40000000,D1
-        MOVEC ACC0,D2
-        MOVEC ACC1,D2
+        MOVEC ACC0,D5
+        MOVEC ACC1,D6
         MAAC D0,D1>>,ACC0
         MOVEC ACC0,D2
         MOVE.L D2,(A2)+
@@ -56,6 +56,10 @@ start:
         MAAC D0,D17<<,ACC0
         MOVEC ACC0,D2
         MOVE.L D2,(A2)+
+        ; MSAC reinstates the visible words only. The first reads lose hidden bits.
+        MOVE.L #$80000000,D1
+        MSAC D5,D1<<,ACC0
+        MSAC D6,D1<<,ACC1
         ; Three distinct count decoys. Verify masked source by ordinary store.
         LEA source,A0
         VMOVE16C (A0),(A2)+,D20

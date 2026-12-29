@@ -60,6 +60,14 @@ the split count-register field (low nibble in bits 15:12, high bit in bit
 11), rather than a contiguous five-bit index. The test additionally checks
 the upper-register projection and counted writes on the target core.
 
+**Reading an accumulator clears it.** Use the MAC probes only in
+an isolated session where loss of the hidden accumulator bits is acceptable.
+The current `mac_accumulators`, `mac_diagnostic` and `bank_controls` sources
+save the visible values with MOVEC reads and use MSAC to put them back.
+Their earlier hardware receipts belong to different binaries. See the
+[raw accumulator control](diagnostics/README.md#accumulator-reads-and-writes)
+for the limits of this sequence.
+
 The original fp_data_banks probe tests the hypothesis that the EA field
 extends to D31. Keep its failure and the five raw binary64 values as
 evidence. The [Core 13020 follow-up](core13020.md#direct-fpu-data-operands)
@@ -103,7 +111,7 @@ Run it separately from the original manifest.
 
 ### Comparing the Mac and AmigaOS assemblers
 
-The host check builds all 18 fixtures and 69 diagnostics. It redirects each
+The host check builds all 18 fixtures and 70 diagnostics. It redirects each
 program's output to `out.bin` in a fresh directory and keeps the original
 instructions, data and includes.
 
@@ -125,7 +133,7 @@ OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536 cargo test --locked -p asm --lib -- \
 ```
 
 The four focused groups check 19 diagnostics and their instruction controls.
-The remaining group discovers the other 68 programs in both directories.
+The remaining group discovers the other 69 programs in both directories.
 Each program requires fresh guest completion, exit code zero and a complete
 Hunk matching the Rust assembler byte for byte. FS-UAE runs the assembler
 only. Keep the A6000 execution receipts separate.

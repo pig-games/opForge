@@ -522,3 +522,33 @@ matched. The next connection failed before a self-build submission.
 The server epoch changed and the previous private RAM stamp was absent.
 Neither the epoch 67 to 68 transition nor this one had a witnessed reset.
 Keep the single pair separate from subsequent runs.
+
+### Interrupted fixed self-build
+
+On epoch 69 both two-file preflights passed and job
+`0000004500000018` returned Core 13062. Job `0000004500000059`
+checked the 414 fixed files by length and digest while reading the SD
+card and again from private RAM. Job `0000004500000076` ran the pinned
+generic release. The cold and warm times were 263.10 and 7.98 s.
+Both 514,204-byte outputs matched the live Rust file. The cold pass
+assembled 240 modules and the warm pass reused all 240.
+
+Job `000000450000008c` used the ordinary 68020 candidate from
+`1686f4de`. The last confirmed running status was at 210.62 s.
+After a connection refusal the server reported epoch 70. Its stale
+job marker matched the original ID and fixture digest. AmigaCtl 11
+confirmed the absent worker, released only that marker with code −1
+and returned to idle. The retained 83-byte log contains the startup
+and cold Shell markers. The latter precedes the call into AmigaDOS.
+There is no return, verified phase, fault location or timing for this
+candidate. The interruption prevents a paired comparison. Exclude this
+executable from further A6000 runs pending investigation.
+
+The [predicate batch](../../crates/opforge-asm/src/tests/native_exvm_predicates.rs)
+pins 97 native boundary cases. The live Rust check distinguishes two
+existing differences in error precedence on malformed programs. At
+four exhausted peeks with no next byte, Rust reports a missing End and
+native charges the fetch first. At five deep call boundaries native
+reaches its own depth limit before Rust exhausts the step budget. These
+are separate from the eight success cases, whose expected postfix comes
+from the live Rust expression parser.

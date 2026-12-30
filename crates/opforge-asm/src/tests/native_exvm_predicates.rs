@@ -18,8 +18,9 @@ fn after_peek(cases: &mut Vec<Case>) {
         (Op::PeekOperator, Operator::Minus as u8, numeric("+").0),
     ] {
         let jump = Op::JumpIfTrue as u8;
-        // A missing next opcode, an unknown opcode, short and invalid LE16s
-        // all lose to exhaustion. Validate the target even on a false peek.
+        // Native charges the fetch before checking the buffer. With no
+        // successor Rust instead reports a missing End at either limit.
+        // Even a false predicate must validate a complete branch target.
         for tail in [
             &[][..],
             &[255],
@@ -119,6 +120,7 @@ fn cached_kind(cases: &mut Vec<Case>) {
 fn interleaved_calls(cases: &mut Vec<Case>) {
     // Recursion counts active calls to this target. Rotate through distinct
     // targets to cross the scan threshold well before any one is over depth.
+    // These are native frame limits. Rust reaches the step budget instead.
     let tokens = numeric("1").0;
     for targets in [2u16, 3, 15, 30, 31] {
         let mut program = vec![Op::Jump as u8, 3, 0];

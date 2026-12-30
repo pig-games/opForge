@@ -112,18 +112,42 @@ fn native_reader_observations_fs_uae() {
 
 const CALLER: &str = r#".module main
 .cpu 68020
+.use stamp
 .use client as consumer
 .section code, kind=code
     jsr consumer.read
     rts
+    .word stamp.VALUE
 .endsection
 .output "build/selected", format=hunk, sections=code
 .endmodule
 "#;
 
+// Ordinary private dependencies prove configuration invalidation and warm
+// object reuse even when a foreign CPU provider requires shared replay.
+const TAG: &str = r#".module tag
+.cpu 68020
+.pub
+.ifdef OPFORGE_NATIVE_68080
+VALUE .const $80
+.else
+VALUE .const $20
+.endif
+.endmodule
+"#;
+
+const STAMP: &str = r#".module stamp
+.cpu 68020
+.use tag
+.pub
+VALUE .const tag.VALUE+1
+.endmodule
+"#;
+
 const CLIENT: &str = r#".module client
 .cpu 68020
-.include "reader_use.i"
+<selection>
+.include "telemetry_macros.i"
 .pub
 STATUS_OK = reader.STATUS_OK
 STATUS_MALFORMED = reader.STATUS_MALFORMED
@@ -138,13 +162,16 @@ read .block
 .endmodule
 "#;
 
-const SEQUENCE: [(&str, bool, bool); 6] = [
-    ("cold", false, false),
-    ("warm", false, true),
-    ("apollo", true, false),
-    ("repeat", true, true),
-    ("back", false, false),
-    ("again", false, true),
+// Two ordinary modules change configuration on both switches. The foreign
+// reader and its consumer replay together and publish no private objects.
+// Their earlier generic objects remain eligible on the switch back.
+const SEQUENCE: [(&str, bool, &str, &str); 6] = [
+    ("cold", false, "Assembled", "Assembled"),
+    ("warm", false, "Reused", "Reused"),
+    ("apollo", true, "Assembled", "Deferred"),
+    ("repeat", true, "Reused", "Deferred"),
+    ("back", false, "Assembled", "Reused"),
+    ("again", false, "Reused", "Reused"),
 ];
 
 fn selection_inputs() -> Vec<(&'static str, Vec<u8>)> {
@@ -152,17 +179,28 @@ fn selection_inputs() -> Vec<(&'static str, Vec<u8>)> {
         .join("../..")
         .join(NATIVE)
         .join("vm/exprvm");
+    let runtime = fs::read_to_string(source.join("values_runtime.asm")).unwrap();
+    let selector = &runtime[runtime.find(".ifdef OPFORGE_NATIVE_68080").unwrap()..];
+    let (selector, _) = selector.split_once(".endif").unwrap();
+    let selector = format!("{selector}.endif");
+    assert!(fs::read_to_string(source.join("../../").join(PROBE))
+        .unwrap()
+        .contains(&selector));
+    let client = CLIENT.replace("<selection>", &selector);
     let mut files = vec![
         ("main.asm", CALLER.as_bytes().to_vec()),
-        ("client.asm", CLIENT.as_bytes().to_vec()),
+        ("client.asm", client.into_bytes()),
+        ("tag.asm", TAG.as_bytes().to_vec()),
+        ("stamp.asm", STAMP.as_bytes().to_vec()),
     ];
-    for leaf in [
-        "readers.asm",
-        "readers_68080.asm",
-        "reader_use.i",
-        "readers.i",
-    ] {
+    for leaf in ["readers.asm", "readers_68080.asm", "readers.i"] {
         files.push((leaf, fs::read(source.join(leaf)).unwrap()));
+    }
+    for leaf in ["telemetry_macros.i", "telemetry_macros_noop.i"] {
+        files.push((
+            leaf,
+            fs::read(source.join("../../debug").join(leaf)).unwrap(),
+        ));
     }
     files
 }
@@ -216,7 +254,7 @@ fn native_reader_incremental_profiles_fs_uae() {
         .collect();
     let mut command = String::new();
     let mut checks = Vec::new();
-    for (name, apollo, _) in SEQUENCE {
+    for (name, apollo, _, _) in SEQUENCE {
         let define = if apollo {
             " -D OPFORGE_NATIVE_68080"
         } else {
@@ -259,14 +297,9 @@ fn native_reader_incremental_profiles_fs_uae() {
     };
     let run = profile_run(&root, &case, &bootstrap);
     assert!(run.success && run.exit_code == Some(0));
-    for (name, apollo, warm) in SEQUENCE {
+    for (name, apollo, common, reader) in SEQUENCE {
         let log = &run.captured_artifacts[&PathBuf::from(format!("Work/{name}.txt"))];
         let text = std::str::from_utf8(log).unwrap();
-        assert_eq!(
-            counters(text),
-            if warm { (2, 0) } else { (0, 2) },
-            "{name}: {text}"
-        );
         let used: Vec<_> = text
             .lines()
             .filter_map(|line| line.trim().strip_prefix("Processing "))
@@ -276,6 +309,28 @@ fn native_reader_incremental_profiles_fs_uae() {
         } else {
             "opforge.vm.exprvm.readers"
         };
-        assert_eq!(used, [provider, "client"], "{name}: {text}");
+        assert_eq!(used, ["tag", "stamp", provider, "client"], "{name}: {text}");
+        let activity: Vec<_> = text
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let action = fields.next()?;
+                matches!(action, "Assembled" | "Reused" | "Deferred")
+                    .then_some((action, fields.next()?))
+            })
+            .collect();
+        let expected = [
+            (common, "tag"),
+            (common, "stamp"),
+            (reader, provider),
+            (reader, "client"),
+        ];
+        assert_eq!(activity, expected, "{name}: {text}");
+        let count = |action| expected.iter().filter(|(a, _)| *a == action).count() as u32;
+        assert_eq!(
+            counters(text),
+            (count("Reused"), count("Assembled")),
+            "{name}: {text}"
+        );
     }
 }

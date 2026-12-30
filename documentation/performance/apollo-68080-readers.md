@@ -93,7 +93,7 @@ After the owner reported a reboot, the server identified epoch 57. A new
 confirmed the configuration was unchanged. All observations below use
 the new boot, fresh transfer checks and a separate RAM workspace.
 
-The [reader selection](../../native/motorola68000/amigaos/vm/exprvm/reader_use.i)
+The [reader selection](../../native/motorola68000/amigaos/vm/exprvm/values_runtime.asm)
 binds the same alias at assembly time. Both implementations share the
 width check and short-read path. Neither adds a runtime selection or an
 indirect call. The candidate replaces 19 local BSR.W sites with direct JSR
@@ -155,3 +155,36 @@ gain. The candidate remains experimental. A mixed-CPU warm-cache repeat
 failed with exit 20 after successful cold output. The first instrumented
 fixed build also failed, in source replay. Its counters and elapsed time
 are excluded. No end-to-end gain has been established.
+
+### Selection and cache follow-up
+
+In the first checkpoint (`90dd6e723d234a5bf4161275b99bb107b58aeffb`),
+the caller imported its provider through an include. In the small mixed-CPU
+graph the second Apollo assembly failed at the end of the deferred caller.
+Eliminating the exported status aliases did not fix that failure. Moving
+the two conditional imports into the caller did. Keep the matching probe
+imports checked against the real selector. Rebuilding both bootstraps,
+both direct probes and the two external-package self-host targets gave
+the same Hunk bytes as before this source change.
+
+A 68020 guest used the ordinary bootstrap to build six fresh outputs from
+one source graph and one store. Each Hunk and exit record matched the live
+Rust proofs. The caller selected the reader at assembly time. Per-module
+progress and aggregate cache counters agreed in all six phases.
+
+| Profile assembled | Two ordinary modules | Reader and caller | Reused | Rebuilt |
+| --- | --- | --- | ---: | ---: |
+| Generic cold | Assembled | Assembled | 0 | 4 |
+| Generic repeat | Reused | Reused | 4 | 0 |
+| Apollo | Assembled | Deferred | 0 | 2 |
+| Apollo repeat | Reused | Deferred | 2 | 0 |
+| Generic again | Assembled | Reused | 2 | 2 |
+| Generic repeat | Reused | Reused | 4 | 0 |
+
+The [native pipeline](../plans/native-source-execution.md#sequential-pipeline-activation)
+defers a foreign CPU directive to shared replay. Those two deferred modules
+publish no private objects. Their generic objects remain eligible on the
+switch back. The two ordinary modules have a profile-dependent constant
+and an imported reference. The test checks their actual values in every
+Hunk. The larger impact of deferred compilation needs a fresh self-build
+on the A6000. This test never executes the selected 68080 code on FS-UAE.

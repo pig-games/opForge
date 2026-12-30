@@ -635,6 +635,19 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
     cases.push(group);
 
     let literal = numeric("1").0;
+    // Missing operands must fail within the first step, before reading
+    // tokens, including the shared unary/binary argument reader.
+    for program in [
+        vec![Op::PeekOperator as u8],
+        vec![Op::ConsumeKind as u8],
+        vec![Op::ConsumeOperator as u8],
+        vec![Op::BuildUnary as u8],
+        vec![Op::BuildRange as u8],
+        vec![Op::Jump as u8, 0],
+        vec![Op::Call as u8],
+    ] {
+        cases.push(failure(literal.clone(), program, 2048, 1, 2, 0));
+    }
     for program in [
         vec![Op::PeekKind as u8],
         vec![Op::Jump as u8],

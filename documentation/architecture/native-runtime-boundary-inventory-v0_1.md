@@ -447,7 +447,7 @@ Source: `native/motorola68000/amigaos/vm/exprvm/values_runtime.asm`
 
 Entry: `evaluate`. Static routines: 29. Possible imports: 9. Section declarations: `code`, `data`.
 
-Literal include closure (4 files): `native/motorola68000/amigaos/vm/exprvm/reader_use.i`, `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/telemetry_macros_enabled.i`.
+Literal include closure (3 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/telemetry_macros_enabled.i`.
 
 Routines: `evaluate`, `evaluateCompact`, `evaluateAssembler`, `evaluateScalar`, `evaluateScalarCompact`, `evaluateCompactStability`, `evaluateAssemblerStability`, `evaluateScalarCompactStability`, `evaluateCompactOffsets`, `evaluateAssemblerOffsets`, `evaluateCompactObservations`, `evaluateAssemblerObservations`, `evaluateScalarCompactObservations`, `evaluateMode`, `initialize`, `splitStrings`, `complete`, `observeStability`, `observations`, `abort`, `literalAdmission`, `discard`, `top`, `push`, `bindingSymbol`, `unavailableChildren`, `project`, `arithmeticProvenance`, `listProjection`.
 

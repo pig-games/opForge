@@ -4,7 +4,11 @@
 	.cpu 68020
 	.use amigaos.exec as exec
 	.use amigaos.dos.interface as dos
-	.include "../../vm/exprvm/reader_use.i"
+.ifdef OPFORGE_NATIVE_68080
+	.use opforge.vm.exprvm.readers_68080 as reader
+.else
+	.use opforge.vm.exprvm.readers as reader
+.endif
 VALUE_COUNT = 256
 SIZES = 7
 READERS = 3

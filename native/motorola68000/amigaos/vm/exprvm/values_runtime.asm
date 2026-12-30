@@ -8,7 +8,11 @@
 	.use opforge.assembler.symbols.bindings as bindings
 	.use opforge.platform.memory as memory
 	.use opforge.vm.exprvm.runtime as runtime
-	.include "reader_use.i"
+.ifdef OPFORGE_NATIVE_68080
+	.use opforge.vm.exprvm.readers_68080 as reader
+.else
+	.use opforge.vm.exprvm.readers as reader
+.endif
 	.include "../../debug/telemetry_macros.i"
 	.pub
 STATUS_OK = reader.STATUS_OK

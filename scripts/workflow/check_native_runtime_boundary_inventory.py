@@ -816,7 +816,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.assembler.source.acquisition': ('b1f52a8935156ad8d93b550ab8b1e51dc3ef3db5065e0938593a014076528aaa', 67, 33, ('front_code', 'code', 'data'), 64),
  'opforge.assembler.source.program': ('ffc8389fce2d46df306373993354ef95e8e9c9b4e59b9f9469cf2dd3e63ea6c5', 61, 19, ('front_code', 'code'), 32),
  'opforge.assembler.modules.template_format': ('9b7341975c7ade5b6a9b166ab8b06605725044f7d9729aba3d6a94967536ef2a', 1, 5, ('code',), 1),
- 'opforge.vm.exprvm.values_runtime': ('49b31e30bb6ca77d4032617525b6585fb1f7e44aab2110d96090d2add9356e68', 29, 9, ('code', 'data'), 74),
+ 'opforge.vm.exprvm.values_runtime': ('150e2b15acd559923dc72182cefe00ca4939174a3b5b9b8433472d8b7077e036', 29, 9, ('code', 'data'), 74),
  'opforge.vm.exprvm.readers': ('3a51f1c7b784e49f9c4d4c095da2516c0a902fb11e515953c774d47e369f8014', 3, 0, ('code',), 6),
  'opforge.vm.exprvm.readers_68080': ('189e1d3e83b7ac3377fd77e1694a2cfea2b73289b9114242f01a0a8af1223ceb', 3, 0, ('code',), 7),
  'opforge.assembler.modules.configuration': ('23ab99e35dc6a6888014ee792c543601de4b4530107e814ae166df5be541a84e', 23, 14, ('code',), 17),

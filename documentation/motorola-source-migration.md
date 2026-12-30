@@ -1461,8 +1461,8 @@ Both editions now expand [typed data lists](opForge-reference-manual.md#typed-li
 in statements, macros and segments. For example, a `List<byte>` parameter
 turns `"text", $a0, 0` into six bytes. A `List<expr>` parameter keeps three
 expressions. Both editions also report [`.warning`](opForge-reference-manual.md#warning)
-in active template bodies. Rebuild the AmigaOS CPU support packages for BS54
-alongside the executable. The [list tests](../crates/opforge-asm/src/tests/native_data_lists.rs)
+in active template bodies. Rebuild the BS55 CPU support packages, AmigaOS
+executable and runtime library together. The [list tests](../crates/opforge-asm/src/tests/native_data_lists.rs)
 and [diagnostic tests](../crates/opforge-asm/src/tests/native_error.rs)
 compare the AmigaOS CLI in FS-UAE with fresh PC runs. These checks used a
 64 KiB guest stack (`OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536`).

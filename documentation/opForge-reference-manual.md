@@ -3717,7 +3717,7 @@ The following rules are the ones most likely to affect day-to-day invocation:
 
 **AmigaOS.**
 
-The **AmigaOS** CLI also accepts `--runtime-package FILE` for explicit BS54 input and
+The **AmigaOS** CLI also accepts `--runtime-package FILE` for explicit BS55 input and
 `-d/--dialect NAME` to select a package dialect. `--reference-modules`
 preserves the shared preparation path. The incremental and scratch options
 below are specific to **AmigaOS**. Use the **AmigaOS** executable’s `--help` for supported
@@ -4786,7 +4786,10 @@ model for standalone helpers where required.
 
 **AmigaOS.** Each family's `common.opn` is a BCM1
 dictionary. Each CPU's `.opn` is a BFA2 container with dialect index and
-BS54 capsules. The loader reads and validates the packages actually
+BS55 capsules. BS55 shares repeated instruction and operand records within
+each target. This storage change applies to all CPU families. Regenerate
+any explicit runtime capsules with the same builder as the executable.
+The loader reads and validates the packages actually
 reached, reusing the family dictionary during preparation and retaining
 the needed execution slices for layout. A target embedded in the
 executable takes precedence over the external package for that target;
@@ -4892,7 +4895,7 @@ leading hyphens; directives without their leading dot.
 - [binary output](#83-output-specifications)
 - [`.block`](#block-endblock-bend)
 - [booleans](#32-strings-escapes-and-booleans)
-- [BS54](#92-amigaos-packages-progress-and-incremental-builds)
+- [BS55](#92-amigaos-packages-progress-and-incremental-builds)
 - [BSS](#81-named-sections)
 - [`.bwhile`](#while-bwhile-endwhile)
 - [`.byte`](#byte-db-dcb)

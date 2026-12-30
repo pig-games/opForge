@@ -1,15 +1,22 @@
-# What grew in the native 68080 package?
+# Native package growth and the BS55 layout
 
-The embedded 68080 capsule grew by **1,401,678 bytes**. The increase
-comes mostly from spelling out combinations of operands and addressing
-modes. The new decoder has 16% more numeric instruction names and **3.27
-times as many candidate rows**. Each row can reference several steps that
+BS55 reduces the embedded 68080 capsule from **2,090,174 to 715,570 bytes**
+while keeping all 18,378 candidates. Every one of the [17 catalog entries](#all-targets)
+gets smaller. The five families' external packages take **52.11% less space**.
+The assembler still considers the same candidates in the same order.
+
+## What grew in the 68080 package?
+
+Before compaction the embedded 68080 capsule grew by **1,401,678 bytes**.
+Most of that increase came from spelling out combinations of operands
+and addressing modes. The new decoder has 16% more numeric instruction
+names and **3.27 times as many candidate rows**. Each row can reference several steps that
 recognize operands, encode fields and apply fixups.
 
 This is target data. A 68020-compatible opForge executable that embeds
 the 68080 target carries the same tables. The host build switch does
-not select the target or cause this growth. The measurements below use
-the ordinary 68020 host and precede the host experiments.
+not select the target or cause this growth. The first comparison uses the
+ordinary 68020 host before the host experiments.
 
 ## Before and after
 
@@ -100,13 +107,12 @@ from zero to 139. These are ordered selection records. Discarding a barrier
 can allow a different candidate to win. Counts describe the package,
 without implying successful execution on a particular core.
 
-## Byte accounting
+## BS54 byte accounting
 
-Each [candidate row](../../native/motorola68000/amigaos/packages/format.asm)
-is 44 bytes. The [serializer](../../crates/opforge-asm/src/native_runtime_package.rs)
-writes a 12-byte record per sequence step. A projection tells the assembler
+Each BS54 candidate row occupied 44 bytes. The serializer wrote a
+12-byte record per sequence step. A projection tells the assembler
 how to find or interpret an input, such as a register number or displacement.
-Each occupies 12 bytes. The serializer already shares identical complete
+Each occupies 12 bytes. BS54 already shared identical complete
 arrays of projections across roles and execution inputs. Count each
 physical block once, including arrays used in both roles. The following
 accounting covers every byte without gaps or overlaps.
@@ -140,4 +146,169 @@ The inputs required edits to replace retired instructions. The system,
 storage path and executable also changed. A full table walk now visits
 3.27 times as many candidate rows. Reducing stored bytes alone does not
 change that count. Neither the timing difference nor the interruptions
-establishes a causal effect from package size. The A6000 is on hold.
+establishes a causal effect from package size. Use a matched disk run
+to isolate the combined effect of storage and reader changes.
+
+## All targets
+
+The first implementation is `75dea956d34dc87fecb83393342117a24e24f284`,
+based on `43ae3d679beed988d3857d052208fd3bf3a768dd`. The table count and
+inventory checks at `26d02458a8e88ac557adfd0ae4d6922276c9487a` reproduced
+all six sets of executables and package bytes exactly. The two sides use
+the same target definitions and catalog-wide name seed. Both use the
+pinned EXVM implementation. Neither imports later decoder changes.
+
+The [BS55 layout](../architecture/native-package-candidates.md) stores
+the mnemonic, qualifier, shape and owner directly in each slot. A
+16-bit ID selects the rest of the immutable detail. Stages and individual
+operand projections share identical records. Ordered lists of IDs preserve
+both repetition and order, including rejection barriers and independent
+binding roles. Each consumer follows only the records it needs.
+
+| CPU | Dialect | Candidates | BS54 bytes | BS55 bytes | Saved |
+|---|---|---:|---:|---:|---:|
+| `45gs02` | `transparent` | 491 | 55,238 | 50,888 | 7.88% |
+| `65816` | `transparent` | 1,427 | 111,110 | 89,626 | 19.34% |
+| `65c02` | `transparent` | 308 | 41,654 | 39,436 | 5.32% |
+| `8085` | `intel8080` | 77 | 29,134 | 28,924 | 0.72% |
+| `8085` | `zilog` | 211 | 40,704 | 36,896 | 9.36% |
+| `hd6309` | `motorola680x` | 1,205 | 81,058 | 50,402 | 37.82% |
+| `m6502` | `transparent` | 438 | 44,726 | 37,424 | 16.33% |
+| `m68000` | `motorola68k` | 3,003 | 305,310 | 169,888 | 44.36% |
+| `m68010` | `motorola68k` | 3,044 | 309,244 | 172,476 | 44.23% |
+| `m68020` | `motorola68k` | 3,509 | 361,176 | 204,242 | 43.45% |
+| `m68030` | `motorola68k` | 3,509 | 361,178 | 204,244 | 43.45% |
+| `m68040` | `motorola68k` | 3,524 | 363,742 | 207,162 | 43.05% |
+| `m68080` | `motorola68k` | 18,378 | 2,090,174 | 715,570 | 65.77% |
+| `m6809` | `motorola680x` | 1,200 | 80,716 | 50,050 | 37.99% |
+| `rv32i` | `riscv` | 333 | 47,484 | 45,646 | 3.87% |
+| `z80` | `intel8080` | 379 | 71,832 | 58,904 | 18.00% |
+| `z80` | `zilog` | 513 | 83,096 | 66,258 | 20.26% |
+| **All embedded capsules** | | **41,549** | **4,477,576** | **2,228,036** | **50.24%** |
+
+These are raw, catalog-seeded capsules. The separate inventory export
+prepares targets independently and can have different dictionary sizes.
+The shipped CPU archives and their five shared dictionaries occupy
+**2,067,660 bytes** in 20 files, down from 4,317,200 bytes (52.11%).
+The 68080 archive alone fell from 2,075,284 to 700,680 bytes.
+
+### Where the 68080 bytes went
+
+| Data | BS54 bytes | BS55 representation | BS55 bytes |
+|---|---:|---|---:|
+| Header, paths and masks | 724 | Ten extra longs in the header | 764 |
+| Candidates | 808,632 | 18,378 slots and 1,202 details | 330,108 |
+| Sequence descriptors | 533,172 | 6,097 stages and 43,239 word IDs | 159,642 |
+| Projection arrays | 656,268 | 2,025 projections and 54,689 word IDs | 133,678 |
+| Other regions | 91,378 | Register and program indexes, exclusions, diagnostics, bodies, plans and dictionary | 91,378 |
+| **Total** | **2,090,174** | **Saving of 1,374,604 bytes** | **715,570** |
+
+The 2,097,152-byte raw limit has 1,381,582 bytes left. Counts include
+only physical copies of each record and ID list. The lookup key is still
+the first four bytes. A scan across all rows still examines 18,378 keys.
+
+### Executables
+
+| Ordinary 68020 build | BS54 file bytes | BS55 file bytes | Change |
+|---|---:|---:|---:|
+| Default CLI | 31,228 | 31,228 | 0 |
+| Default runtime library | 506,296 | 507,308 | +1,012 |
+| Standalone, external targets | 518,364 | 519,376 | +1,012 |
+| Standalone, embedded 68020, 68080 and 6502 | 3,014,440 | 1,476,612 | −1,537,828 |
+
+The default installation's CLI, library and CPU files together shrink from
+4,854,724 to 2,606,196 bytes, excluding ancillary files and filesystem
+rounding. The generic three-target Hunk gains 1,012 code bytes and
+loses 1,538,840 initialized data bytes. The library or standalone engine
+reserves 40 more BSS bytes for the header buffer. The Hunk relocation
+counts are unchanged at 332 for the CLI, 6,523 for the library and
+6,722 for the standalone 68020 build. The host switch still adds
+60 bytes and one relocation in either package format. The two BS55 host
+profiles produced byte-identical libraries and package trees.
+
+### Reproducing the size comparison
+
+Use the same locked Rust toolchain for both revisions in separate
+checkouts. From each root, set `out` to a different fresh absolute path
+whose parent exists. The first command generates the raw and shipped
+packages. The other two build the default and three-target variants.
+
+```sh
+cargo run --locked --release -p asm --example build_native_packages -- \
+  --out-dir "$out-all" --standalone --embed-all
+cargo run --locked --release -p asm --example build_native_packages -- \
+  --out-dir "$out-default" --external-only
+cargo run --locked --release -p asm --example build_native_packages -- \
+  --out-dir "$out-three" --standalone --embed 68020 --embed 68080 --embed 6502
+wc -c "$out-all"/embedded/*.bin
+wc -c "$out-all"/cpu-support/*/*.opn
+wc -c "$out-default"/opforge "$out-default"/libs/opforge.library "$out-three"/opforge
+```
+
+The BS55 68080 raw SHA-256 is
+`110c1750029c7aeac9b91b61769d6854ae485b4d65beaf9a786081541cc15b1e`.
+The corresponding `m68080.opn` SHA-256 is
+`e7beb375499484b0dad3d64e32723dc87f776b0a27cde49eae1b860f65329e2a`.
+The ordinary three-target executable SHA-256 is
+`7ac33a8c6965e3390cd1060da284323e74985ae471d5408744ee396d313b8df2`.
+
+### Accounting for shared records
+
+The host inventory reports `candidate_storage` for every independently
+prepared CPU and dialect. Its `total_bytes` includes the slots, details,
+stages, projections, both ID streams and exclusions. Register rows,
+programs and diagnostic strings have other owners. Each physical record
+or span contributes once, including a projection used by several stages
+and by operand binding.
+
+```sh
+inventory=$(mktemp -d)
+OPFORGE_COMPACT_PACKAGE_EXPORT_DIR="$inventory/packages" \
+  cargo test --locked -p asm --lib compact_package_inventory_export -- \
+  --ignored --nocapture --test-threads=1
+```
+
+Check the `summary` and every target's `status` in
+`$inventory/packages/inventory.json`. All 17 generated successfully. The
+independent 68080 export uses 715,078 bytes, 492 fewer than the catalog
+capsule. Both have 649,324 bytes of candidate storage.
+
+## Correctness checks
+
+For the isolated comparison, an offline check rebuilt the old table
+representation from the new files. It expanded every ordered reference,
+restored the earlier sharing rules for complete arrays and rebased path,
+program and dictionary offsets. It checked the coverage of the record and
+ID tables. Only then did it compare the result with the frozen reference.
+All 17 raw capsules and all 20 shipped files reproduced every byte, including
+the order of competing rows, barriers and diagnostic strings. This check is
+separate from the product. There is only one supported native reader.
+
+The normal 68020 host ran the following checks under FS-UAE. Each guest
+had to complete the fresh protocol and return the expected exit status.
+These checks establish correctness for their configurations. They cannot
+qualify Apollo instructions or measure A6000 speed.
+
+- The [catalog proof](../../crates/opforge-asm/src/tests/native_package_loader/catalog.rs)
+  assembled each target and dialect with external and embedded delivery.
+  All 34 binary outputs matched the live Rust assembler.
+- The [admission proof](../../crates/opforge-asm/src/tests/binary_source_package_validation.rs)
+  checked 20 accepted inputs and 166 malformed ones. The separate CLI loader
+  run covered 18 selection and rejection cases. The static caller, library
+  caller and CLI reproduced the same 44-byte Hunk and four-byte binary.
+- The three-target executable assembled both ApolloInvaders source forms
+  with all 330 assets. Each complete 147,704,096-byte Hunk matched the
+  fresh Rust output, including relocations.
+- With 8 MiB, a 65,536-byte stack, external packages and disk capture,
+  the standalone 68020 bootstrap rebuilt itself byte for byte from the
+  423-file source tree. Its 519,376-byte output has SHA-256
+  `990c73681649774c14718acaa063dcc6545a3cc7e393344337c705809873765e`.
+  It rebuilt all 240 modules cold and reused all 240 warm.
+- In a separate run, changing a progress message rebuilt `opforge.cli.progress`
+  and `opforge.cli.entry`, reusing the other 238 modules. The edited Hunk
+  matched a fresh Rust assembly. The release and memory builds agreed on
+  all 240 stored object descriptions, 1,400 dependency records and 621
+  source references. The instrumented run reported peaks of 5,307,192
+  bytes cold, 5,273,400 after the edit and 2,275,504 warm, returning to
+  zero owned bytes each time. This uses the new source tree. A comparison
+  of memory use requires a common workload.

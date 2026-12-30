@@ -144,10 +144,10 @@ nanoseconds per operation with minimum and maximum.
 | Operation | Pinned reader | Ordinary wide load | Apollo |
 | --- | ---: | ---: | ---: |
 | ExprVM byte | 75.14 (75.07–75.35) | 75.20 (75.13–77.60) | 75.68 (75.10–77.70) |
-| ExprVM LE16 | 224.28 (223.95–231.57) | 117.60 (117.50–118.08) | 117.75 (117.55–118.45) |
+| ExprVM LE16 | 224.28 (223.95–231.56) | 117.60 (117.50–118.08) | 117.75 (117.55–118.45) |
 | ExprVM LE32 | 522.24 (521.69–522.52) | 139.09 (138.99–139.96) | 107.21 (107.01–108.15) |
 | EXVM byte | 43.29 (43.24–43.40) | same | 54.13 (53.99–54.77) |
-| EXVM target | 128.36 (128.24–130.58) | same | MOVEX.W 128.35 (128.10–133.45), MOVZ.W 128.70 (128.22–132.78) |
+| EXVM target | 128.36 (128.24–130.58) | same | MOVEX.W 128.35 (128.10–133.45), MOVZ.W 128.70 (128.22–132.77) |
 
 Leave EXVM unchanged. The shared reader removes nested byte calls for
 complete words and longs. Only MOVEX.L has a clear additional isolated
@@ -188,3 +188,82 @@ switch back. The two ordinary modules have a profile-dependent constant
 and an imported reference. The test checks their actual values in every
 Hunk. The larger impact of deferred compilation needs a fresh self-build
 on the A6000. This test never executes the selected 68080 code on FS-UAE.
+
+## First release comparison and stop condition
+
+Commit `001fff911b12af15244cbd649b087d9b4e7aad8c` built the same two
+candidate Hunks as the first checkpoint. After a service restart and new
+transfer checks, `ApolloControl CO` returned 13062 in epoch 59
+(job `0000003b00000015`). Use the times below only to identify completed
+runs. There are too few samples for a speed claim.
+
+Jobs `0000003b00000079` and `0000003b0000008c` ran the baseline with its
+startup check and then the candidate with the Apollo reader. The executables,
+input sources, and independently rebuilt reference outputs were checked
+by digest. Each job returned all eight complete binaries and fresh status
+records. All 16 outputs matched Rust byte for byte. Progress logs matched
+after removing times. The 68020 and 6502 cases exercised both host builds
+on other targets.
+
+| Control | Baseline seconds | Candidate seconds |
+| --- | ---: | ---: |
+| Small 68020 | 0.52 | 0.54 |
+| Small 6502 | 0.48 | 0.46 |
+| Instructions | 11.78 | 11.92 |
+| Data | 8.80 | 8.86 |
+| Macro bodies | 6.32 | 6.28 |
+| Local symbols | 6.56 | 6.56 |
+| Imports | 4.40 | 4.40 |
+| Instruction forms | 16.92 | 17.20 |
+
+Job `0000003b0000009f` completed the fixed build on the startup-check
+baseline in 264.70 s cold and 7.94 s warm. All 240 modules rebuilt cold
+and all were reused warm. Both 514,204-byte Hunks matched the frozen
+workload's live Rust output, including relocations.
+
+**Do not use the candidate as a bootstrap.** On the same fixed input,
+job `0000003b000000c7` stopped with a Software Failure requester identifying
+the candidate and exception `0x8000000A` (Line A). The owner rebooted.
+There is no terminal receipt, valid timing or accepted output for this
+run. An earlier unmodified baseline job `00000039000000df` also lacked a
+terminal receipt. Its cause is unknown. Treat the two failures separately.
+
+Regenerating the candidate with a listing and labels reproduced its entire
+Hunk. All 19 JSR sites have a RELOC32 to the expected code entry (five
+byte, ten word and four long). The three new instruction words begin at
+code offsets `$B802` (`0E1C 1016`), `$B820` (`0E5C 1010`) and `$B83E`
+(`0E9C 1010`). None starts with a Line-A opcode. The dialog alone does
+not identify the faulting loaded segment or the cause. The isolated
+observations cannot establish correctness of the complete executable.
+Keep this experiment out of an integration build.
+
+### Independent 68020 checks
+
+A disposable 8 MiB Shell guest with a 65,536-byte stack ran both generic
+release bootstraps on the same pinned source export, using external CPU
+packages. The cold phase rebuilt all 240 modules. A one-character change
+to the progress text rebuilt two and reused 238. The unchanged final
+phase reused 240. All six 518,364-byte Hunks matched the live Rust oracles
+for the corresponding inputs. Logs matched with elapsed times removed.
+
+The 240 current OIC3 records agreed on module names and generations, object
+sizes, 616 source records and 1,400 dependency references. The comparison
+retained each source owner, path, length and guard, and each dependency's
+ordinal, generation and object name. It ignored filesystem timestamps and
+unused fixed-width padding. Every dependency pointed at the expected object
+generation. A separate generic self-build of the candidate export rebuilt
+241 modules cold and reused 241 warm. Both outputs matched Rust.
+The EXVM one-step and postfix suite matched all 128 cases, including
+truncated programs. These checks cover 68020 execution only.
+
+Separate memory-instrumented builds ran all three phases on the pinned
+export. Both matched the release outputs, module counts and dependency
+records. The table shows identical values for the two generic builds.
+Neither build reported allocation failures, residual live ownership or
+telemetry errors. The counters exclude memory outside opForge's allocator.
+
+| Phase | Peak owned bytes | Cumulative bytes allocated |
+| --- | ---: | ---: |
+| Cold | 5,463,104 | 271,439,792 |
+| One source changed | 5,429,312 | 43,666,568 |
+| Warm | 2,428,008 | 29,707,160 |

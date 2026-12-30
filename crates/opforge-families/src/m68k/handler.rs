@@ -830,6 +830,7 @@ impl M68KFamilyHandler {
     fn eval_pc_relative_displacement(
         expr: &Expr,
         ctx: &dyn AssemblerContext,
+        extension_offset: u32,
     ) -> Result<i64, String> {
         if !Self::expr_has_pc_relative_target_reference(expr, ctx) {
             return Self::eval_expr(expr, ctx);
@@ -840,7 +841,7 @@ impl M68KFamilyHandler {
         }
 
         let target = ctx.eval_expr(expr).map(Self::normalize_wrapped_i32)?;
-        Ok(target - (ctx.current_address() as i64 + 2))
+        Ok(target - (i64::from(ctx.current_address()) + i64::from(extension_offset)))
     }
 }
 
@@ -4482,6 +4483,34 @@ mod tests {
                 &ctx,
             ),
             &[0xE6, 0xE2],
+        );
+    }
+
+    #[test]
+    fn movem_pc_base_follows_the_mask_before_range_checking() {
+        let handler = M68KFamilyHandler::new();
+        let ctx = TestContext {
+            current_address: 0x1000,
+            pass: 2,
+            ..Default::default()
+        }
+        .with_symbol_entry("TARGET", 0x9003, false, true);
+        expect_encoded(
+            handler.encode_instruction(
+                "MOVEM.L",
+                &[
+                    Operand::PcDisplacement {
+                        displacement: Expr::Identifier("TARGET".to_string(), span()),
+                        span: span(),
+                    },
+                    Operand::RegisterList {
+                        registers: vec![RegisterListRegister::Data(1)],
+                        span: span(),
+                    },
+                ],
+                &ctx,
+            ),
+            &[0x4c, 0xfa, 0x00, 0x02, 0x7f, 0xff],
         );
     }
 

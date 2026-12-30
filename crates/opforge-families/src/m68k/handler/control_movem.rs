@@ -54,7 +54,8 @@ impl M68KFamilyHandler {
                 EncodeResult::ok(bytes)
             }
             (src, Operand::RegisterList { registers, .. }) => {
-                let src_ea = match self.encode_effective_address(src, Some(size), ctx) {
+                // Both the opcode and mask precede the effective address.
+                let src_ea = match self.encode_effective_address_at(src, Some(size), ctx, 4) {
                     Ok(ea) => ea,
                     Err(err) => return err,
                 };

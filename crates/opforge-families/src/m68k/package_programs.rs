@@ -1824,6 +1824,19 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                 unstable_widen: false,
                 width_rank: 0,
             });
+            // The register mask precedes the PC-relative extension word.
+            selectors.push(ModeSelectorDescriptor {
+                owner: ScopedOwner::Family("motorola68000".to_string()),
+                mnemonic: mnemonic.to_string(),
+                shape_key: shape_key.to_string(),
+                mode_key: "semantic".to_string(),
+                operand_plan: format!(
+                    "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class8,{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2,{MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX}1.map0=0+1=8;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{pc_displacement_to_register};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX}1.map0=0+1=8;fixup:{FIXUP_PC_WORD_BASE4}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0"
+                ),
+                priority: 8 + priority as u16,
+                unstable_widen: false,
+                width_rank: 0,
+            });
         }
         selectors.push(ModeSelectorDescriptor {
             owner: ScopedOwner::Family("motorola68000".to_string()),
@@ -1846,18 +1859,6 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
                 "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX}0.map0=0+1=8,{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{register_to_absolute_long};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX}0.map0=0+1=8;fixup:{FIXUP_ABSOLUTE_LONG}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}target:{MODE_SELECTOR_PLAN_MEMBER_PREFIX}1{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}L"
             ),
             priority: 6 + priority as u16,
-            unstable_widen: false,
-            width_rank: 0,
-        });
-        selectors.push(ModeSelectorDescriptor {
-            owner: ScopedOwner::Family("motorola68000".to_string()),
-            mnemonic: mnemonic.to_string(),
-            shape_key: "direct_direct".to_string(),
-            mode_key: "semantic".to_string(),
-            operand_plan: format!(
-                "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_REGISTER_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}1.class8,{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_ARITY_PREFIX}0.value2,{MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX}1.map0=0+1=8;encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}{pc_displacement_to_register};encode:{PARAM_SCALAR_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_REGISTER_MASK_PREFIX}1.map0=0+1=8;fixup:{FIXUP_PC_WORD}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}0{MODE_SELECTOR_PLAN_TUPLE_ITEM_SEPARATOR}0"
-            ),
-            priority: 8 + priority as u16,
             unstable_widen: false,
             width_rank: 0,
         });

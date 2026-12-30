@@ -9228,6 +9228,36 @@ fn m68000_pc_relative_label_operands_encode_signed_backward_displacements() {
 }
 
 #[test]
+fn m68000_movem_uses_the_pc_after_the_register_mask() {
+    for cpu in [".cpu 68000", ".cpu 68080"] {
+        let assembler = run_passes(&[
+            cpu,
+            ".org $1000",
+            "start:",
+            "    MOVEM.L target(PC),D0-D3",
+            "    NOP",
+            "target:",
+            "    MOVEM.W start(PC),A1-A2",
+            "    MOVEM.L 4(PC),D0-D3",
+            "    MOVEM.L target(PC),D1",
+        ]);
+        let expected = [
+            0x4c, 0xfa, 0x00, 0x0f, 0x00, 0x04, // $1008 - $1004
+            0x4e, 0x71, // NOP
+            0x4c, 0xba, 0x06, 0x00, 0xff, 0xf4, // $1000 - $100c
+            0x4c, 0xfa, 0x00, 0x0f, 0x00, 0x04, // literal displacement
+            0x4c, 0xfa, 0x00, 0x02, 0xff, 0xf0, // $1008 - $1018
+        ];
+        let entries = assembler.image().entries().expect("image entries");
+        assert_eq!(
+            entries,
+            (0x1000..).zip(expected).collect::<Vec<_>>(),
+            "{cpu}"
+        );
+    }
+}
+
+#[test]
 fn m68000_pc_relative_scalar_symbols_encode_literal_displacements() {
     let assembler = run_passes(&[
         ".cpu 68000",

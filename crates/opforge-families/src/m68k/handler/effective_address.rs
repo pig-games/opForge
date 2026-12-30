@@ -36,6 +36,17 @@ impl M68KFamilyHandler {
         size: Option<OperationSize>,
         ctx: &dyn AssemblerContext,
     ) -> Result<EncodedEffectiveAddress, EncodeResult<Vec<u8>>> {
+        self.encode_effective_address_at(operand, size, ctx, 2)
+    }
+
+    /// The PC for a relative EA points at its first extension word.
+    pub(super) fn encode_effective_address_at(
+        &self,
+        operand: &Operand,
+        size: Option<OperationSize>,
+        ctx: &dyn AssemblerContext,
+        extension_offset: u32,
+    ) -> Result<EncodedEffectiveAddress, EncodeResult<Vec<u8>>> {
         match operand {
             Operand::DataRegister { register, .. } => {
                 let Some(reg) = Self::data_register_number(register) else {
@@ -80,7 +91,7 @@ impl M68KFamilyHandler {
                 operand.span(),
             )),
             Operand::FullExtension { .. } => {
-                self.encode_full_extension_effective_address(operand, ctx)
+                self.encode_full_extension_effective_address(operand, ctx, extension_offset)
             }
             Operand::AddressIndirect { register, .. } => {
                 let Some(reg) = Self::address_register_number(register) else {
@@ -189,7 +200,11 @@ impl M68KFamilyHandler {
                 })
             }
             Operand::PcDisplacement { displacement, .. } => {
-                let value = match Self::eval_pc_relative_displacement(displacement, ctx) {
+                let value = match Self::eval_pc_relative_displacement(
+                    displacement,
+                    ctx,
+                    extension_offset,
+                ) {
                     Ok(value) => value,
                     Err(err) => return Err(EncodeResult::error_with_span(err, operand.span())),
                 };
@@ -213,7 +228,11 @@ impl M68KFamilyHandler {
                 index_size,
                 ..
             } => {
-                let value = match Self::eval_pc_relative_displacement(displacement, ctx) {
+                let value = match Self::eval_pc_relative_displacement(
+                    displacement,
+                    ctx,
+                    extension_offset,
+                ) {
                     Ok(value) => value,
                     Err(err) => return Err(EncodeResult::error_with_span(err, operand.span())),
                 };
@@ -449,14 +468,14 @@ impl M68KFamilyHandler {
 
     fn encode_full_extension_displacement(
         displacement: &(Expr, AbsoluteSize),
-        pc_relative: bool,
+        pc_offset: Option<u32>,
         label: &str,
         span: opcore::tokenizer::Span,
         ctx: &dyn AssemblerContext,
     ) -> Result<(u16, Vec<u8>), EncodeResult<Vec<u8>>> {
         let (expr, size) = displacement;
-        let value = if pc_relative {
-            match Self::eval_pc_relative_displacement(expr, ctx) {
+        let value = if let Some(offset) = pc_offset {
+            match Self::eval_pc_relative_displacement(expr, ctx, offset) {
                 Ok(value) => value,
                 Err(err) => return Err(EncodeResult::error_with_span(err, span)),
             }
@@ -497,6 +516,7 @@ impl M68KFamilyHandler {
         &self,
         operand: &Operand,
         ctx: &dyn AssemblerContext,
+        extension_offset: u32,
     ) -> Result<EncodedEffectiveAddress, EncodeResult<Vec<u8>>> {
         let Operand::FullExtension {
             base_displacement,
@@ -535,7 +555,7 @@ impl M68KFamilyHandler {
         let (base_displacement_bits, mut base_displacement_bytes) = match base_displacement {
             Some(displacement) => Self::encode_full_extension_displacement(
                 displacement,
-                matches!(base, FullExtensionBase::Pc),
+                matches!(base, FullExtensionBase::Pc).then_some(extension_offset),
                 "base displacement",
                 span,
                 ctx,
@@ -554,7 +574,7 @@ impl M68KFamilyHandler {
                     };
                     let (_, bytes) = Self::encode_full_extension_displacement(
                         displacement,
-                        false,
+                        None,
                         "outer displacement",
                         span,
                         ctx,
@@ -569,7 +589,7 @@ impl M68KFamilyHandler {
                     };
                     let (_, bytes) = Self::encode_full_extension_displacement(
                         displacement,
-                        false,
+                        None,
                         "outer displacement",
                         span,
                         ctx,

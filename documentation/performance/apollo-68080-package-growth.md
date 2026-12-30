@@ -300,6 +300,33 @@ on the 68020 guest. A separate bounded test compared 19,840 class results
 with both register orders and both indexed and linear searches, including
 truncated capsules and name collisions.
 
+### First corrected release on disk
+
+Using the same three embedded packages and updated game, release
+`b670d68956af7c0078fd411085094b3e6bda8213` produced these observations
+on Core 13062, ApolloOS 9.9.21b and EXP48.28. The disk timer brackets the
+assembler command. The first three times come from opForge itself.
+
+| Input | Assembly job | Prepare, s | Link, s | Finished, s | Disk timer, s | Full comparison job |
+|---|---|---:|---:|---:|---:|---|
+| Converted | `0000004e000001c7` | 17.94 | 26.32 | 48.70 | 48.82 | `0000004e000001da` |
+| Motorola | `0000004e000001f2` | 31.76 | 33.06 | 71.84 | 71.98 | `0000004f000001ba` |
+
+Both saved files matched the 147,704,096-byte Rust Hunk through EOF,
+including its 26 Hunks and 1,732 relocations. SHA-256 was
+`c4f90899b53cbe079c548702122aae9808bee081d028deab9d0b0a2f909e83d0`.
+A crash interrupted the first separate Motorola comparison after opForge
+exited. The replacement comparison used the original output after a
+fresh core check and separate readback of all 18 reference sections and
+341 disk paths. The interrupted comparison contributes no measurement.
+
+The corrected build took 0.36 s longer converted and 2.68 s longer
+Motorola than the older executable on this disk. Those observations
+use different source generations because the supported ISA changed.
+Against the first BS55 build with identical input, the corrected build
+saved 27.02 s converted and 26.92 s Motorola. Single pairs cannot establish
+a speed difference between the corrected build and the indexed build.
+
 ### Excluded game output
 
 Job `0000004c0000024a` with the scalar syntax trial exited successfully
@@ -490,3 +517,61 @@ qualify Apollo instructions or measure A6000 speed.
   bytes cold, 5,273,400 after the edit and 2,275,504 warm, returning to
   zero owned bytes each time. This uses the new source tree. A comparison
   of memory use requires a common workload.
+
+### Self-host checks after ordered lookup
+
+The same 8 MiB 68020 guest ran the first BS55 build and `b670d689` against
+one fixed 423-file tree from the first build. Production and memory builds
+matched each Hunk and the normalized object metadata for all 240 modules.
+Each phase ended with zero owned bytes. The table shows peak owned bytes
+from the instrumented builds.
+
+| Phase | Rebuilt | Reused | First BS55 | After lookup and tuple correction |
+|---|---:|---:|---:|---:|
+| Cold | 240 | 0 | 5,307,192 | 5,308,216 |
+| Edit progress message | 2 | 238 | 5,273,400 | 5,274,424 |
+| Warm | 0 | 240 | 2,275,504 | 2,275,504 |
+
+The progress records show 514 more requested bytes per frontend and 512
+more allocated after alignment. The largest observed increase in peak
+owned memory was 1,024 bytes. These measurements cover the full change
+from the first BS55 build. They exclude memory the operating system owns.
+
+A separate cold and warm run assembled the corrected source tree. Both
+Hunks matched the 519,664-byte standalone executable, SHA-256
+`35699ec62b8dbab5472777af90042be315b95ebded0b3cf517479b770bb395cd`.
+The corresponding [A6000 disk attempt](apollo-68080-readers.md#what-the-interruptions-establish)
+stopped during the cold phase. It supplies no self-build timing.
+
+### Three-target self-build on the A6000
+
+The game-test executable has the 68020, 68080 and 6502 packages embedded.
+A clean Rust build of the 426-file source tree reproduced all 1,476,900
+bytes. A6000 job `0000005000000049` used that same executable, a fresh
+private Development drawer, a 65,536-byte stack and the following two
+commands. The launcher checked every input first and moved the cold Hunk
+out of the way before the warm command.
+
+```text
+opforge --no-env --rebuild src
+opforge --no-env src
+```
+
+| Phase | Modules rebuilt | Reused | Finished, s | Disk timer, s |
+|---|---:|---:|---:|---:|
+| Cold | 240 | 0 | 286.56 | 286.68 |
+| Warm | 0 | 240 | 10.00 | 10.18 |
+
+Both outputs returned in full and matched the original executable, SHA-256
+`46fa56ce128d30563baa0c93d96fe5f34d29b3fa30d2e6c4e7e351fa725b1f2c`.
+This is one completed pair. The earlier attempt with this executable
+lost contact before a return marker. It is excluded.
+
+Job `000000500000007e` used the same executable and commands in a
+separate drawer with the fixed 414-file historical corpus. Cold assembly
+rebuilt all 240 modules in 283.28 s (283.42 s on the disk timer). Warm
+assembly reused all 240 modules in 9.64 s (9.78 s on the disk timer).
+Both 514,204-byte Hunks matched the fixed Rust reference, SHA-256
+`ebc13e3020429c807103184036a39c22d59001d765f3d5e91bbd2c8105e07417`.
+The two source trees produce different executables. Compare revisions
+on the same fixed input.

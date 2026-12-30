@@ -1,7 +1,10 @@
 # Apollo host scalar reader experiment
 
-Host optimization is paused. The [package size investigation](apollo-68080-package-growth.md)
-compares the two decoder revisions independently of the trial builds.
+The scalar reader trials below have ended. Subsequent host work uses
+the [compact package and ordered lookup](apollo-68080-package-growth.md)
+as its reference. The `OPFORGE_NATIVE_68080` switch remains a build-time
+choice independent of the assembly input. The shared preparation changes
+run on an ordinary 68020.
 
 ## Pinned baseline, 30 December 2026
 
@@ -654,6 +657,21 @@ timing. The trial did not run on the Motorola input.
 | Epoch 74 to 75 | The historical Motorola assembly had exited. The fifth readback job `0000004a000003d5` returned success, an 84-byte log and a 115-byte result. The host verified both before losing contact. The next epoch reported that same ID and fixture as abandoned with zero log bytes. No sixth job had been submitted. |
 | Epoch 75 to 76 | The indexed game completed. Readback job 17, `0000004b000002ba`, had been accepted. After the crash the daemon no longer knew that job and reported the verified job 16 as abandoned. Only that exact stale marker was released. All 18 sections passed in epoch 76. |
 | Epoch 76 to 77 | A read-only check of the assets and saved files finished in `0000004c0000029b`. The next identity request failed before staging. Epoch 77 retained that successful terminal job. The earlier [one-bit output difference](apollo-68080-package-growth.md#excluded-game-output) persisted. |
+| Epoch 77 to 78 | Cold self-build `0000004d000001ea` was interrupted during assembly. The last status showed 121.40 s elapsed. The guarded release preserved the wrapper log. A read-only recovery in `0000004e0000002e` found 7,837 bytes of assembler output with 79 assembled modules and the start of module 80, `opforge.assembler.symbols.imports`. There was no exit code, final Hunk or warm launch. Exclude both phases. |
+| Epoch 78 to 79 | Motorola assembly `0000004e000001f2` had returned zero. The separate comparison job `0000004e00000208` was running at 8.10 s. After the crash the daemon retained the previous successful assembly and twice reported the comparison as unknown. No marker needed release. After the reference and inputs were rechecked, job `0000004f000001ba` compared both saved Hunks through EOF. |
+| Epoch 79 to 80 | Cold self-build `0000004f000001d2` used the same three-target executable as the two verified games. The last running status showed 193.04 s elapsed. Recovery job `000000500000002e` found 3,045 bytes of assembler output with 34 assembled modules and the start of `opforge.assembler.values.values`. The exit marker, final Hunk and warm launch were absent. All 428 input files and the ownership marker matched after the crash. Exclude both phases. |
+
+Both recovered self-build logs agree through their last lines with the
+completed 68020 guest log after replacing elapsed times. This places both
+interruptions inside the assembler command. A log prefix recovered after
+a crash can omit buffered output. The last line does not identify a
+faulting operation or distinguish computation from file access.
+
+The last healthy host observations for the changes to epochs 78, 79 and
+80 were 23:00:25.987, 23:18:36.715 and 23:36:38.290 UTC. Those gaps
+were 18 minutes 11 seconds and 18 minutes 2 seconds. They bracket different
+operations, including a separate file comparison in the middle. They do
+not establish an exact reboot period.
 
 The pre-launch marker precedes the input/output handle check and
 `SystemTagList`. It cannot establish that the assembler gained control.

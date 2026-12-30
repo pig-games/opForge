@@ -167,7 +167,7 @@ fn native_68080_profile_selection_fs_uae() {
     assert_eq!(run.exit_code, Some(20));
 }
 
-fn profile_run(
+pub(super) fn profile_run(
     workspace: &Path,
     case: &OpforgeNativeCliParityCase<'_>,
     bootstrap: &[u8],

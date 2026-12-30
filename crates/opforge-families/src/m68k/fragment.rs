@@ -12,6 +12,7 @@ pub enum Rejection {
     Unsupported,
     Symbol,
     Layout,
+    Addend,
 }
 
 fn register(expr: &Expr, prefix: u8) -> bool {
@@ -65,7 +66,6 @@ fn fixed_effective_address(expr: &Expr) -> bool {
 
 #[derive(Clone, Copy)]
 pub struct ExternalOperand<'a> {
-    pub mnemonic: &'static str,
     pub name: &'a str,
     pub span: Span,
     pub addend: i32,
@@ -99,7 +99,7 @@ pub fn pc_reference(mnemonic: &str, operands: &[Expr]) -> Result<Option<PcRefere
         "LEA" | "LEA.L" if register(dst, b'A') => "LEA",
         _ => return Ok(None),
     };
-    let Some(operand) = external_expression(mnemonic, target)? else {
+    let Some(operand) = external_expression(target)? else {
         return Ok(None);
     };
     let tuple = Expr::Tuple(
@@ -119,37 +119,22 @@ pub fn is_pc_word_template(bytes: &[u8]) -> bool {
     matches!(bytes, [_, mode, 0, 0] if mode & 0x3f == 0x3a)
 }
 
-/// Select only forms with one absolute long extension. Resolve the MOVE
-/// and LEA spelling aliases here, before asking the package to encode them.
-pub fn external_operand<'a>(
-    mnemonic: &str,
-    operands: &'a [Expr],
-) -> Result<Option<ExternalOperand<'a>>, Span> {
-    let [src, dst] = operands else {
-        return Ok(None);
-    };
-    let (mnemonic, value) = match mnemonic.to_ascii_uppercase().as_str() {
-        "MOVE.L" if register(dst, b'D') => ("MOVE.L", source_value(src)),
-        "MOVE.L" if register(src, b'D') => ("MOVE.L", dst),
-        "MOVEA.L" | "MOVE.L" if register(dst, b'A') => ("MOVEA.L", source_value(src)),
-        "LEA" | "LEA.L" if register(dst, b'A') => ("LEA", src),
-        _ => return Ok(None),
-    };
-    external_expression(mnemonic, value)
-}
-
-fn source_value(src: &Expr) -> &Expr {
-    match src {
-        Expr::Immediate(value, _) => value,
-        _ => src,
+/// Normalize spelling aliases without selecting encodings.
+pub fn absolute_mnemonic<'a>(mnemonic: &'a str, operands: &[Expr]) -> &'a str {
+    match operands {
+        [_, dst] if register(dst, b'A') && mnemonic.eq_ignore_ascii_case("move.l") => "MOVEA.L",
+        [_, dst] if register(dst, b'A') && mnemonic.eq_ignore_ascii_case("lea.l") => "LEA",
+        _ => mnemonic,
     }
 }
 
+/// Absolute long extensions follow the opcode and occupy whole words.
+pub fn is_extension_aligned(offset: u32, length: usize) -> bool {
+    offset >= 2 && offset.is_multiple_of(2) && length.is_multiple_of(2)
+}
+
 /// Accept one literal addend, including GCC's constant-first spelling.
-fn external_expression<'a>(
-    mnemonic: &'static str,
-    value: &'a Expr,
-) -> Result<Option<ExternalOperand<'a>>, Span> {
+fn external_expression(value: &Expr) -> Result<Option<ExternalOperand<'_>>, Span> {
     let (symbol, offset) = if let Expr::Binary {
         op, left, right, ..
     } = value
@@ -193,17 +178,24 @@ fn external_expression<'a>(
         _ => return Ok(None),
     };
     Ok(Some(ExternalOperand {
-        mnemonic,
         name,
         span: *span,
         addend,
     }))
 }
 
-/// Check fixed-fragment safety before package selection. The caller must
-/// still reject any fixup or unrepresented relocation from the encoder.
-pub fn validate(mnemonic: &str, operands: &[Expr]) -> Result<(), (Rejection, Option<Span>)> {
-    for expr in operands {
+/// Admit at most one bare or immediate symbol. All other operands must be
+/// independent of layout, even if the package emits no fixup for them.
+/// The encoder must still prove the symbolic field and its exact location.
+pub fn analyze<'a>(
+    mnemonic: &str,
+    operands: &'a [Expr],
+    allow_absolute: bool,
+) -> Result<Option<ExternalOperand<'a>>, (Rejection, Option<Span>)> {
+    let kind = parse_mnemonic(mnemonic).map(|m| m.kind);
+    let quick = matches!(kind, Some(Kind::Moveq | Kind::Addq | Kind::Subq));
+    let mut external = None;
+    for (index, expr) in operands.iter().enumerate() {
         if expression_contains(expr, |e| {
             matches!(e, Expr::Dollar(_))
                 || matches!(e, Expr::Register(n, _) | Expr::Identifier(n, _) if n.eq_ignore_ascii_case("pc"))
@@ -214,13 +206,26 @@ pub fn validate(mnemonic: &str, operands: &[Expr]) -> Result<(), (Rejection, Opt
             expr,
             |e| matches!(e, Expr::Identifier(n, _) if !super::is_register(n)),
         ) {
-            return Err((Rejection::Symbol, Some(expr_span(expr))));
+            let unresolved = (Rejection::Symbol, Some(expr_span(expr)));
+            if !allow_absolute || external.is_some() || (quick && index == 0) {
+                return Err(unresolved);
+            }
+            // Some direct-address selectors project just the expression.
+            // Never let an immediate destination become a memory write.
+            let value = match expr {
+                Expr::Immediate(value, _) if index == 0 && operands.len() == 2 => value.as_ref(),
+                Expr::Immediate(..) => return Err(unresolved),
+                _ => expr,
+            };
+            let operand = external_expression(value)
+                .map_err(|at| (Rejection::Addend, Some(at)))?
+                .ok_or(unresolved)?;
+            external = Some((index, operand));
         }
     }
     // Branches implicitly use the PC even without a PC operand or a symbol.
     // Consult family metadata only for policy. The package can also declare
     // instructions outside the baseline mnemonic table.
-    let kind = parse_mnemonic(mnemonic).map(|m| m.kind);
     if matches!(
         kind,
         Some(Kind::Bra | Kind::Bsr | Kind::Bcc(_) | Kind::Dbcc(_))
@@ -231,10 +236,18 @@ pub fn validate(mnemonic: &str, operands: &[Expr]) -> Result<(), (Rejection, Opt
         return Err((Rejection::Layout, None));
     }
     // Generic immediate forms can be shortened by the host assembler.
-    let quick = matches!(kind, Some(Kind::Moveq | Kind::Addq | Kind::Subq));
     for (index, operand) in operands.iter().enumerate() {
+        if external.is_some_and(|(target, _)| target == index) {
+            continue;
+        }
         let fixed = if quick && index == 0 {
             matches!(operand, Expr::Immediate(value, _) if signed_literal(value).is_some())
+        } else if kind == Some(Kind::Movem) && external.is_some() {
+            // A register range contributes a fixed mask, never an address.
+            let general = |e: &Expr| register(e, b'D') || register(e, b'A');
+            general(operand)
+                || matches!(operand, Expr::Binary { op: BinaryOp::Subtract, left, right, .. }
+                    if general(left) && general(right))
         } else {
             fixed_effective_address(operand)
         };
@@ -242,5 +255,5 @@ pub fn validate(mnemonic: &str, operands: &[Expr]) -> Result<(), (Rejection, Opt
             return Err((Rejection::Unsupported, Some(expr_span(operand))));
         }
     }
-    Ok(())
+    Ok(external.map(|(_, operand)| operand))
 }

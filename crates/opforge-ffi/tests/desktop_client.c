@@ -42,24 +42,35 @@ static int check_rejected(const char *text, size_t len, uint32_t state) {
     return ok;
 }
 
-static int check_fixup(const char *source, uint16_t opcode, uint32_t addend) {
+static int check_absolute(const char *source, const void *expected, size_t size,
+                          uint32_t offset, uint32_t addend) {
+    opforge_asm_report *(*encode[])(const char *, size_t) = {
+        opforge_asm_encode_68080_fragment,
+        opforge_asm_encode_68080_relaxable_fragment
+    };
     char text[257];
     size_t len = strlen(source);
     if (len >= sizeof text) return 0;
-    memcpy(text, source, len);
-    opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, len);
-    opforge_fragment_view view = opforge_asm_report_fragment(r);
-    opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
-    int ok;
-    memset(text, 0, sizeof text);
-    ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
-        && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == 6
-        && view.data && view.data[0] == opcode >> 8 && view.data[1] == (opcode & 0xff)
-        && !memcmp(view.data + 2, "\0\0\0\0", 4)
-        && field.kind == OPFORGE_FIXUP_ABS32_BE && field.offset == 2 && field.addend == addend
-        && field.symbol && !strcmp(field.symbol, "_External");
-    opforge_asm_report_free(r);
-    return ok;
+    for (size_t i = 0; i < sizeof encode / sizeof encode[0]; ++i) {
+        memcpy(text, source, len);
+        opforge_asm_report *r = encode[i](text, len);
+        memset(text, 0, sizeof text);
+        opforge_fragment_view view = opforge_asm_report_fragment(r);
+        opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
+        int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
+            && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == size
+            && view.data && !memcmp(view.data, expected, size)
+            && field.kind == OPFORGE_FIXUP_ABS32_BE && field.offset == offset
+            && field.addend == addend && field.symbol && !strcmp(field.symbol, "_External");
+        opforge_asm_report_free(r);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+static int check_fixup(const char *source, uint16_t opcode, uint32_t addend) {
+    const uint8_t bytes[6] = {(uint8_t)(opcode >> 8), (uint8_t)opcode, 0, 0, 0, 0};
+    return check_absolute(source, bytes, sizeof bytes, 2, addend);
 }
 
 static int check_pc_fragment(void) {
@@ -82,15 +93,29 @@ static int check_pc_fragment(void) {
     return ok;
 }
 
-static int check_symbolic_fragment(void) {
-    const char invalid[] = "move.l #_External+2147483648,d0";
-    opforge_asm_report *r = opforge_asm_encode_68080_fragment(invalid, sizeof invalid - 1);
+static int check_invalid_absolute(const char *invalid) {
+    opforge_asm_report *r = opforge_asm_encode_68080_fragment(invalid, strlen(invalid));
     opforge_fragment_view view = opforge_asm_report_fragment(r);
     opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
     int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
         && !view.data && !view.len && !field.symbol && field.kind == OPFORGE_FIXUP_NONE;
     opforge_asm_report_free(r);
-    return ok && check_pc_fragment()
+    return ok;
+}
+
+static int check_symbolic_fragment(void) {
+    return check_pc_fragment()
+        && check_invalid_absolute("move.l #_External+2147483648,d0")
+        && check_invalid_absolute("move.l #_External,_Other")
+        && check_invalid_absolute("move.l _External,_External")
+        && check_invalid_absolute("move.w #_External,d1")
+        && check_invalid_absolute("move.l (a0),#_External")
+        && check_invalid_absolute("move.l 4(pc),_External")
+        && check_absolute("movem.l d0-d3,_External+8", "\x48\xf9\0\x0f\0\0\0\0", 8, 4, 8)
+        && check_absolute("move.l 4(a0),_External-4", "\x23\xe8\0\x04\0\0\0\0", 8, 4, 0xfffffffcU)
+        && check_absolute("move.l -8+_External,12(a1)", "\x23\x79\0\0\0\0\0\x0c", 8, 2, 0xfffffff8U)
+        && check_fixup("add.l _External,d0", 0xd0b9, 0)
+        && check_fixup("jsr _External", 0x4eb9, 0)
         && check_fixup("move.l #_External,d0", 0x203c, 0)
         && check_fixup("move.l #_External+4,d0", 0x203c, 4)
         && check_fixup("move.l #4+_External,d0", 0x203c, 4)

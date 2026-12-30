@@ -86,12 +86,21 @@ Both are complete without a relocation. When using GCC inline assembly,
 declare any updated pointer as a read/write address register (`"+a"`) and
 describe memory and condition-code effects.
 
-Use `move.l 4+_Table,d0`
-to read the second longword, `move.l d0,8+_Table` to write the third,
+Use `move.l 4+_Table,d0` to read the second longword,
+`move.l d0,8+_Table` to write the third,
 and `lea 4+_Table,a0` or `movea.l #4+_Table,a0` to obtain the second
 element's address. Call the [symbolic fragment API](libopforge-c-api.md#symbolic-absolute-operands)
 and record the absolute 32-bit fixup and its signed addend in the host
 assembler. Leave the placeholder zero until the host applies the fixup.
+
+Use the returned byte offset for each instruction. In
+`movem.l d0-d3,4+_Table`, the register mask occupies bytes 2–3 and the
+address occupies bytes 4–7. In `move.l 4+_Table,12(a1)`, the address
+occupies bytes 2–5 and the displacement occupies bytes 6–7. Copy the full
+instruction and patch only the four address bytes. In GCC inline assembly,
+use `%c` with an `"i"` address constant to retain a symbolic memory address
+when optimizing. Declare the memory read or write separately with `"m"`
+or `"=m"` so GCC can track the effect.
 
 For `lea _Table+4(pc),a0`, use the [PC-relative template API](libopforge-c-api.md#pc-relative-templates)
 and defer the displacement until section layout is known. A host without

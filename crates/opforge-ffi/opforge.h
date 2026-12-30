@@ -340,10 +340,12 @@ typedef struct opforge_fragment_view {
 
 /* Opt in to one symbolic ABS32 operand X, where X is name, name+N,
  * name-N, N+name or -N+name with a single literal and signed 32-bit
- * byte offset. Supported forms are MOVE.L #X,Dn, MOVE.L X,Dn,
- * MOVE.L Dn,X, MOVEA.L #X,An, MOVEA.L X,An and LEA X,An.
- * MOVE.L to An and LEA.L are aliases. X always uses a full 32-bit
- * field, even for a nearby local symbol. Same input and ownership rules
+ * byte offset. Use X as a memory address or #X as a long immediate
+ * source. Other operands must be fixed, including a register or register
+ * range for MOVEM. The package must emit exactly one absolute 32-bit
+ * field, even for a nearby local symbol. Examples include ADD.L X,Dn,
+ * MOVEM.L D0-D3,X and MOVE.L X,4(A0). MOVE.L to An and LEA.L are
+ * aliases for MOVEA.L and LEA. Same input and ownership rules
  * as opforge_asm_encode_68080_instruction, which still rejects symbols.
  * On success inspect the fragment state before using its bytes. */
 opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t len);
@@ -370,7 +372,9 @@ typedef struct opforge_fragment_fixup_view {
 
 /* RELOCATABLE has exactly one field. For ABS32_BE replace four zero bytes at
  * the instruction-relative byte offset with the absolute symbol address
- * plus addend modulo 2^32, big endian, with no PC adjustment.
+ * plus addend modulo 2^32, big endian, with no PC adjustment. Use offset
+ * and len from the report. Other extension words may precede or follow
+ * this field. Preserve every byte outside [offset, offset + 4).
  * For PC16_BE the two zero bytes at offset 2 represent a signed big-endian
  * displacement from the address of that word (instruction start + 2).
  * Compute symbol + signed addend - PC after layout. If outside [-32768,

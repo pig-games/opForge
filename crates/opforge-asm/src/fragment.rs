@@ -3,8 +3,9 @@
 
 use super::*;
 use families::m68k::fragment::{
-    external_operand, is_pc_word_template, pc_reference, validate, Rejection,
+    absolute_mnemonic, analyze, is_extension_aligned, is_pc_word_template, pc_reference, Rejection,
 };
+use vm::fixup_vm::{PortableOutputFixup, PortableOutputFixupKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FragmentRequirement {
@@ -52,8 +53,8 @@ pub enum FragmentFixup {
     },
 }
 
-/// Like encode_68080_instruction, but allow one symbolic absolute long
-/// operand in MOVE.L, MOVEA.L or LEA.
+/// Like encode_68080_instruction, but allow one symbolic operand with a
+/// package-proven absolute long field at an instruction-relative offset.
 /// A host must apply or record the returned fixup before using the bytes.
 pub fn encode_68080_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
     encode_fragment(source, Mode::Absolute)
@@ -178,16 +179,31 @@ fn encode(
         error(
             Need::None,
             "expected a signed 32-bit relocation addend",
-            Some(span),
+            span,
         )
     };
     let pc = if mode == Mode::Relaxable {
-        pc_reference(mnemonic, &stmt.operands).map_err(bad_addend)?
+        pc_reference(mnemonic, &stmt.operands).map_err(|at| bad_addend(Some(at)))?
     } else {
         None
     };
-    let external = if mode != Mode::Fixed && pc.is_none() {
-        external_operand(mnemonic, &stmt.operands).map_err(bad_addend)?
+    let external = if pc.is_none() {
+        analyze(mnemonic, &stmt.operands, mode != Mode::Fixed).map_err(|(reason, span)| {
+            match reason {
+                Rejection::Symbol => error(
+                    Need::UnresolvedSymbol,
+                    "unresolved symbol in instruction fragment",
+                    span,
+                ),
+                Rejection::Layout => {
+                    error(Need::Layout, "instruction requires section layout", span)
+                }
+                Rejection::Addend => bad_addend(span),
+                Rejection::Unsupported => {
+                    error(Need::None, "unsupported instruction or operand form", span)
+                }
+            }
+        })?
     } else {
         None
     };
@@ -204,21 +220,8 @@ fn encode(
                     Some(operand.span),
                 )
             })?;
-        operand.mnemonic
+        absolute_mnemonic(mnemonic, &stmt.operands)
     } else {
-        validate(mnemonic, &stmt.operands).map_err(|(reason, span)| match reason {
-            Rejection::Symbol => error(
-                Need::UnresolvedSymbol,
-                "unresolved symbol in instruction fragment",
-                span,
-            ),
-            Rejection::Layout => error(Need::Layout, "instruction requires section layout", span),
-            Rejection::Unsupported => error(
-                Need::None,
-                "unsupported fixed instruction or operand form",
-                span,
-            ),
-        })?;
         mnemonic
     };
     let model = line
@@ -269,27 +272,107 @@ fn encode(
     }
     let fixup = match (external, effects.output_fixups.as_slice()) {
         (None, []) => None,
-        (Some(operand), [field])
-            if field.kind == vm::fixup_vm::PortableOutputFixupKind::Absolute
-                && field.width == 4
-                && field.endian == EncodingEndian::Big
-                && field.offset == 2
-                && field.encoded_addend == operand.addend as u32
-                && vm::output_model::external_relocation_symbol(&field.target)
-                    == Some(operand.name)
-                && bytes.get(field.offset as usize..)
-                    == Some(&field.encoded_addend.to_be_bytes()) =>
-        {
-            // The VM writes the addend in-place. The fragment contract carries
-            // it separately so the host applies it exactly once.
-            bytes[field.offset as usize..].fill(0);
-            Some(FragmentFixup::Absolute32Be {
-                offset: field.offset,
-                symbol: operand.name.to_owned(),
-                addend: field.encoded_addend,
-            })
-        }
+        (Some(operand), [field]) if is_extension_aligned(field.offset, bytes.len()) => Some(
+            absolute32_be(&mut bytes, field, operand.name, operand.addend)
+                .ok_or_else(unsupported)?,
+        ),
         _ => return Err(unsupported()),
     };
     Ok(InstructionFragment { bytes, fixup })
+}
+
+/// Verify provenance and bounds before converting an in-place VM addend
+/// into a separate host addend. Preserve all bytes outside the field.
+fn absolute32_be(
+    bytes: &mut [u8],
+    field: &PortableOutputFixup,
+    symbol: &str,
+    addend: i32,
+) -> Option<FragmentFixup> {
+    if field.kind != PortableOutputFixupKind::Absolute
+        || field.width != 4
+        || field.endian != EncodingEndian::Big
+        || field.encoded_addend != addend as u32
+        || vm::output_model::external_relocation_symbol(&field.target) != Some(symbol)
+    {
+        return None;
+    }
+    let start = usize::try_from(field.offset).ok()?;
+    let slot = bytes.get_mut(start..start.checked_add(4)?)?;
+    if slot != addend.to_be_bytes() {
+        return None;
+    }
+    slot.fill(0);
+    Some(FragmentFixup::Absolute32Be {
+        offset: field.offset,
+        symbol: symbol.to_owned(),
+        addend: field.encoded_addend,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absolute_field_verification_is_bounded_and_preserves_surrounding_data() {
+        let field = PortableOutputFixup {
+            offset: 6,
+            width: 4,
+            kind: PortableOutputFixupKind::Absolute,
+            endian: EncodingEndian::Big,
+            target: vm::output_model::external_relocation_base("Data"),
+            encoded_addend: (-4_i32) as u32,
+        };
+        let input = [1, 2, 3, 4, 5, 6, 0xff, 0xff, 0xff, 0xfc, 7, 8];
+        let mut bytes = input;
+        assert_eq!(
+            absolute32_be(&mut bytes, &field, "Data", -4),
+            Some(FragmentFixup::Absolute32Be {
+                offset: 6,
+                symbol: "Data".into(),
+                addend: 0xffff_fffc,
+            })
+        );
+        assert_eq!(bytes, [1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 7, 8]);
+
+        for invalid in [
+            PortableOutputFixup {
+                width: 2,
+                ..field.clone()
+            },
+            PortableOutputFixup {
+                endian: EncodingEndian::Little,
+                ..field.clone()
+            },
+            PortableOutputFixup {
+                target: "Data".into(),
+                ..field.clone()
+            },
+            PortableOutputFixup {
+                target: vm::output_model::external_relocation_base("data"),
+                ..field.clone()
+            },
+            PortableOutputFixup {
+                encoded_addend: 4,
+                ..field.clone()
+            },
+            PortableOutputFixup {
+                offset: 4,
+                ..field.clone()
+            },
+            PortableOutputFixup {
+                offset: 10,
+                ..field.clone()
+            },
+            PortableOutputFixup {
+                offset: u32::MAX,
+                ..field
+            },
+        ] {
+            let mut bytes = input;
+            assert_eq!(absolute32_be(&mut bytes, &invalid, "Data", -4), None);
+            assert_eq!(bytes, input);
+        }
+    }
 }

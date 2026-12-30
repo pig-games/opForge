@@ -106,20 +106,24 @@ these contracts.
 
 Use `libopforge::asm::encode_68080_fragment` or
 `opforge_asm_encode_68080_fragment` when the host can record a fixup.
-These accept the self-contained forms above and the following instructions.
-Here `X` denotes a symbolic address. Use D0–D7 or A0–A7 as indicated.
+These accept the self-contained forms above and one symbolic operand
+when the package supplies a single absolute 32-bit field. Write `X` for
+a memory address or `#X` for a long immediate source. The other operands
+must be fixed. For `movem`, a single register or one register range can
+supply the mask. The package checks each combination.
 
-| Instruction | Effect |
-|---|---|
-| `move.l #X,Dn` | Load the address into a data register |
-| `move.l X,Dn` | Read a longword at X |
-| `move.l Dn,X` | Write a longword at X |
-| `movea.l #X,An` or `lea X,An` | Load the address into an address register |
-| `movea.l X,An` | Read a longword at X into an address register |
+| Example | ABS32 byte offset | Instruction size |
+|---|---:|---:|
+| `move.l #X,d0`, `move.l X,d0`, `move.l d0,X` | 2 | 6 |
+| `movea.l #X,a1`, `movea.l X,a1`, `lea X,a1` | 2 | 6 |
+| `move.b d2,X`, `move.w X,d0`, `add.l X,d0`, `cmp.l X,d1` | 2 | 6 |
+| `pea X`, `jsr X`, `jmp X` | 2 | 6 |
+| `move.l X,12(a1)`, `move.l #X,-16(a0)` | 2 | 8 |
+| `move.l 4(a0),X`, `movem.l d0-d3,X`, `cas.l d0,d1,X` | 4 | 8 |
 
 `move.l` with an address register destination and `lea.l` are aliases
-for the corresponding forms above. Each instruction occupies six bytes
-with a single ABS32 field at offset 2, even for a nearby local symbol.
+for the corresponding forms above. The field stays four bytes wide even
+when transferring a byte or word, or referencing a nearby local symbol.
 The host owns symbol resolution and relocation. To compare with ordinary
 Apollo GAS, force absolute-long memory reads with a `.l` operand suffix
 in the GAS reference to prevent PC-relative shortening.
@@ -129,8 +133,9 @@ Use a single case-sensitive ASCII symbol matching
 is allowed as `name+N`, `name-N`, `N+name` or `-N+name`. The resulting
 addend must fit in the signed 32-bit range (−2147483648 to 2147483647).
 For example, Apollo GCC emits `#4+_Table` for `&Table[1]` when each
-element is four bytes. Symbol differences, chained arithmetic, PC-relative
-operands and branches remain unsupported.
+element is four bytes. The absolute API rejects symbol differences,
+chained arithmetic, narrow symbolic immediates, PC-relative operands,
+branches and multiple references, even two references to the same name.
 The original `encode_68080_instruction` functions still reject symbols.
 
 The Rust result is an `InstructionFragment` with unpadded `bytes` and an
@@ -141,20 +146,24 @@ the report. The host must keep both the bytes and the symbol if it defers
 relocation. The following check illustrates the field for one instruction.
 
 ```c
-const char text[] = "move.l #4+_Table,d0";
+const char text[] = "movem.l d0-d3,4+_Table";
 opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, sizeof text - 1);
 opforge_fragment_view v = opforge_asm_report_fragment(r);
 opforge_fragment_fixup_view f = opforge_asm_report_fragment_fixup(r);
 int ok = opforge_asm_report_status(r) == OPFORGE_STATUS_OK
-      && v.state == OPFORGE_FRAGMENT_RELOCATABLE && v.len == 6
-      && f.kind == OPFORGE_FIXUP_ABS32_BE && f.offset == 2 && f.addend == 4
+      && v.state == OPFORGE_FRAGMENT_RELOCATABLE && v.len == 8
+      && v.data && !memcmp(v.data, "\x48\xf9\0\x0f\0\0\0\0", 8)
+      && f.kind == OPFORGE_FIXUP_ABS32_BE && f.offset == 4 && f.addend == 4
       && f.symbol && strcmp(f.symbol, "_Table") == 0;
 opforge_asm_report_free(r);
 return ok ? 0 : 1;
 ```
 
-The example returns `20 3c 00 00 00 00`. The fixup's `offset` locates the
-four zero bytes relative to the instruction start. Its `addend` holds
+Here the register mask `00 0F` precedes the field. In contrast,
+`move.l 4+_Table,12(a1)` returns `23 79 00 00 00 00 00 0C` with the
+displacement after the field. Always use `offset` relative to the
+instruction start. Check `len >= 4` and `offset <= len - 4` before
+accessing the four zero bytes. Preserve all other bytes. The `addend` holds
 the two's-complement bits of the byte offset from the symbol (`0xfffffffc`
 for −4). The VM must supply exactly one matching field or the call fails
 without bytes. Pass the addend once to the host relocation mechanism.
@@ -270,6 +279,17 @@ All four runs exited with code 0 and wrote `55 66 77 88 EE 22 CC 44`.
 See “Fixed addressing results” in `gas/README.opforge` for the AmigaCtl
 job IDs.
 
+### Absolute field verification
+
+On 2026-12-29 the Apollo GCC probes `absolute.c` and `absolute-main.c`
+matched stock GAS debug objects and executables at `-O0` and `-O2`.
+They exercised an address on either side of a displacement, a register
+mask before an address, and an absolute memory read in `add.l`. The
+68080 probe object ran with a 68040 caller and link in FS-UAE and a
+68080 caller and link on the physical A6000. All four runs exited with
+code 0 and wrote `11 22 33 44 55 66 77 88 66 88 AA CC`. See “Absolute
+field results” in the companion `gas/README.opforge` for AmigaCtl job IDs.
+
 ## Feature-parity checklist
 
 The baseline is the public [Rust facade](../crates/opforge-lib/src/lib.rs)
@@ -280,7 +300,7 @@ while Rust retains ownership of assembler semantics.
 
 | Host operation | Baseline C | Desktop C v1 |
 |---|---|---|
-| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including fixed register and memory forms, ABS32 and opt-in PC-relative templates for MOVE.L, MOVEA.L or LEA |
+| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including fixed forms, one package-proven ABS32 field at a variable offset and opt-in PC-relative templates for MOVE.L, MOVEA.L or LEA |
 | One-shot assembly, checks, reusable sessions | Full | Full, one grouped request |
 | CPU, package path, VM/Rust/lockstep, iteration and macro limits, debug and tabs | Full | Full |
 | Defines, include/module roots, output base | Full | Full |

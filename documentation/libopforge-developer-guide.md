@@ -336,11 +336,20 @@ processor lockstep report has its own free function.
 For a host assembler that owns section layout, use the
 [single-instruction API](libopforge-c-api.md#single-68080-instructions).
 The [68k family](../crates/opforge-families/src/m68k/fragment.rs) recognizes
-fixed effective addresses and implicit PC dependencies. The package validates
-and encodes the instruction. The [fragment facade](../crates/opforge-asm/src/fragment.rs)
-checks the resulting fixups before the C adapter publishes any bytes.
-Keep target-specific addressing rules in the family. A new fixed form
-covered by those rules needs no new C entry point or GAS dispatch case.
+fixed operands, one symbolic address or immediate source, and implicit PC
+dependencies. The package validates and encodes the instruction. The
+[fragment facade](../crates/opforge-asm/src/fragment.rs) binds a symbol
+as an external and verifies the VM's relocation evidence. For an absolute
+reference it requires one matching field, checks the offset, width, byte
+order, external name and encoded addend, then zeroes just that field.
+Any unrepresented relocation vetoes emission.
+
+Keep addressing rules and extension alignment in the family. The host
+uses the instruction-relative offset and signed addend to record the
+relocation. It owns layout, symbol resolution, relaxation and object
+records. A new package form covered by these rules needs no new C entry
+point or GAS dispatch case. The [fragment tests](../crates/opforge-lib/tests/instruction_fragment.rs)
+compare patched bytes with a fully resolved standalone assembly.
 
 Keep the header and Rust definitions synchronized. Run `cargo test -p ffi --locked`
 after changes. The ABI test checks C sizes, alignment, field offsets, signatures

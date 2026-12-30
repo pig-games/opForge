@@ -216,6 +216,22 @@ fn symbolic_memory_and_address_registers_have_one_absolute_long_field() {
         ("lea _Table,a5", [0x4b, 0xf9], 0),
         ("lea.l _Table,a6", [0x4d, 0xf9], 0),
         ("lea 4+_Table,a0", [0x41, 0xf9], 4),
+        ("move.b d2,_Table", [0x13, 0xc2], 0),
+        ("move.w _Table,d0", [0x30, 0x39], 0),
+        ("movea.w _Table,a0", [0x30, 0x79], 0),
+        ("move.l _Table,(a0)", [0x20, 0xb9], 0),
+        ("move.l #_Table,(a0)", [0x20, 0xbc], 0),
+        ("add.l _Table,d0", [0xd0, 0xb9], 0),
+        ("add.l d1,_Table", [0xd3, 0xb9], 0),
+        ("and.w _Table,d1", [0xc2, 0x79], 0),
+        ("eor.b d0,_Table", [0xb1, 0x39], 0),
+        ("addq.l #2,_Table", [0x54, 0xb9], 0),
+        ("cmpa.l #_Table,a1", [0xb3, 0xfc], 0),
+        ("cmp.l _Table,d1", [0xb2, 0xb9], 0),
+        ("clr.l _Table", [0x42, 0xb9], 0),
+        ("pea _Table", [0x48, 0x79], 0),
+        ("jmp _Table", [0x4e, 0xf9], 0),
+        ("jsr _Table-4", [0x4e, 0xb9], 0xffff_fffc),
     ] {
         let fragment = encode_68080_fragment(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
         assert_eq!(
@@ -238,6 +254,99 @@ fn symbolic_memory_and_address_registers_have_one_absolute_long_field() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn absolute_fields_preserve_extension_words_before_and_after_the_field() {
+    for (source, words, offset, addend) in [
+        ("move.l 4(a0),MiXeD-4", [0x23e8_u16, 4, 0, 0], 4, -4),
+        ("move.l -8+MiXeD,12(a1)", [0x2379, 0, 0, 12], 2, -8),
+        ("move.l #MiXeD+8,-16(a0)", [0x217c, 0, 0, 0xfff0], 2, 8),
+        ("movem.l d0-d3,MiXeD+8", [0x48f9, 0x000f, 0, 0], 4, 8),
+        ("movem.w MiXeD-4,a1-a3", [0x4cb9, 0x0e00, 0, 0], 4, -4),
+        ("cas.l d0,d1,MiXeD", [0x0ef9, 0x0040, 0, 0], 4, 0),
+        ("cmp2.l MiXeD,d1", [0x04f9, 0x1000, 0, 0], 4, 0),
+        ("moves.l d2,MiXeD", [0x0eb9, 0x2800, 0, 0], 4, 0),
+        (
+            "movem.l d0-d3,MiXeD-2147483648",
+            [0x48f9, 0xf, 0, 0],
+            4,
+            i32::MIN,
+        ),
+        (
+            "move.l MiXeD+2147483647,12(a1)",
+            [0x2379, 0, 0, 12],
+            2,
+            i32::MAX,
+        ),
+    ] {
+        let expected = words
+            .into_iter()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<_>>();
+        assert!(encode_68080_instruction(source).is_err(), "{source}");
+        for encode in [encode_68080_fragment, encode_68080_relaxable_fragment] {
+            let fragment = encode(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+            assert_eq!(fragment.bytes, expected, "{source}");
+            assert_eq!(
+                fragment.fixup,
+                Some(FragmentFixup::Absolute32Be {
+                    offset,
+                    symbol: "MiXeD".into(),
+                    addend: addend as u32
+                }),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn applying_the_absolute_fixups_matches_a_resolved_standalone_assembly() {
+    use libopforge::asm::{Assembler, BinOutputSpec};
+    use libopforge::io::{MemoryOutputSink, MemorySourceProvider};
+    use std::path::Path;
+
+    let mut source = String::from(".module main\n.cpu 68080\nTable = $123456\n");
+    let mut resolved = Vec::new();
+    for line in [
+        "move.l 4(a0),Table+8",
+        "move.l Table-4,-12(a1)",
+        "movem.l d0-d3,Table",
+        "cmp.l Table,d1",
+        "jsr Table+4",
+    ] {
+        source.push_str(&format!(" {line}\n"));
+        let mut fragment = encode_68080_fragment(line).unwrap();
+        let Some(FragmentFixup::Absolute32Be {
+            offset,
+            symbol,
+            addend,
+        }) = fragment.fixup
+        else {
+            panic!("expected an absolute fixup for {line}");
+        };
+        assert_eq!(symbol, "Table");
+        let at = offset as usize;
+        fragment.bytes[at..at + 4]
+            .copy_from_slice(&0x123456_u32.wrapping_add(addend).to_be_bytes());
+        resolved.extend(fragment.bytes);
+    }
+    source.push_str(".endmodule\n");
+    let input = MemorySourceProvider::new().with_file("/virtual/main.asm", source);
+    let output = MemoryOutputSink::new();
+    let report = Assembler::builder(Path::new("/virtual/main.asm"))
+        .source_provider(&input)
+        .output_sink(&output)
+        .default_outputs(false)
+        .bin_specs(&[BinOutputSpec {
+            name: Some("/virtual/actual.bin".into()),
+            range: None,
+        }])
+        .assemble()
+        .unwrap();
+    assert_eq!(report.error_count(), 0, "{:?}", report.diagnostics());
+    assert_eq!(output.bytes("/virtual/actual.bin").unwrap(), resolved);
 }
 
 #[test]
@@ -319,25 +428,49 @@ fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
         "move.l #foo,foo",
         "move.w #foo,d0",
         "move.l #d1,d0",
-        "move.w foo,d0",
         "move.l foo,bar",
-        "move.l foo,(a0)",
+        "move.l foo,foo",
+        "move.l #foo+4,bar-4",
+        "move.l foo,foo(a1)",
+        "move.l foo,4(pc)",
+        "move.l 4(pc),foo",
+        "move.l ($,a0),foo",
+        "move.l 32768(a0),foo",
+        "move.l foo,-32769(a1)",
+        "move.l 1+2(a0),foo",
+        "move.l foo,4(a0,d0)",
+        "move.l #0,foo",
+        "move.l (a0)+,#foo",
+        "movem.l d0-d2,#foo",
+        "movem.l d2-d0,foo",
+        "movem.l d0-bar,foo",
+        "addq.l #1,#foo",
+        "addq.l #foo,bar",
+        "addq.l #9,foo",
+        "cas.l d0,bar,foo",
+        "pea #foo",
+        "jmp foo.w",
+        "jsr foo+4+1",
+        "dbne d1,foo",
+        "fbne.w foo",
         "move.l d0,#foo",
         "move.l d0,foo+bar",
         "move.l d0,4-foo",
         "move.l 1234,d0",
         "movea.l foo,d0",
-        "movea.w foo,a0",
+        "movea.w #foo,a0",
         "lea #foo,a0",
         "lea foo,d0",
-        "lea foo(pc),a0",
+        "lea foo(pc),a0,a1",
         "lea 42,a0",
         "move.l #0,d0",
-        "move.l #foo,(a0)",
+        "move.w #foo,(a0)",
         "bra foo",
         "move.l #$,d0",
         "add.l #foo,d0",
     ] {
-        assert!(encode_68080_fragment(source).is_err(), "{source}");
+        for encode in [encode_68080_fragment, encode_68080_relaxable_fragment] {
+            assert!(encode(source).is_err(), "{source}");
+        }
     }
 }

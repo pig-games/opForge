@@ -59,8 +59,11 @@ Diagnostic	.long ?  ; template in high word, packed source offset+1 in low word
 KnownMnemonic	.word ?
 Owners	.long ?
 Resume	.word ?
+SyntaxStart	.long ?
+SyntaxEnd	.long ?
+SyntaxStatus	.long ?
 	.endstruct
-WORK_BYTES = Work.Resume+2
+WORK_BYTES = Work.SyntaxStatus+4
 	.section code, kind=code
 	.pub
 
@@ -165,6 +168,7 @@ lineWithIndex	.block
 	suba.w #WORK_BYTES, sp
 	movea.l sp, a6
 	move.l d1, Work.Owners(a6)
+	clr.l Work.SyntaxStart(a6)  ; no span in this frame starts at zero
 	move.l d0, Work.Capacity(a6)
 	move.l a0, Work.Record(a6)
 	move.l a1, Work.Package(a6)
@@ -1554,7 +1558,17 @@ SCALAR_SYNTAX_LOCAL_BYTES = ScalarSyntaxLocal.Output+source.MAX_LINE
 ; normalize it only in this private syntax copy, before scopes.line processes
 ; the original record. Package qualifiers and reserved member/field facets stay
 ; unchanged, and failed rows cannot publish a partial register-role proof.
+; A trial span maps to the same immutable original bytes in every row.
+; Retain just the last syntax verdict, including mismatch, in this line's
+; frame. Both limits must match. No emitted bytes or promoted names escape.
 scalarSyntax	.block
+	cmpa.l Work.SyntaxStart(a6), a0
+	bne.w compile
+	cmpa.l Work.SyntaxEnd(a6), a1
+	bne.w compile
+	move.l Work.SyntaxStatus(a6), d0
+	rts
+compile
 	movem.l d1-d3/a0-a4, -(sp)
 	suba.w #SCALAR_SYNTAX_LOCAL_BYTES, sp
 	; Scalar checking sees original source IDs, even if this trial row already
@@ -1632,7 +1646,9 @@ mismatch
 done
 	adda.w #SCALAR_SYNTAX_LOCAL_BYTES, sp
 	movem.l (sp)+, d1-d3/a0-a4
-	tst.l d0
+	move.l a0, Work.SyntaxStart(a6)
+	move.l a1, Work.SyntaxEnd(a6)
+	move.l d0, Work.SyntaxStatus(a6)
 	rts
 	.bend  ; scalarSyntax
 

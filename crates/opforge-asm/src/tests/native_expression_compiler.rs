@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use vm::portable_contract::{PortableOperatorKind, PortableToken, PortableTokenKind};
 use vm::runtime_portable_types::{PortableTokenizeRequest, PortableTokenizerByteStream};
 
+#[path = "native_exvm_calls.rs"]
+mod calls;
+
 const TYPED_MODE: u16 = 9;
 const FIELDS_MODE: u16 = 14;
 const SYNTAX_MODE: u16 = 15;

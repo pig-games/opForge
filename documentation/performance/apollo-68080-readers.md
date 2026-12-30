@@ -267,3 +267,83 @@ telemetry errors. The counters exclude memory outside opForge's allocator.
 | Cold | 5,463,104 | 271,439,792 |
 | One source changed | 5,429,312 | 43,666,568 |
 | Warm | 2,428,008 | 29,707,160 |
+
+### A6000 control counts
+
+The qualification handoff reported Core 13062 from `ApolloControl CO`
+job `0000003d0000001a`. A separate two-file preflight on epoch 61
+preceded job `0000003d000000cd`. That job ran the pinned 68020 bootstrap
+sources with the gated memory and hotspot observers and six additional
+`HOTSPOT_COUNT` counters. With all observers disabled, this source built
+the exact pinned 68020 executable. The instrumented executable's SHA-256
+was `356782025f8f08baec27ac0716bcb5938cda339f191fd3a6a051016d0e8f65d5`.
+All eight fresh outputs (152,088 bytes) matched Rust. Every memory record
+reported zero live bytes on exit and zero allocation failures. The
+sampling period was 128, seed zero, E-clock 709,379 Hz. No instrumented
+time contributes to a release comparison.
+
+| Input | EXVM byte | Opcode | Target | ExprVM byte | LE16 | LE32 | Peak owned bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Small 68020 | 3,675 | 2,787 | 1,313 | 145 | 26 | 0 | 515,920 |
+| Small 6502 | 3,675 | 2,787 | 1,313 | 145 | 26 | 0 | 515,920 |
+| Instructions | 1,024,125 | 778,335 | 368,685 | 49,160 | 2 | 0 | 2,909,048 |
+| Data | 1,536,125 | 1,167,455 | 553,005 | 81,928 | 8,194 | 0 | 2,153,336 |
+| Macro bodies | 257,504 | 195,699 | 92,698 | 11,852 | 1,038 | 6 | 2,172,216 |
+| Local symbols | 2,163,813 | 1,639,255 | 770,453 | 131,104 | 32,770 | 0 | 2,055,544 |
+| Imports | 1,082,469 | 820,055 | 385,429 | 65,568 | 16,386 | 0 | 1,334,936 |
+| Instruction forms | 1,170,557 | 887,903 | 419,373 | 101,384 | 18,434 | 9,216 | 4,613,240 |
+
+The EXVM byte counter includes opcode reads. Each opcode is counted after
+a successful fetch. Target entries include the bounds check. ExprVM counts
+helper entries, including nested calls in the original implementation.
+Do not sum overlapping columns. Across these controls the LE32 reader
+ran 9,222 times. This provides little opportunity for a measurable benefit
+from the Apollo long load. EXVM fetched 5,494,276 opcodes and checked
+2,592,269 targets. Expression compilation ranked first by estimated
+exclusive time on the local-symbol and import controls. The next scalar
+comparison therefore measures dispatch and target validation together.
+
+## EXVM dispatch and target checks
+
+After a connection interruption the server reported epoch 62. The last
+job from epoch 61 still had a successful terminal record. A new
+`ApolloControl CO` (job `0000003e00000015`) returned 13062, Exec still
+reported 51.3 and a fresh pair of 8 KiB transfer tests passed. EXP and
+ApolloOS release labels remain the last operator report.
+
+Job `0000003e0000003b` ran four release versions of the actual EXVM
+compiler in separate probe Hunks. The pinned control used the untouched
+`43ae3d67` runtime. The first change expands the bounded target read at
+its three direct users. The second keeps the relative handler table and
+uses the full unsigned byte range, directing every unused slot to the
+existing program error. The Apollo probe then replaces `MOVE.W` and
+`ROR.W` with `MOVEX.W (A2)+,D2` at each of those sites, retaining the
+initial clear. Comparing with a 68080-assembled control showed exactly
+those three replacements in the whole Hunk.
+
+ReadEClock at 709,379 Hz bracketed 96 repetitions of 32 expressions
+per sample. Each interval includes harness setup for individual calls,
+the complete EXVM execution and packing every result. It excludes
+launch, an untimed correctness batch and file I/O. Eight rounds ran
+each variant once, rotating the order and reversing the sequence
+for the second half. All timings below are microseconds per expression.
+
+| Version | Hunk bytes | Median | Minimum | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Pinned 68020 | 193,648 | 104.94 | 104.70 | 105.54 |
+| Inline targets | 193,676 | 102.50 | 102.39 | 105.74 |
+| Inline targets and 256 slots | 193,952 | 99.05 | 98.77 | 102.89 |
+| Same table with MOVEX.W | 193,952 | 98.98 | 98.83 | 99.49 |
+
+Each invocation returned all 537 untimed and 3,072 timed results. All
+4,006,272 bytes across 32 invocations matched Rust. Coverage included
+the 228 undefined opcodes, exhausted budgets, truncated transfers, targets
+at and beyond the limit, postfix programs, string boundaries, syntax and
+structure fields. Each ordinary 68020 probe also matched all 125,196
+bytes in a fresh FS-UAE guest.
+
+Both shared changes together reduced the median by 5.61% and beat the
+pinned implementation in all eight rounds. The Apollo substitution won
+five of eight comparisons against that version, with a median difference
+of only 0.07 µs. Leave it out. Only the shared version merits a full
+release comparison. This result measures the compiler in isolation.

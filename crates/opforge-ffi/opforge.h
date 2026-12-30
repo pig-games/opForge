@@ -314,7 +314,8 @@ void opforge_asm_session_free(opforge_asm_session *session);
 void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
 /* One self-contained 68080 instruction in opForge syntax. source must
  * point to len readable bytes for this call (1..256 ASCII bytes, no NUL,
- * newline, labels, comments or directives). No terminator needed. No I/O.
+ * newline, label definitions, comments or directives). No terminator
+ * needed. No I/O.
  * Independent calls may run concurrently. Inspect status and opforge_diag_*
  * on the returned report, then release it with opforge_asm_report_free.
  * The three encoders return COMPLETE with no fixup for fixed forms using
@@ -354,9 +355,12 @@ opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t
  * d16(PC) effective address X(PC) as the first or sole operand with
  * package-supported encodings such as LEA X(PC),An, PEA X(PC),
  * MOVEM.L X(PC),D0-D3 and MOVE.L X(PC),4(A0). Other operands must
- * be fixed. Excludes branches, indexing and forced displacement widths.
- * A PC16_BE result is a provisional template. Use only if the host
- * owns layout and can range-check or widen the operand. */
+ * be fixed. Also accepts unsuffixed BRA, BSR and integer Bcc to X,
+ * including BHS/BLO. Branch targets also accept .L[A-Za-z0-9_]+ names
+ * such as .L23. Excludes DBcc, floating-point branches, indexing and
+ * forced widths.
+ * PC16_BE and BRANCH_BE are provisional templates. Use only if the host
+ * owns layout and can resolve, relax and range-check the result. */
 opforge_asm_report *opforge_asm_encode_68080_relaxable_fragment(const char *source, size_t len);
 
 /* COMPLETE supplies exactly len final bytes. RELOCATABLE supplies len
@@ -365,7 +369,12 @@ opforge_asm_report *opforge_asm_encode_68080_relaxable_fragment(const char *sour
  * zero bytes. NULL and non-fragment reports yield INVALID. */
 opforge_fragment_view opforge_asm_report_fragment(const opforge_asm_report *report);
 
-enum { OPFORGE_FIXUP_NONE = 0, OPFORGE_FIXUP_ABS32_BE = 1, OPFORGE_FIXUP_PC16_BE = 2 };
+enum {
+    OPFORGE_FIXUP_NONE = 0,
+    OPFORGE_FIXUP_ABS32_BE = 1,
+    OPFORGE_FIXUP_PC16_BE = 2,
+    OPFORGE_FIXUP_BRANCH_BE = 3
+};
 typedef struct opforge_fragment_fixup_view {
     const char *symbol;
     uint32_t kind;
@@ -384,6 +393,12 @@ typedef struct opforge_fragment_fixup_view {
  * precede the field and a destination word may follow it. If outside
  * [-32768, 32767], relax and recheck layout or reject. When widening,
  * keep the same PC base and move any trailing bytes past the new field.
+ * For BRANCH_BE the four bytes are the package opcode followed by three
+ * zero bytes. The provisional displacement word and PC base are at offset
+ * 2. Resolve a same-section symbol with the same signed arithmetic as
+ * PC16_BE. Preserve the opcode byte. Select a signed byte in byte 1
+ * (except 0 and -1), a zero marker and signed 16-bit word, or a 0xff
+ * marker and signed 32-bit long, big endian. Recheck after layout changes.
  * Never infer the offset from len or truncate the displacement. The addend
  * contains the two's-complement bits of the offset (-4 is 0xfffffffc).
  * A host recording a relocation passes this offset exactly once. The

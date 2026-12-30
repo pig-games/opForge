@@ -63,6 +63,61 @@ pub enum Reference<'a> {
     Fixed,
     Absolute(ExternalOperand<'a>),
     PcRelative(ExternalOperand<'a>, Extension),
+    Branch(ExternalOperand<'a>),
+}
+
+fn integer_branch(kind: Option<Kind>) -> bool {
+    matches!(kind, Some(Kind::Bra | Kind::Bsr | Kind::Bcc(_)))
+}
+
+/// Keep any spelling adapted for the parser paired with its host name.
+pub struct Input {
+    pub line: String,
+    mode: Mode,
+    local_label: Option<String>,
+}
+
+pub fn prepare(mut line: String, mode: Mode) -> Input {
+    let local_label = normalize_branch_label(&mut line, mode);
+    Input {
+        line,
+        mode,
+        local_label,
+    }
+}
+
+/// A leading dot normally starts a function call in an expression. Give
+/// one host-local branch label an equal-length identifier for parsing.
+/// Keep its exact spelling for the host and all diagnostic columns intact.
+fn normalize_branch_label(line: &mut String, mode: Mode) -> Option<String> {
+    if mode != Mode::Relaxable {
+        return None;
+    }
+    let (head, suffix) = line.split_once(".L")?;
+    let (op, prefix) = head.trim_start().split_once(char::is_whitespace)?;
+    if op.contains('.')
+        || !integer_branch(parse_mnemonic(op).map(|m| m.kind))
+        || !(prefix.trim().is_empty() || prefix.trim_end().ends_with('+'))
+    {
+        return None;
+    }
+    let len = suffix
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        .count();
+    if len == 0 {
+        return None;
+    }
+    let dot = head.len();
+    let name = line[dot..dot + 2 + len].to_owned();
+    line.replace_range(dot..dot + 1, "_");
+    Some(name)
+}
+
+/// The package's unresolved branch candidate is a word displacement.
+/// Its zero marker and displacement are provisional, including the width.
+pub fn branch_word_offset(bytes: &[u8]) -> Option<u32> {
+    matches!(bytes, [0x60..=0x6f, 0, 0, 0]).then_some(2)
 }
 
 /// The other operand may contribute a word on either side of the PC field.
@@ -185,13 +240,7 @@ fn external_expression(value: &Expr) -> Result<Option<ExternalOperand<'_>>, Span
     let Expr::Identifier(name, span) = symbol else {
         return Ok(None);
     };
-    if super::is_register(name)
-        || !matches!(
-            name.as_bytes().first(),
-            Some(b'a'..=b'z' | b'A'..=b'Z' | b'_')
-        )
-        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
+    if super::is_register(name) || !super::mot_structure::ident(name) {
         return Ok(None);
     }
     let addend = match offset {
@@ -216,15 +265,22 @@ fn register_mask(expr: &Expr) -> bool {
             if general(left) && general(right))
 }
 
-/// Admit at most one symbolic address, immediate or PC-relative source.
+fn relative_target(expr: &Expr) -> Result<ExternalOperand<'_>, (Rejection, Option<Span>)> {
+    external_expression(expr)
+        .map_err(|at| (Rejection::Addend, Some(at)))?
+        .ok_or((Rejection::Layout, Some(expr_span(expr))))
+}
+
+/// Admit at most one symbolic address, immediate or branch target.
 /// All other operands must be independent of layout, even if the package
 /// emits no fixup for them.
 /// The encoder must still prove the symbolic field and its exact location.
 pub fn analyze<'a>(
+    input: &'a Input,
     mnemonic: &'a str,
     operands: &'a [Expr],
-    mode: Mode,
 ) -> Result<Plan<'a>, (Rejection, Option<Span>)> {
+    let mode = input.mode;
     let kind = parse_mnemonic(mnemonic).map(|m| m.kind);
     let quick = matches!(kind, Some(Kind::Moveq | Kind::Addq | Kind::Subq));
     let mut symbolic_index = None;
@@ -233,12 +289,24 @@ pub fn analyze<'a>(
         operands: Cow::Borrowed(operands),
         reference: Reference::Fixed,
     };
+    if mode == Mode::Relaxable && integer_branch(kind) && !mnemonic.contains('.') {
+        let [expr] = operands else {
+            return Err((Rejection::Layout, None));
+        };
+        let mut target = relative_target(expr)?;
+        if let Some(local) = input.local_label.as_deref() {
+            if target.name.strip_prefix('_') != local.strip_prefix('.') {
+                return Err((Rejection::Layout, Some(target.span)));
+            }
+            target.name = local;
+        }
+        plan.reference = Reference::Branch(target);
+        return Ok(plan);
+    }
     for (index, expr) in operands.iter().enumerate() {
         if mode == Mode::Relaxable && index == 0 && operands.len() <= 2 {
             if let Some((target, source)) = pc_source(expr) {
-                let operand = external_expression(target)
-                    .map_err(|at| (Rejection::Addend, Some(at)))?
-                    .ok_or((Rejection::Layout, Some(expr_span(expr))))?;
+                let operand = relative_target(target)?;
                 symbolic_index = Some(index);
                 let mut normalized = Vec::with_capacity(operands.len());
                 normalized.push(source);
@@ -279,13 +347,13 @@ pub fn analyze<'a>(
     // Branches implicitly use the PC even without a PC operand or a symbol.
     // Consult family metadata only for policy. The package can also declare
     // instructions outside the baseline mnemonic table.
-    if matches!(
-        kind,
-        Some(Kind::Bra | Kind::Bsr | Kind::Bcc(_) | Kind::Dbcc(_))
-    ) || matches!(
-        parse_fpu_mnemonic(mnemonic).map(|m| m.kind),
-        Some(FpuMnemonicKind::Fbranch | FpuMnemonicKind::Fdbcc)
-    ) {
+    if integer_branch(kind)
+        || matches!(kind, Some(Kind::Dbcc(_)))
+        || matches!(
+            parse_fpu_mnemonic(mnemonic).map(|m| m.kind),
+            Some(FpuMnemonicKind::Fbranch | FpuMnemonicKind::Fdbcc)
+        )
+    {
         return Err((Rejection::Layout, None));
     }
     if symbolic_index.is_some() {
@@ -316,6 +384,21 @@ pub fn analyze<'a>(
 #[cfg(test)]
 mod tests {
     use super::Extension::{Displacement, None as Plain, RegisterMask};
+
+    #[test]
+    fn branch_template_requires_a_complete_deferred_word() {
+        for bytes in [
+            &[][..],
+            &[0x66, 0],
+            &[0x66, 0, 0, 0, 0, 0],
+            &[0x56, 0, 0, 0],
+            &[0x66, 0xff, 0, 0],
+            &[0x66, 0, 0xff, 0],
+            &[0x66, 0, 0, 1],
+        ] {
+            assert_eq!(super::branch_word_offset(bytes), None, "{bytes:02x?}");
+        }
+    }
 
     #[test]
     fn pc_word_requires_the_expected_mode_field_and_extension_layout() {

@@ -11,6 +11,7 @@ pub const OPFORGE_FRAGMENT_RELOCATABLE: u32 = 5;
 pub const OPFORGE_FIXUP_NONE: u32 = 0;
 pub const OPFORGE_FIXUP_ABS32_BE: u32 = 1;
 pub const OPFORGE_FIXUP_PC16_BE: u32 = 2;
+pub const OPFORGE_FIXUP_BRANCH_BE: u32 = 3;
 
 #[derive(Clone)]
 pub(super) struct CachedFragment {
@@ -24,6 +25,34 @@ struct CachedFixup {
     symbol: CString,
     offset: u32,
     addend: u32,
+}
+
+impl From<FragmentFixup> for CachedFixup {
+    fn from(field: FragmentFixup) -> Self {
+        let (kind, symbol, offset, addend) = match field {
+            FragmentFixup::Absolute32Be {
+                symbol,
+                offset,
+                addend,
+            } => (OPFORGE_FIXUP_ABS32_BE, symbol, offset, addend),
+            FragmentFixup::PcRelative16Be {
+                symbol,
+                offset,
+                addend,
+            } => (OPFORGE_FIXUP_PC16_BE, symbol, offset, addend as u32),
+            FragmentFixup::BranchBe {
+                symbol,
+                offset,
+                addend,
+            } => (OPFORGE_FIXUP_BRANCH_BE, symbol, offset, addend as u32),
+        };
+        Self {
+            kind,
+            symbol: cstring(symbol),
+            offset,
+            addend,
+        }
+    }
 }
 
 #[repr(C)]
@@ -121,29 +150,10 @@ unsafe fn encode(
         let report = match encoder(source) {
             Ok(InstructionFragment { bytes, fixup }) => {
                 let mut report = OpforgeAsmReport::ok(Vec::new(), 0, 0, 0, 0);
-                let fixup = fixup.map(|field| match field {
-                    FragmentFixup::Absolute32Be {
-                        symbol,
-                        offset,
-                        addend,
-                    } => CachedFixup {
-                        kind: OPFORGE_FIXUP_ABS32_BE,
-                        symbol: cstring(symbol),
-                        offset,
-                        addend,
-                    },
-                    FragmentFixup::PcRelative16Be {
-                        symbol,
-                        offset,
-                        addend,
-                    } => CachedFixup {
-                        kind: OPFORGE_FIXUP_PC16_BE,
-                        symbol: cstring(symbol),
-                        offset,
-                        addend: addend as u32,
-                    },
-                });
-                report.fragment = Some(Ok(CachedFragment { bytes, fixup }));
+                report.fragment = Some(Ok(CachedFragment {
+                    bytes,
+                    fixup: fixup.map(CachedFixup::from),
+                }));
                 report
             }
             Err(err) => {

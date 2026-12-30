@@ -351,16 +351,27 @@ rejects unrepresented relocations or unexpected VM fixups.
   A destination displacement follows it, even when its value is zero.
   The reported byte offset also gives the architectural PC base for this
   addressing mode. The host decides whether to widen it.
+- For an unsized integer branch, the family admits one target and uses
+  the same signed addend rules. For a host `.L` label it preserves the
+  original name and uses an equal-length identifier during parsing so
+  diagnostic columns stay accurate. Only a validated branch may use
+  first-pass symbol deferral. The existing package supplies its unresolved
+  word candidate. The family verifies the marker and placeholder before
+  the facade reports a [branch fixup](libopforge-c-api.md#integer-branch-templates).
+  GAS owns the width, reserved byte handling and final signed range.
 
 Standalone `MOVEM` uses the existing package fixup with PC adjustment 4.
 The Rust family encoder also measures from the word after the mask before
 checking the displacement. A numeric displacement remains literal.
 
-Keep addressing rules and extension alignment in the family. The host
-uses the instruction-relative offset and signed addend to record the
-relocation. It owns layout, symbol resolution, relaxation and object
-records. A new package form covered by these rules needs no new C entry
-point or GAS dispatch case. The [fragment tests](../crates/opforge-lib/tests/instruction_fragment.rs)
+Keep addressing rules and extension alignment in the family. Distinguish
+the PC-relative calculation from the choice of relaxation strategy. The
+fragment API conveys the required action without exposing GAS states or
+Hunk record types. The host uses the instruction-relative offset and
+signed addend to record the relocation. It owns layout, symbol resolution,
+relaxation and object records. New package forms covered by these rules
+can reuse the C entry point and GAS dispatch. The
+[fragment tests](../crates/opforge-lib/tests/instruction_fragment.rs)
 compare patched bytes with a fully resolved standalone assembly.
 
 Keep the header and Rust definitions synchronized. Run `cargo test -p ffi --locked`

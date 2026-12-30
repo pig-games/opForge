@@ -112,6 +112,28 @@ Both templates occupy six bytes. A host without relaxation must reject a
 displacement outside the signed 16-bit range. Apollo GAS can grow either
 instruction to ten bytes and recheck the final displacement.
 
+For an [integer branch](libopforge-c-api.md#integer-branch-templates),
+call `opforge_asm_encode_68080_relaxable_fragment` and require a relocatable
+result with kind `OPFORGE_FIXUP_BRANCH_BE`. For `bne .L2-4` at `0x1000`
+with `.L2` at `0x1010` after layout, the displacement is
+`0x1010 - 4 - 0x1002 = 10`. A host that selects the short form emits
+`66 0A`. Recompute the displacement if either address changes.
+
+In the companion Apollo GAS build, GCC can supply a local label directly.
+Keep the flag-setting instruction and its consumer in the same `asm goto`
+and list the destination so GCC sees both control-flow paths.
+
+```c
+int is_zero(unsigned value)
+{
+    __asm__ goto ("tst.l %0\n\t.opforge \"beq %l[zero]\""
+                  : : "d"(value) : "cc" : zero);
+    return 0;
+zero:
+    return 1;
+}
+```
+
 [Build and run the complete C example](libopforge-c-api.md#build-and-package)
 to create a Hunk object directly from Motorola source. It uses the same
 request as a filesystem build. Include [opforge.h](../crates/opforge-ffi/opforge.h)

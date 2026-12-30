@@ -332,6 +332,138 @@ fn applying_the_absolute_fixups_matches_a_resolved_standalone_assembly() {
 }
 
 #[test]
+fn integer_branches_defer_one_symbol_to_a_layout_capable_host() {
+    let mut source = String::from(".module main\n.cpu 68080\n.org $1000\nTarget:\n");
+    let mut resolved = Vec::new();
+    for (name, opcode) in [
+        ("bra", 0x60),
+        ("bsr", 0x61),
+        ("bhi", 0x62),
+        ("bls", 0x63),
+        ("bcc", 0x64),
+        ("bhs", 0x64),
+        ("bcs", 0x65),
+        ("blo", 0x65),
+        ("bne", 0x66),
+        ("beq", 0x67),
+        ("bvc", 0x68),
+        ("bvs", 0x69),
+        ("bpl", 0x6a),
+        ("bmi", 0x6b),
+        ("bge", 0x6c),
+        ("blt", 0x6d),
+        ("bgt", 0x6e),
+        ("ble", 0x6f),
+    ] {
+        let line = format!("{name} Target");
+        assert!(encode_68080_instruction(&line).is_err());
+        assert!(encode_68080_fragment(&line).is_err());
+        let mut fragment = encode_68080_relaxable_fragment(&line).unwrap();
+        assert_eq!(fragment.bytes, [opcode, 0, 0, 0], "{line}");
+        assert_eq!(
+            fragment.fixup,
+            Some(FragmentFixup::BranchBe {
+                offset: 2,
+                symbol: "Target".into(),
+                addend: 0,
+            })
+        );
+        // Compare the provisional word form with a real, resolved assembly.
+        source.push_str(&format!(" {name}.w Target\n"));
+        let disp = -(resolved.len() as i16 + 2);
+        fragment.bytes[2..].copy_from_slice(&disp.to_be_bytes());
+        resolved.extend(fragment.bytes);
+    }
+    check_standalone(source, resolved);
+}
+
+#[test]
+fn branch_labels_and_addends_survive_without_projection_or_state_leaks() {
+    for (expr, name, addend) in [
+        (".L2", ".L2", 0),
+        ("_L2", "_L2", 0),
+        ("L2", "L2", 0),
+        (".LCase_3 + $20", ".LCase_3", 32),
+        ("4+.L3", ".L3", 4),
+        ("-4 + .L3", ".L3", -4),
+        (".L42-2147483648", ".L42", i32::MIN),
+        ("_Mixed+2147483647", "_Mixed", i32::MAX),
+        ("-2147483648+_Mixed", "_Mixed", i32::MIN),
+    ] {
+        let line = format!("  bNe\t{expr} ");
+        assert!(encode_68080_instruction(&line).is_err());
+        assert!(encode_68080_fragment(&line).is_err());
+        let fragment = encode_68080_relaxable_fragment(&line).unwrap();
+        assert_eq!(fragment.bytes, [0x66, 0, 0, 0]);
+        assert_eq!(
+            fragment.fixup,
+            Some(FragmentFixup::BranchBe {
+                offset: 2,
+                symbol: name.into(),
+                addend,
+            })
+        );
+    }
+    let error = encode_68080_relaxable_fragment("beq .L42+2147483648").unwrap_err();
+    assert_eq!(error.diagnostic.column, Some(10));
+    assert_eq!(
+        error.diagnostic.source.as_deref(),
+        Some("beq .L42+2147483648")
+    );
+    assert!(error.diagnostic.message().contains("signed 32-bit"));
+    assert_eq!(encode_68080_instruction("nop").unwrap(), [0x4e, 0x71]);
+}
+
+#[test]
+fn branch_admission_is_limited_to_unsized_direct_symbol_targets() {
+    for line in [
+        "bra",
+        "bra 4",
+        "bra 1b",
+        "bra 1f",
+        "bra $",
+        "bra $12",
+        "bra pc",
+        "bsr a0",
+        "bne (a0)",
+        "bne (target)",
+        "bne target(pc)",
+        "bra #target",
+        "bne #.L1",
+        "bra foo.l",
+        "bra.s foo",
+        "bsr.b foo",
+        "bhi.w foo",
+        "beq.l .L1",
+        "bne.x foo",
+        "dbf d0,foo",
+        "dbra d0,.L1",
+        "fbne foo",
+        "bra foo+bar",
+        "bra foo-foo",
+        "bra 4-foo",
+        "bra foo+1+2",
+        "bra foo,bar",
+        "bra .L1+_L1",
+        "bra foo.L2",
+        "bra .L1.l",
+        "bra .L",
+        "bra . L2",
+        "bra .byte",
+        "bra .L3 junk",
+        "bra .L2+2147483648",
+        "bra .L3-2147483649",
+        "bra .L2\nnop",
+        "bra .L2; nop",
+        ".L2: nop",
+        "move.l .L2,d0",
+        "lea .L2(pc),a0",
+    ] {
+        assert!(encode_68080_relaxable_fragment(line).is_err(), "{line}");
+    }
+}
+
+#[test]
 fn applying_pc_fields_matches_standalone_assembly_at_each_extension_address() {
     let mut source = String::from(".module main\n.cpu 68080\n.org $1000\nTable:\n");
     let mut resolved = Vec::new();
@@ -454,7 +586,7 @@ fn pc_relative_templates_require_an_opt_in_host_and_preserve_signed_addends() {
         "pea _x(pc,d1)",
         "bra _x(pc)",
         "dbne d0,_x(pc)",
-        "bra _x",
+        "bra.w _x",
         "lea _x+_y(pc),a0",
         "lea _x+2147483648(pc),a0",
         "lea _x-2147483649(pc),a0",
@@ -570,7 +702,7 @@ fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
         "lea 42,a0",
         "move.l #0,d0",
         "move.w #foo,(a0)",
-        "bra foo",
+        "bra.l foo",
         "move.l #$,d0",
         "add.l #foo,d0",
     ] {

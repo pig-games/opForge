@@ -73,8 +73,8 @@ static int check_fixup(const char *source, uint16_t opcode, uint32_t addend) {
     return check_absolute(source, bytes, sizeof bytes, 2, addend);
 }
 
-static int check_pc_fragment(const char *source, const void *expected, size_t size,
-                             uint32_t offset, uint32_t addend) {
+static int check_relaxable(const char *source, const void *expected, size_t size,
+                           uint32_t kind, const char *symbol, uint32_t offset, uint32_t addend) {
     char text[257];
     size_t len = strlen(source);
     if (len >= sizeof text || !check_rejected(source, len, OPFORGE_FRAGMENT_NEEDS_LAYOUT))
@@ -92,10 +92,31 @@ static int check_pc_fragment(const char *source, const void *expected, size_t si
     ok = ok && r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
         && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == size
         && view.data && !memcmp(view.data, expected, size)
-        && field.kind == OPFORGE_FIXUP_PC16_BE && field.offset == offset
-        && field.addend == addend && field.symbol && !strcmp(field.symbol, "_Table");
+        && field.kind == kind && field.offset == offset
+        && field.addend == addend && field.symbol && !strcmp(field.symbol, symbol);
     opforge_asm_report_free(r);
     return ok;
+}
+
+static int check_pc_fragment(const char *source, const void *expected, size_t size,
+                             uint32_t offset, uint32_t addend) {
+    return check_relaxable(source, expected, size, OPFORGE_FIXUP_PC16_BE, "_Table", offset, addend);
+}
+
+static int check_branch(void) {
+    const char *invalid = "bne .L2+2147483648";
+    opforge_asm_report *r = opforge_asm_encode_68080_relaxable_fragment(invalid, strlen(invalid));
+    opforge_fragment_view view = opforge_asm_report_fragment(r);
+    opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
+    int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
+        && view.state == OPFORGE_FRAGMENT_INVALID && !view.data && !view.len
+        && field.kind == OPFORGE_FIXUP_NONE && !field.symbol
+        && opforge_diag_column_from_asm_report(r, 0) == 9;
+    opforge_asm_report_free(r);
+    return ok && check_relaxable("bne .L2-4", "\x66\0\0\0", 4,
+                                 OPFORGE_FIXUP_BRANCH_BE, ".L2", 2, 0xfffffffcU)
+        && check_relaxable("bsr 8+.L12", "\x61\0\0\0", 4,
+                           OPFORGE_FIXUP_BRANCH_BE, ".L12", 2, 8);
 }
 
 static int check_invalid_absolute(const char *invalid) {
@@ -146,7 +167,7 @@ int main(int argc, char **argv) {
     if (argc != 4) return 2;
     if (opforge_asm_report_fragment(NULL).state != OPFORGE_FRAGMENT_INVALID
         || opforge_asm_report_fragment_fixup(NULL).kind != OPFORGE_FIXUP_NONE
-        || !check_symbolic_fragment()
+        || !check_symbolic_fragment() || !check_branch()
         || !check_rejected("move.l #_External,d0", 20, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
         || !check_rejected(NULL, 1, OPFORGE_FRAGMENT_INVALID)
         || !check_rejected("", 0, OPFORGE_FRAGMENT_INVALID)

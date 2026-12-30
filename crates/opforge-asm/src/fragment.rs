@@ -2,7 +2,9 @@
 //! Origin-free encoding of one instruction. No module, directives, I/O or layout.
 
 use super::*;
-use families::m68k::fragment::{analyze, is_extension_aligned, Mode, Reference, Rejection};
+use families::m68k::fragment::{
+    analyze, branch_word_offset, is_extension_aligned, prepare, Mode, Reference, Rejection,
+};
 use vm::fixup_vm::{PortableOutputFixup, PortableOutputFixupKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +51,14 @@ pub enum FragmentFixup {
         symbol: String,
         addend: i32,
     },
+    /// An automatically sized relative branch. The provisional big-endian
+    /// word at offset is relative to that address. The host must select a
+    /// legal branch form and check the final signed displacement.
+    BranchBe {
+        offset: u32,
+        symbol: String,
+        addend: i32,
+    },
 }
 
 /// Like encode_68080_instruction, but allow one symbolic operand with a
@@ -58,9 +68,9 @@ pub fn encode_68080_fragment(source: &str) -> Result<InstructionFragment, Fragme
     encode_fragment(source, Mode::Absolute)
 }
 
-/// Also allow one symbolic d16(PC) effective address. The host owns
-/// layout, range checks and relaxation. Preserve any fixed extension
-/// words before and after the reported field when widening it.
+/// Also allow one symbolic d16(PC) effective address or unsized integer
+/// branch. The host owns layout, range checks and relaxation. Preserve
+/// any fixed words around an effective address when widening it.
 pub fn encode_68080_relaxable_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
     encode_fragment(source, Mode::Relaxable)
 }
@@ -156,8 +166,9 @@ fn encode(
     let error =
         |requirement, message: &str, span| fragment_error(source, requirement, message, span);
     // The assembler reserves column one for labels. Rebase spans above.
+    let input = prepare(format!(" {source}"), mode);
     let parsed = line
-        .parse_runtime_line(&format!(" {source}"), 1, None)
+        .parse_runtime_line(&input.line, 1, None)
         .map_err(|e| error(Need::None, &e.message, Some(e.span)))?;
     let LineAst::Statement(stmt) = &parsed.ast else {
         return Err(error(Need::None, "expected one instruction", None));
@@ -167,23 +178,28 @@ fn encode(
         .as_deref()
         .filter(|_| stmt.label.is_none())
         .ok_or_else(|| error(Need::None, "expected an instruction without a label", None))?;
-    let plan = analyze(mnemonic, &stmt.operands, mode).map_err(|(reason, span)| match reason {
-        Rejection::Symbol => error(
-            Need::UnresolvedSymbol,
-            "unresolved symbol in instruction fragment",
-            span,
-        ),
-        Rejection::Layout => error(Need::Layout, "instruction requires section layout", span),
-        Rejection::Addend => error(
-            Need::None,
-            "expected a signed 32-bit relocation addend",
-            span,
-        ),
-        Rejection::Unsupported => {
-            error(Need::None, "unsupported instruction or operand form", span)
-        }
-    })?;
-    if let Reference::Absolute(operand) = plan.reference {
+    let plan =
+        analyze(&input, mnemonic, &stmt.operands).map_err(|(reason, span)| match reason {
+            Rejection::Symbol => error(
+                Need::UnresolvedSymbol,
+                "unresolved symbol in instruction fragment",
+                span,
+            ),
+            Rejection::Layout => error(Need::Layout, "instruction requires section layout", span),
+            Rejection::Addend => error(
+                Need::None,
+                "expected a signed 32-bit relocation addend",
+                span,
+            ),
+            Rejection::Unsupported => {
+                error(Need::None, "unsupported instruction or operand form", span)
+            }
+        })?;
+    if let Reference::Branch(_) = plan.reference {
+        // Only this validated single target may defer. Use the package's
+        // first-pass placeholder without assuming a PC or evaluating an addend.
+        line.require_defined_symbols = false;
+    } else if let Reference::Absolute(operand) = plan.reference {
         // Use the same external binding as XREF, so the package and VM
         // supply the bytes, field location and symbol provenance together.
         line.bind_external_symbol(operand.name.to_owned(), operand.name, operand.span)
@@ -229,6 +245,11 @@ fn encode(
     }
     let fixup = match (plan.reference, effects.output_fixups.as_slice()) {
         (Reference::Fixed, []) => None,
+        (Reference::Branch(target), []) => Some(FragmentFixup::BranchBe {
+            offset: branch_word_offset(&bytes).ok_or_else(unsupported)?,
+            symbol: target.name.to_owned(),
+            addend: target.addend,
+        }),
         (Reference::PcRelative(target, layout), []) => Some(FragmentFixup::PcRelative16Be {
             offset: layout.pc_word_offset(&bytes).ok_or_else(unsupported)?,
             symbol: target.name.to_owned(),

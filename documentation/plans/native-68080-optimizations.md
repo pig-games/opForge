@@ -24,8 +24,8 @@ continue to control the assembled program.
 
 | Build define | Executable | Implementation selection |
 | --- | --- | --- |
-| `OPFORGE_NATIVE_68080` omitted | 68020-compatible AmigaOS Hunk | Uses ordinary instructions in the experimental ExprVM readers. |
-| `-D OPFORGE_NATIVE_68080` | 68080 AmigaOS Hunk | Keeps the Shell startup check and selects the 68080 ExprVM readers at assembly time. |
+| `OPFORGE_NATIVE_68080` omitted | 68020-compatible AmigaOS Hunk | Uses the shared VM implementation. |
+| `-D OPFORGE_NATIVE_68080` | 68080 AmigaOS Hunk | Keeps the Shell startup check. The current EXVM trial also uses shared instructions. |
 
 The host build and on-device self-host command use the same define.
 
@@ -52,8 +52,9 @@ repeat build reuses its own objects.
 [Native options](../../native/motorola68000/amigaos/cli/arguments.asm)
 · [Incremental identity](../../native/motorola68000/amigaos/assembler/modules/incremental_key.i)
 
-Select implementations at a stable import. An expression reader can keep
-the same alias and call sites with both CPU packages present.
+Select implementations at a stable import. The retired ExprVM experiment
+at `001fff911b12af15244cbd649b087d9b4e7aad8c` used the same alias
+and call sites with both CPU packages present.
 
 ```asm
 .ifdef OPFORGE_NATIVE_68080
@@ -65,10 +66,10 @@ the same alias and call sites with both CPU packages present.
 
 Choose modules at existing call boundaries first. Keep the same public exports,
 register and CCR contracts, layouts, diagnostics and ownership rules. Share
-contracts and genuinely common source within the owning subsystem. Where several
-consumers need the same selection, share a small include containing the `.use`
-arms and alias. For example, block reservation has multiple consumers and must
-use one consistent implementation. For a private loop without an existing
+contracts and genuinely common source within the owning subsystem. Put the
+conditional imports directly in the consuming module. The experiment with
+those imports in an include failed a warm replay. Check both selections
+against the same incremental store. For a private loop without an existing
 import, select its owning module or leave it alone until a coherent seam exists.
 The 68080 instruction patch should leave the generic executable's code, data,
 BSS and relocations identical to the baseline with the same shared features,

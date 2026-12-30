@@ -93,8 +93,10 @@ After the owner reported a reboot, the server identified epoch 57. A new
 confirmed the configuration was unchanged. All observations below use
 the new boot, fresh transfer checks and a separate RAM workspace.
 
-The [reader selection](../../native/motorola68000/amigaos/vm/exprvm/values_runtime.asm)
-binds the same alias at assembly time. Both implementations share the
+The reader implementation and its direct tests are preserved at
+`001fff911b12af15244cbd649b087d9b4e7aad8c`. In that checkout,
+`vm/exprvm/values_runtime.asm` binds the same alias at assembly time.
+Both implementations share the
 width check and short-read path. Neither adds a runtime selection or an
 indirect call. The candidate replaces 19 local BSR.W sites with direct JSR
 imports. The shared change adds 40 code bytes and 19 relocations to the
@@ -110,10 +112,10 @@ reproduced the entire generic wide-load Hunk.
 
 ### Contract observations
 
-The [reader probe](../../native/motorola68000/amigaos/tests/exprvm/reader_probe.asm)
+The probe in `tests/exprvm/reader_probe.asm`
 varies the starting byte through 0–255, the bound from one byte behind
 the cursor through five ahead, the incoming X bit and the width. The
-[sequential model](../../crates/opforge-asm/src/tests/native_68080_readers.rs)
+sequential model in `crates/opforge-asm/src/tests/native_68080_readers.rs`
 predicts the status, partial result, preserved D2, XNZVC, cursor and limit.
 A three-byte prefix of a long leaves the third byte in D1. A two-byte
 prefix leaves the low word. Completing a word clears X. Both A6000 jobs
@@ -347,3 +349,14 @@ pinned implementation in all eight rounds. The Apollo substitution won
 five of eight comparisons against that version, with a median difference
 of only 0.07 µs. Leave it out. Only the shared version merits a full
 release comparison. This result measures the compiler in isolation.
+
+The shared trial restores the pinned ExprVM, removes the two reader
+providers and their 19 import sites, and retains the six-phase
+[profile cache proof](../../crates/opforge-asm/src/tests/native_68080_incremental.rs)
+using the existing test-only conditional imports. The standalone
+68020 host grows by 304 bytes to 3,014,744 bytes
+(`e6cafb67b902ae540fd839919abb800af9f9b0cfbf6c57e0a3eb57dbe868fc5f`).
+The 68080 profile grows by the same amount to 3,014,804 bytes
+(`b061af4bf1d124733ffa10cf093e98c2683839c845b9b3423e6c00b4d6d46336`).
+The only profile difference remains the original startup code. All 20
+external packages match the pinned build in both configurations.

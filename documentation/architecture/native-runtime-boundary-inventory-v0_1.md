@@ -421,11 +421,11 @@ Imports: `opforge.packages.format`, `opforge.packages.names`, `opforge.assembler
 
 Source: `native/motorola68000/amigaos/vm/exvm/runtime.asm`
 
-Entry: `compile`. Static routines: 35. Possible imports: 4. Section declarations: `code`, `data`.
+Entry: `compile`. Static routines: 34. Possible imports: 4. Section declarations: `code`, `data`.
 
 Literal include closure (4 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/telemetry_macros_enabled.i`, `native/motorola68000/amigaos/vm/exvm/syntax_events.i`.
 
-Routines: `compile`, `execute`, `parseSequence`, `parseStruct`, `parseIndex`, `parseMember`, `target`, `token`, `kindMatch`, `operatorMatch`, `construction`, `leaf`, `valuePush`, `push`, `pop`, `top`, `topAtCount`, `readFragment`, `valueName`, `semanticError`, `room`, `writing`, `requireTyped`, `emitByte`, `emitWord`, `literalLong`, `syntaxLeaf`, `syntaxBase`, `syntaxOperation`, `syntaxSequence`, `syntaxStruct`, `syntaxField`, `syntaxIndex`, `syntaxMember`, `syntaxEmit`.
+Routines: `compile`, `execute`, `parseSequence`, `parseStruct`, `parseIndex`, `parseMember`, `token`, `kindMatch`, `operatorMatch`, `construction`, `leaf`, `valuePush`, `push`, `pop`, `top`, `topAtCount`, `readFragment`, `valueName`, `semanticError`, `room`, `writing`, `requireTyped`, `emitByte`, `emitWord`, `literalLong`, `syntaxLeaf`, `syntaxBase`, `syntaxOperation`, `syntaxSequence`, `syntaxStruct`, `syntaxField`, `syntaxIndex`, `syntaxMember`, `syntaxEmit`.
 
 Imports: `opforge.vm.tkvm.abi`, `opforge.assembler.source.records`, `opforge.vm.exprvm.runtime`, `opforge.debug.runtime_profile`.
 
@@ -445,37 +445,13 @@ Imports: `opforge.vm.exprvm.i64_math`.
 
 Source: `native/motorola68000/amigaos/vm/exprvm/values_runtime.asm`
 
-Entry: `evaluate`. Static routines: 29. Possible imports: 9. Section declarations: `code`, `data`.
+Entry: `evaluate`. Static routines: 32. Possible imports: 7. Section declarations: `code`, `data`.
 
 Literal include closure (3 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/telemetry_macros_enabled.i`.
 
-Routines: `evaluate`, `evaluateCompact`, `evaluateAssembler`, `evaluateScalar`, `evaluateScalarCompact`, `evaluateCompactStability`, `evaluateAssemblerStability`, `evaluateScalarCompactStability`, `evaluateCompactOffsets`, `evaluateAssemblerOffsets`, `evaluateCompactObservations`, `evaluateAssemblerObservations`, `evaluateScalarCompactObservations`, `evaluateMode`, `initialize`, `splitStrings`, `complete`, `observeStability`, `observations`, `abort`, `literalAdmission`, `discard`, `top`, `push`, `bindingSymbol`, `unavailableChildren`, `project`, `arithmeticProvenance`, `listProjection`.
+Routines: `evaluate`, `evaluateCompact`, `evaluateAssembler`, `evaluateScalar`, `evaluateScalarCompact`, `evaluateCompactStability`, `evaluateAssemblerStability`, `evaluateScalarCompactStability`, `evaluateCompactOffsets`, `evaluateAssemblerOffsets`, `evaluateCompactObservations`, `evaluateAssemblerObservations`, `evaluateScalarCompactObservations`, `evaluateMode`, `initialize`, `splitStrings`, `complete`, `observeStability`, `observations`, `abort`, `literalAdmission`, `discard`, `top`, `push`, `bindingSymbol`, `unavailableChildren`, `project`, `arithmeticProvenance`, `byte`, `wordLe`, `longLe`, `listProjection`.
 
-Imports: `opforge.assembler.values.values`, `opforge.assembler.values.records`, `opforge.assembler.values.structs`, `opforge.assembler.symbols.bindings`, `opforge.platform.memory`, `opforge.vm.exprvm.runtime`, `opforge.vm.exprvm.readers_68080`, `opforge.vm.exprvm.readers`, `opforge.debug.runtime_profile`.
-
-## `opforge.vm.exprvm.readers`
-
-Source: `native/motorola68000/amigaos/vm/exprvm/readers.asm`
-
-Entry: `byte`. Static routines: 3. Possible imports: 0. Section declarations: `code`.
-
-Literal include closure (1 files): `native/motorola68000/amigaos/vm/exprvm/readers.i`.
-
-Routines: `byte`, `wordLe`, `longLe`.
-
-Imports: (none).
-
-## `opforge.vm.exprvm.readers_68080`
-
-Source: `native/motorola68000/amigaos/vm/exprvm/readers_68080.asm`
-
-Entry: `byte`. Static routines: 3. Possible imports: 0. Section declarations: `code`.
-
-Literal include closure (1 files): `native/motorola68000/amigaos/vm/exprvm/readers.i`.
-
-Routines: `byte`, `wordLe`, `longLe`.
-
-Imports: (none).
+Imports: `opforge.assembler.values.values`, `opforge.assembler.values.records`, `opforge.assembler.values.structs`, `opforge.assembler.symbols.bindings`, `opforge.platform.memory`, `opforge.vm.exprvm.runtime`, `opforge.debug.runtime_profile`.
 
 ## `opforge.vm.exprvm.i64_math`
 

@@ -281,6 +281,22 @@ READ_BYTE	.macro invalid
 	move.b (a2)+, d1
 	.endmacro
 
+; Read and validate a possibly unaligned LE16. A short operand consumes
+; nothing. An invalid complete target still consumes both bytes. D2 is
+; the checked offset on success. A3-A6 stay live across the dispatch.
+READ_TARGET	.macro invalid
+	move.l a4, d0
+	sub.l a2, d0
+	cmpi.l #2, d0
+	blo.w .invalid
+	moveq #0, d2
+	move.w (a2)+, d2
+	ror.w #8, d2
+	cmp.l Request.ProgramBytes(a5), d2
+	bhs.w .invalid
+	moveq #STATUS_OK, d0
+	.endmacro
+
 ; Start at PC0 with separate output/call barriers. Preserve the outer cursor
 ; across nested execution. The VM call stack holds offsets, never addresses.
 ; A3=program,A4=end,A5=request,A6=scratch. Nested executions share D7,
@@ -295,8 +311,6 @@ next
 	bcs.w stepsBad
 	.READ_BYTE programBad
 	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_EXVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_EXPRESSION_FRONTEND
-	cmpi.w #OP_FAIL, d1
-	bhi.w programBad
 	add.w d1, d1
 	lea Dispatch, a0
 	move.w 0(a0, d1.w), d0
@@ -315,20 +329,17 @@ end
 	bsr.w valueName
 	bra.w done
 jump
-	bsr.w target
-	bne.w done
+	.READ_TARGET programBad
 	lea 0(a3, d2.l), a2
 	bra.w next
 conditional
-	bsr.w target
-	bne.w done
+	.READ_TARGET programBad
 	tst.w State.Predicate(a6)
 	beq.w next
 	lea 0(a3, d2.l), a2
 	bra.w next
 call
-	bsr.w target
-	bne.w done
+	.READ_TARGET programBad
 	moveq #0, d3
 	move.w State.Calls(a6), d3
 	cmpi.w #CALL_LIMIT, d3
@@ -776,8 +787,8 @@ done
 	movea.l (sp)+, a2
 	tst.l d0
 	rts
-; Relative handler offsets for the current canonical opcodes. Holes fail;
-; the table contains no executable pointers or version selection.
+; READ_BYTE zero-extends D1. Doubling the word indexes all 256 relative
+; handler offsets. Every unused opcode selects the program error.
 	.align 2
 Dispatch
 	.word end-Dispatch, jump-Dispatch, conditional-Dispatch, call-Dispatch, returning-Dispatch
@@ -807,6 +818,9 @@ Dispatch
 	.word programBad-Dispatch
 	.endfor
 	.word syntaxBad-Dispatch, programBad-Dispatch, syntaxBad-Dispatch
+	.for $ff-OP_FAIL
+	.word programBad-Dispatch
+	.endfor
 	.bend  ; execute
 ; Parse one list or call envelope. D4=NONE for list, otherwise call ID;
 ; D5=token start,D6=close kind. Children remain in postfix order; only their
@@ -1097,25 +1111,6 @@ done
 	tst.l d0
 	rts
 	.bend  ; parseMember
-
-; A2=cursor,A4=end. Read a bounded little-endian u16, possibly unaligned
-; on the 68020. D2=validated offset, D0/CCR=status. A3-A6 preserved.
-target	.block
-	move.l a4, d0
-	sub.l a2, d0
-	cmpi.l #2, d0
-	blo.w bad
-	moveq #0, d2
-	move.w (a2)+, d2
-	ror.w #8, d2
-	cmp.l Request.ProgramBytes(a5), d2
-	bhs.w bad
-	moveq #STATUS_OK, d0
-	rts
-bad
-	moveq #STATUS_PROGRAM, d0
-	rts
-	.bend  ; target
 
 ; Validate current numeric token without advancing. A0=token,D1=kind (-1 end),
 ; D2=bytes (0 end),D0/CCR=status. Preserve D3-D7/A1-A6.

@@ -14,6 +14,7 @@
 	.include "../../debug/memory_telemetry.i"
 	.include "../../debug/capture_telemetry.i"
 	.use opforge.packages.format as package
+	.use opforge.packages.candidate_ranges as candidateRanges
 	.use opforge.packages.source_import as profileImport
 	.use opforge.packages.source_translation as translation
 	.use opforge.packages.names as names
@@ -267,7 +268,8 @@ RAW_START = RAW_BYTES+4
 RAW_CODE_END = RAW_START+4
 RAW_LINE = RAW_CODE_END+4+templates.LISTING_LABEL_BYTES
 WARNING_OBSERVATIONS = (RAW_LINE+fragment_tokenizer.MAX_BYTES+templates.LISTING_SUFFIX_BYTES+1)&$fffffffe
-SCRATCH_BYTES = WARNING_OBSERVATIONS+2+prepare.OBSERVATION_LIMIT*prepare.OBSERVATION_BYTES
+OWNER_INDEX = WARNING_OBSERVATIONS+2+prepare.OBSERVATION_LIMIT*prepare.OBSERVATION_BYTES
+SCRATCH_BYTES = (OWNER_INDEX+candidateRanges.OWNER_BYTES+3)&$fffffffc
 	.priv
 FRAGMENT_REQUEST = fragment_binding.FRAME_BYTES
 FRAGMENT_VIEWS = FRAGMENT_REQUEST+fragment_tokenizer.FRAME_BYTES
@@ -5789,7 +5791,9 @@ bindInstructionLine	.block
 	movea.l a6, a4
 	adda.l #NAME_FACTS, a4
 	move.l Frame.Capacity(a5), d0
-	.HOTSPOT_CALL #HOTSPOT_OPERAND_BIND, operand_binding.lineWithRefusal
+	move.l a6, d1
+	addi.l #OWNER_INDEX, d1
+	.HOTSPOT_CALL #HOTSPOT_OPERAND_BIND, operand_binding.lineWithIndex
 	movea.l (sp)+, a4
 	.MEMORY_DETAIL_END #2
 	bne.w done
@@ -6376,6 +6380,11 @@ configure	.block
 	jsr statement_heads.configure
 	bne.w done
 	bsr.w buildDictionary
+	; Each suspended frontend keeps the order proof for its own capsule.
+	movea.l a4, a0
+	movea.l a6, a1
+	adda.l #OWNER_INDEX, a1
+	jsr candidateRanges.indexOwners
 	bsr.w activateGrammar
 done
 	tst.l d0

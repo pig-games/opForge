@@ -92,6 +92,9 @@ cases	.block
 	bne.w bad
 	cmpi.w #3, pkg.Row.Detail+pkg.ROW_BYTES(a5)
 	bne.w bad
+	; An intervening preparation search must leave layout's cursor alone.
+	bsr.w binding
+	bne.w bad
 	jsr ranges.next
 	lea Table+4*pkg.ROW_BYTES, a2
 	cmpa.l a2, a5
@@ -145,6 +148,9 @@ cases	.block
 	; Skip all of owner 1. Its absence cannot hide a later diagnostic
 	; whose own shape differs from the requested one.
 	move.b #pkg.RECIPE_DIAGNOSTIC, Table+5*pkg.ROW_BYTES+pkg.Row.Recipe
+	; Name matching cannot skip an incompatible shape or a diagnostic.
+	bsr.w binding
+	bne.w bad
 	lea Package, a0
 	jsr ranges.prepare
 	move.l #$000a0009, d5
@@ -242,6 +248,8 @@ cases	.block
 	bne.w bad
 	; Descending keys reject preparation without changing row order or priority.
 	move.w #11, Table+pkg.ROW_BYTES+pkg.Row.Name
+	bsr.w fallback
+	bne.w bad
 	lea Package, a0
 	jsr ranges.prepare
 	bsr.w first
@@ -258,6 +266,11 @@ cases	.block
 	bsr.w first
 	cmpi.l #2, d3
 	bne.w bad
+	bsr.w binding
+	bne.w bad
+	bsr.w everyOwner
+	bne.w bad
+	lea Package, a0
 	; One unique register, a low-byte collision and a duplicate full name.
 	move.l #pkg.HEADER_BYTES+ROWS*pkg.ROW_BYTES, pkg.Header.RegisterRows(a0)
 	move.l #pkg.HEADER_BYTES+ROWS*pkg.ROW_BYTES+4*pkg.REGISTER_BYTES, pkg.Header.Bytes(a0)
@@ -302,6 +315,126 @@ bad
 	moveq #1, d0
 	rts
 .bend  ; cases
+; Query both owner slices, independent of shape and of the layout lease.
+binding	.block
+	movem.l d1-d7/a0-a6, -(sp)
+	lea Package, a0
+	lea Owners, a1
+	jsr ranges.indexOwners
+	move.l #$000a00ff, d0
+	moveq #0, d1
+	jsr ranges.keySpan
+	cmpi.l #2, d5
+	bne.w bad
+	lea Table+pkg.ROW_BYTES, a2
+	cmpa.l a2, a5
+	bne.w bad
+	cmpi.w #1, d0
+	bne.w bad
+	move.w d0, d1
+	move.l #$000a00ff, d0
+	jsr ranges.keySpan
+	tst.w d0
+	bne.w bad
+	cmpi.l #2, d5
+	bne.w bad
+	lea Table+4*pkg.ROW_BYTES, a2
+	cmpa.l a2, a5
+	bne.w bad
+	; A missing qualifier and both ends of the 24-bit key space.
+	moveq #0, d1
+	move.l #$000a0100, d0
+	jsr ranges.keySpan
+	tst.l d5
+	bne.w bad
+	moveq #0, d0
+	jsr ranges.keySpan
+	cmpi.l #1, d5
+	bne.w bad
+	lea Table, a2
+	cmpa.l a2, a5
+	bne.w bad
+	moveq #-1, d0
+	jsr ranges.keySpan
+	tst.w d0
+	bne.w bad
+	cmpi.l #1, d5
+	bne.w bad
+	lea Table+6*pkg.ROW_BYTES, a2
+	cmpa.l a2, a5
+	bne.w bad
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	movem.l (sp)+, d1-d7/a0-a6
+	tst.l d0
+	rts
+.bend  ; binding
+
+; Reuse the same storage with descending keys and with no ordering proof.
+fallback	.block
+	lea Package, a0
+	lea Owners, a1
+	jsr ranges.indexOwners
+	bsr.w whole
+	bne.w done
+	suba.l a1, a1
+whole
+	lea Table, a5
+	moveq #ROWS, d5
+	moveq #0, d1
+	moveq #-1, d0
+	jsr ranges.keySpan
+	tst.w d0
+	bne.w bad
+	cmpi.l #ROWS, d5
+	bne.w bad
+	lea Table, a2
+	cmpa.l a2, a5
+done
+	rts
+bad
+	moveq #1, d0
+	rts
+.bend  ; fallback
+
+; All byte-sized owner IDs including 255. Only the last owner has the key.
+everyOwner	.block
+	lea Wide, a0
+	move.l #pkg.MAGIC, pkg.Header.Magic(a0)
+	move.l #pkg.HEADER_BYTES+256*pkg.ROW_BYTES, pkg.Header.Bytes(a0)
+	move.l #pkg.HEADER_BYTES, pkg.Header.Rows(a0)
+	move.l #256, pkg.Header.RowCount(a0)
+	lea WideRows, a2
+	moveq #0, d2
+fill
+	move.b d2, pkg.Row.Owner(a2)
+	adda.w #pkg.ROW_BYTES, a2
+	addq.w #1, d2
+	cmpi.w #256, d2
+	blo.w fill
+	lea WideRows+255*pkg.ROW_BYTES, a2
+	move.w #1, pkg.Row.Name(a2)
+	move.w #$5a5a, Fence
+	lea Owners, a1
+	jsr ranges.indexOwners
+	move.l #$00010000, d0
+	moveq #0, d1
+	jsr ranges.keySpan
+	tst.w d0
+	bne.w bad
+	cmpi.l #1, d5
+	bne.w bad
+	cmpa.l a2, a5
+	bne.w bad
+	cmpi.w #$5a5a, Fence
+	rts
+bad
+	moveq #1, d0
+	rts
+.bend  ; everyOwner
 ; Default shape zero. Use the same packed key as encoding.encode.
 first	.block
 	move.w d6, d5
@@ -345,6 +478,10 @@ Package	.res byte, pkg.HEADER_BYTES
 Table	.res byte, ROWS*pkg.ROW_BYTES
 Registers	.res byte, 4*pkg.REGISTER_BYTES
 Empty	.res byte, pkg.HEADER_BYTES
+Wide	.res byte, pkg.HEADER_BYTES
+WideRows	.res byte, 256*pkg.ROW_BYTES
+Owners	.res byte, ranges.OWNER_BYTES
+Fence	.res word, 1
 DosBase	.res long, 1
 OutputHandle	.res long, 1
 ReturnCode	.res long, 1

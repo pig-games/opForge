@@ -4,6 +4,7 @@
 	.cpu 68020
 	.include "../../debug/telemetry_macros.i"
 	.use opforge.packages.format as package
+	.use opforge.packages.candidate_ranges as candidateRanges
 	.include "../../packages/candidate_tables.i"
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.source.records as source
@@ -56,8 +57,10 @@ TrialUsed	.res scopes.REFERENCE_MASK_BYTES
 ResultUsed	.res scopes.REFERENCE_MASK_BYTES
 Diagnostic	.long ?  ; template in high word, packed source offset+1 in low word
 KnownMnemonic	.word ?
+Owners	.long ?
+Resume	.word ?
 	.endstruct
-WORK_BYTES = Work.KnownMnemonic+2
+WORK_BYTES = Work.Resume+2
 	.section code, kind=code
 	.pub
 
@@ -150,10 +153,18 @@ lineWithFacts	.block
 
 ; As lineWithFacts; D1 is zero or a template and its packed source offset+1.
 lineWithRefusal	.block
+	moveq #0, d1
+	bra.w lineWithIndex
+	.bend  ; lineWithRefusal
+
+; Same ABI as lineWithRefusal. D1 in = index for A1 or zero to scan
+; the entire table. Owner traversal is local to this invocation.
+lineWithIndex	.block
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_OPERAND
 	movem.l d1-d7/a0-a6, -(sp)
 	suba.w #WORK_BYTES, sp
 	movea.l sp, a6
+	move.l d1, Work.Owners(a6)
 	move.l d0, Work.Capacity(a6)
 	move.l a0, Work.Record(a6)
 	move.l a1, Work.Package(a6)
@@ -245,9 +256,11 @@ splitRoles
 	bsr.w table
 	bne.w invalid
 	movea.l a0, a5
-row
-	tst.l d5
+	clr.w Work.Resume(a6)
+span
+	bsr.w keySpan
 	beq.w publish
+row
 	move.w Work.Name(a6), d0
 	cmp.w package.Row.Name(a5), d0
 	bne.w nextRow
@@ -300,7 +313,9 @@ mergeUsed
 nextRow
 	adda.w #package.ROW_BYTES, a5
 	subq.l #1, d5
-	bra.w row
+	bne.w row
+	tst.w Work.Resume(a6)
+	bne.w span
 publish
 	tst.w Work.Proven(a6)
 	bne.w publishFacts
@@ -333,8 +348,22 @@ return
 	.TELEMETRY_SERVICE_LEAVE
 	tst.l d0
 	rts
-	.bend  ; lineWithRefusal
+	.bend  ; lineWithIndex
 	.priv
+
+; Start with the checked full table in A5/D5. Return the next span
+; in the same registers. Scanning by name and qualifier preserves the
+; known-mnemonic observation even if no shape is structurally compatible.
+keySpan	.block
+	movea.l Work.Package(a6), a0
+	movea.l Work.Owners(a6), a1
+	move.l Work.Name(a6), d0
+	move.w Work.Resume(a6), d1
+	jsr candidateRanges.keySpan
+	move.w d0, Work.Resume(a6)
+	tst.l d5
+	rts
+	.bend  ; keySpan
 
 ; No ordinary structural row proved this operand list. A proven diagnostic
 ; is terminal once reached, so its operands need no value definitions.
@@ -347,9 +376,11 @@ matchUnaccepted	.block
 	move.l package.Header.Rows(a4), d0
 	movea.l a4, a5
 	adda.l d0, a5
-next
-	tst.l d5
+	clr.w Work.Resume(a6)
+span
+	bsr.w keySpan
 	beq.w done
+next
 	cmpi.b #package.RECIPE_DIAGNOSTIC, package.Row.Recipe(a5)
 	bne.w advance
 	move.w Work.Name(a6), d0
@@ -469,7 +500,9 @@ clear
 advance
 	adda.w #package.ROW_BYTES, a5
 	subq.l #1, d5
-	bra.w next
+	bne.w next
+	tst.w Work.Resume(a6)
+	bne.w span
 done
 	rts
 	.bend  ; matchUnaccepted

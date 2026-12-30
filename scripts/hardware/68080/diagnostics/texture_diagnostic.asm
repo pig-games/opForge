@@ -9,10 +9,12 @@ SysBase = 4
 OpenLibrary = -552
 CloseLibrary = -414
 PutStr = -948
+        .include "texture_limits.i"
 start:
         MOVEM.L D2-D7/A2-A6,-(SP)
         LEA (A10),A5
-        LEA saved,A0
+        .BoundUpperXY
+        .SeedD1Aliases
         DATASTM D10,#0,(A0)+
         DATASTM D11,#0,(A0)+
         DATASTM D18,#0,(A0)+
@@ -203,10 +205,12 @@ start:
         DATASTM D19,#0,(A0)+
         DATASTM D27,#0,(A0)+
         LEA saved,A0
+        .LoadD1Aliases A0
         DATALDM (A0)+,D10,#1
         DATALDM (A0)+,D18,#1
         DATALDM (A0)+,D26,#1
         LEA 0(A5),A10
+        .RestoreUpperXY
         ; Capture raw diagnostic data. No CPU pass/fail assertion is made.
         LEA dos_name,A1
         MOVEQ #36,D0
@@ -265,7 +269,10 @@ output_name:
 observed_msg:
         .byte "OBS texture_diagnostic",10,0
         .align 4
+d1_aliases:
+        .long $192a3b4c,$40516273,$748596a7
 saved:
+        .long 0,0,0
         .long 0,0,0,0,0,0
 decoys:
         .long 13,$a1b2c3ad,7,$aabbccee,9,$d1e2f3fd

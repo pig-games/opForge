@@ -13,6 +13,15 @@ start:
         MOVEX.L D18,D5
         MOVEX.L D19,D6
         LEA (A10),A5
+        ; A10 can select upper coordinates. Keep the fixture standalone
+        ; and use the same bounded A11/A12 decoys as texture_limits.i.
+        LEA (A11),A0
+        LEA (A12),A1
+        MOVEM.L A0-A1,-(SP)
+        MOVEA.L #$00028000,A0
+        LEA 0(A0),A11
+        MOVEA.L #$00014000,A0
+        LEA 0(A0),A12
         ; Address coordinates are 3.5 and 2.25, data-register decoys
         ; are 5 and 3. All eight coordinates/stride combinations are distinct,
         ; and stay within a guarded 64-byte texture. Expected offset = 17;
@@ -123,6 +132,9 @@ failed:
         MOVEQ #10,D2
         LEA fail_msg,A2
 report:
+        MOVEM.L (SP)+,A0-A1
+        LEA 0(A0),A11
+        LEA 0(A1),A12
         LEA 0(A5),A10
         MOVEX.L D5,D18
         MOVEX.L D6,D19

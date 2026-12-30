@@ -8,10 +8,12 @@ SysBase = 4
 OpenLibrary = -552
 CloseLibrary = -414
 PutStr = -948
+        .include "texture_limits.i"
 start:
         MOVEM.L D2-D7/A2-A6,-(SP)
         LEA (A10),A5
-        LEA saved,A0
+        .BoundUpperXY
+        .SeedD1Aliases
         DATASTM D13,#0,(A0)+
         DATASTM D21,#0,(A0)+
         DATASTM D29,#0,(A0)+
@@ -64,7 +66,9 @@ start:
         TEX (A10,A3,A4*D5),D1
         MOVE.L D1,(A1)+
         LEA 0(A5),A10
+        .RestoreUpperXY
         LEA saved,A0
+        .LoadD1Aliases A0
         DATALDM (A0)+,D13,#0
         DATALDM (A0)+,D21,#0
         DATALDM (A0)+,D29,#0
@@ -72,7 +76,10 @@ start:
 observed_msg:
         .byte "OBS stride_controls",10,0
         .align 4
+d1_aliases:
+        .long $192a3b4c,$40516273,$748596a7
 saved:
+        .long 0,0,0
         .long 0,0,0
 seeds:
         .long 13,7,9

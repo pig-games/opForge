@@ -72,6 +72,29 @@ The last rows test loss of precision across a read and restore. They do
 not expose the overflow bits. Assemble the whole program and retain the
 literal control words and observed bytes even if a prediction differs.
 
+## Bounded upper coordinates
+
+Rebuild `texture_diagnostic`, `stride_controls`, `rex_controls`, `raw_tex`
+and `raw_rex` with [texture_limits.i](texture_limits.i). The separate
+`texture_banked` fixture has the same coordinate setup inline. Each saves
+A11 and A12, sets them to 2.5 and 1.25 in 16.16 format, then restores
+both. This bounds the [alternate Y source on Core 13035](../core13035.md#tex-and-rex-register-selection)
+even if a run starts with unrelated register contents. The older binaries
+did not initialize A12. Keep them for evidence only.
+
+`texture_diagnostic` and `stride_controls` also save and restore D9, D17
+and D25. They seed these registers with $192A3B4C, $40516273 and
+$748596A7 so the high 24 bits of D1 can reveal the stride bank. The
+instruction words, result layouts and self-check expectations are unchanged.
+The revised inputs can change the captured bytes.
+
+Use the read-only field controls first. Check register seeds, addresses
+and bounds before a matching write. For example, the last A10 case in
+`raw_tex` has X=6.5, A4=2.25, A12=1.25 and D5=6. Using A4 predicts
+offset 18 ($92) and using A12 predicts offset 12 ($8C). The corresponding
+`raw_rex` writes $34. Compare the entire payload and both guards. A new
+target needs its own observations for these predictions.
+
 ## Follow-up captures
 
 Keep `capture.i` beside these sources when assembling. For `vector_math`

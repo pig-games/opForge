@@ -8,9 +8,11 @@ SysBase = 4
 OpenLibrary = -552
 CloseLibrary = -414
 PutStr = -948
+        .include "texture_limits.i"
 start:
         MOVEM.L D2-D7/A2-A6,-(SP)
         LEA (A10),A5
+        .BoundUpperXY
         LEA saved,A0
         DATASTM D17,#0,(A0)+
         DATASTM D21,#0,(A0)
@@ -43,6 +45,7 @@ start:
         MOVEQ #$34,D1
         .word $ff32,$513f,$c00b
         LEA 0(A5),A10
+        .RestoreUpperXY
         LEA saved,A0
         DATALDM (A0)+,D17,#0
         DATALDM (A0),D21,#0

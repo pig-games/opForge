@@ -58,6 +58,15 @@ result, launch, or timeout as a hardware pass.
 
 TEX/REX use the hardware-confirmed mode 110 and address-coordinate bits 15 and 3 set in the final word; the former mode-101 decoder sheet entry is not used.
 
+**Before another texture run**, rebuild `texture_banked` and the
+[five older diagnostics](diagnostics/README.md#bounded-upper-coordinates).
+Their original Hunks left A12 unspecified. On Core 13035 an A10 base
+can select A12 for Y, so an old REX could write outside the buffer.
+Keep the historical receipts with their original binaries. Verify
+the read-only TEX controls on the new target before any REX writes.
+The rebuilt fixture keeps the same expected offset and data checks,
+with A11 and A12 saved, bounded and restored on both result paths.
+
 The VMOVE16C probe deliberately uses distinct D3/D6, D16/D1 and D20/D9
 counts. CoreTester verified D2 with extension word $2419, demonstrating
 the split count-register field (low nibble in bits 15:12, high bit in bit
@@ -137,6 +146,9 @@ OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536 cargo test --locked -p asm --lib -- \
 ```
 
 The four focused groups check 19 diagnostics and their instruction controls.
+The arithmetic group also verifies short and word branches around
+`MOVIW.L`, including the immediate sign, a second skipped instruction
+and a memory destination. The words check the branch span only.
 The remaining group discovers the other 69 programs in both directories.
 Each program requires fresh guest completion, exit code zero and a complete
 Hunk matching the Rust assembler byte for byte. FS-UAE runs the assembler

@@ -77,12 +77,78 @@ pub(super) fn remaining_probe_cases() -> Vec<Case> {
                 cases.push(probe_hunk(
                     &dir,
                     name,
-                    &["bank_pairs.i", "vector_sources.i"],
+                    &["bank_pairs.i", "vector_sources.i", "texture_limits.i"],
                 ));
             }
         }
     }
     cases
+}
+
+fn code_words(case: &Case) -> Vec<u16> {
+    let hunk = case.expected.as_ref().unwrap();
+    let code_longs = u32::from_be_bytes(hunk[28..32].try_into().unwrap()) as usize;
+    hunk[32..32 + 4 * code_longs]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_be_bytes)
+        .collect()
+}
+
+#[test]
+fn m68080_texture_probes_bound_and_restore_upper_coordinates() {
+    // Save A11/A12 via A0/A1. The decoys are 2.5 and 1.25 in 16.16 format.
+    let setup = [
+        0x41cb, 0x43cc, 0x48e7, 0x00c0, 0x207c, 2, 0x8000, 0x4768, 0, 0x207c, 1, 0x4000, 0x4968, 0,
+    ];
+    let restore = [0x4cdf, 0x0300, 0x4768, 0, 0x4969, 0];
+    for (folder, name, counts) in [
+        ("fixtures", "texture_banked", [2, 2]),
+        ("diagnostics", "texture_diagnostic", [10, 0]),
+        ("diagnostics", "stride_controls", [12, 0]),
+        ("diagnostics", "rex_controls", [0, 4]),
+        ("diagnostics", "raw_tex", [7, 0]),
+        ("diagnostics", "raw_rex", [0, 4]),
+    ] {
+        let case = probe_hunk(&probe_dir(folder), name, &["texture_limits.i"]);
+        let words = code_words(&case);
+        let start = words.windows(setup.len()).position(|w| w == setup).unwrap();
+        let end = words
+            .windows(restore.len())
+            .position(|w| w == restore)
+            .unwrap();
+        let mut trials = start + setup.len()..end;
+        if matches!(name, "texture_diagnostic" | "stride_controls") {
+            // These TEX operations can source the high bytes of D1
+            // from any of D9, D17 or D25. Seed and restore all three.
+            let save = [0xfe18, 0x9000, 0xfe98, 0x1000, 0xfe98, 0x9000];
+            let load = [0xfe19, 0x9002, 0xfe99, 0x1002, 0xfe99, 0x9002];
+            let reset = [0xfe18, 0x9002, 0xfe98, 0x1002, 0xfe98, 0x9002];
+            let seeds = [0x192a, 0x3b4c, 0x4051, 0x6273, 0x7485, 0x96a7];
+            let at = trials.start;
+            assert_eq!(words[at..at + 2], [0x41f9, 0]);
+            assert_eq!(words[at + 3..at + 9], save);
+            assert_eq!(words[at + 9..at + 11], [0x43f9, 0]);
+            assert_eq!(words[at + 12..at + 18], load);
+            let data = usize::from(words[at + 11]) / 2;
+            assert_eq!(words[data..data + 6], seeds);
+            assert_eq!(usize::from(words[at + 2]), 2 * data + 12);
+            let reset_at = words.windows(reset.len()).position(|w| w == reset).unwrap();
+            assert_eq!(words[reset_at - 3..reset_at], words[at..at + 3]);
+            trials = at + 18..end.min(reset_at - 3);
+        }
+        let mut observed = [0, 0];
+        for (i, w) in words.windows(3).enumerate() {
+            // A2 or A10, any stride/data bank, A3/A4 coordinates.
+            if w[0] & 0xfe3f == 0xfe32 && w[1] & 0xfe == 0x3e && w[2] == 0xc00b {
+                assert!(trials.contains(&i) && i + 3 <= trials.end, "{name}");
+                observed[usize::from(w[1] & 1)] += 1;
+            }
+        }
+        assert_eq!(observed, counts, "{name}");
+    }
 }
 
 #[test]
@@ -97,15 +163,7 @@ fn m68080_accumulator_probes_keep_movec_writes_confined_to_trials() {
         ("diagnostics", "raw_acc", 8),
     ] {
         let case = probe_hunk(&probe_dir(folder), name, &[]);
-        let hunk = case.expected.unwrap();
-        let code_longs = u32::from_be_bytes(hunk[28..32].try_into().unwrap()) as usize;
-        let words = hunk[32..32 + 4 * code_longs]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .copied()
-            .map(u16::from_be_bytes)
-            .collect::<Vec<_>>();
+        let words = code_words(&case);
         let saved = words.windows(save.len()).position(|w| w == save).unwrap();
         let finish: &[u16] = if name == "raw_acc" {
             // The raw probe copies D5 and D6 to D0 and D2 before MSAC.
@@ -157,7 +215,7 @@ pub(super) fn bank_probe_cases() -> Vec<Case> {
 
 fn mnemonic_hunk(name: &str, body: &str, expected: &[u8]) -> Case {
     let source = format!(
-        ".module main\n.cpu 68080\n.section code, kind=code\n{body}\
+        ".module main\n.cpu 68080\n.section code, kind=code\n{body}\n\
          .endsection\n.output \"out.bin\", format=hunk, sections=code\n.endmodule\n"
     );
     let dir = scratch();
@@ -307,6 +365,44 @@ pub(super) fn repeat_probe_cases() -> Vec<Case> {
     cases
 }
 
+fn moviw_branch_words() -> Case {
+    // INT 104 has one sign-extended word. The branch base is the
+    // address after the opcode, including when a displacement word follows.
+    let body = " CMP.L #4660,D0
+ BGE.S next1
+ MOVIW.L #4660,D0
+next1:
+ CMP.L #-4660,D0
+ BLT.S next2
+ MOVIW.L #-4660,D0
+next2:
+ CMPI.L #4660,D0
+ BLE.S next3
+ MOVIW.L #4660,D0
+next3:
+ BGE.W next4
+ MOVIW.L #4660,D0
+next4:
+ BGE.S next5
+ MOVIW.L #4660,D0
+ NOP
+next5:
+ BGE.S next6
+ MOVIW.L #4660,(A0)
+next6:
+ NOP";
+    let words: &[u16] = &[
+        0xb0bc, 0, 0x1234, 0x6c04, 0x303d, 0x1234, 0xb0bc, 0xffff, 0xedcc, 0x6d04, 0x303d, 0xedcc,
+        0x0c80, 0, 0x1234, 0x6f04, 0x303d, 0x1234, 0x6c00, 6, 0x303d, 0x1234, 0x6c06, 0x303d,
+        0x1234, 0x4e71, 0x6c04, 0x30bd, 0x1234, 0x4e71,
+    ];
+    let bytes = words
+        .iter()
+        .flat_map(|w| w.to_be_bytes())
+        .collect::<Vec<_>>();
+    mnemonic_hunk("moviw-branches", body, &bytes)
+}
+
 pub(super) fn arithmetic_probe_cases() -> Vec<Case> {
     let vector = diagnostic_hunk("vector_math", &["vector_sources.i"], 1504);
     let hunk = vector.expected.as_ref().unwrap();
@@ -392,5 +488,6 @@ pub(super) fn arithmetic_probe_cases() -> Vec<Case> {
     source.push_str(" FSNE D1\n FBEQ after\n MOVEQ #15,D2\nafter:\n NOP\n");
     expected.extend([0xf2, 0x41, 0, 14, 0xf2, 0x81, 0, 4, 0x74, 15, 0x4e, 0x71]);
     cases.push(mnemonic_hunk("arithmetic-words", &source, &expected));
+    cases.push(moviw_branch_words());
     cases
 }

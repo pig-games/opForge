@@ -328,11 +328,14 @@ ending in `61 82 A3 C4`. See “PC-relative extension results” in
 
 On 2026-12-30 the companion `branches.c` and `branches-main.c` C probes
 matched the debug objects and linked executables from ordinary Apollo GAS
-using its automatically sized `j` forms at `-O0` and `-O2`. Both builds
-ran on a physical A6000 with a 68080 caller and link. They tested both
-outcomes of a GCC `asm goto`, a backward byte branch, a word branch
-and a long subroutine call with a `+2` addend. Both returned zero and
-wrote `11 22 33 44 55 66 77 88 00 00 00 08`. See “Integer branch results”
+using its automatically sized `j` forms at `-O0` and `-O2`. The probes
+tested both outcomes of a GCC `asm goto`, a backward byte branch, a word
+branch and a long subroutine call with a `+2` addend.
+
+At each optimization level the same 68080 probe object ran in FS-UAE
+with a 68040 caller and link, and on a physical A6000 with a 68080
+caller and link. All four runs returned zero and wrote
+`11 22 33 44 55 66 77 88 00 00 00 08`. See “Integer branch results”
 in the companion `gas/README.opforge` for the AmigaCtl job IDs.
 
 ### Fixed addressing verification

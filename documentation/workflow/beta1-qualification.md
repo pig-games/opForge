@@ -15,6 +15,13 @@ Record the final candidate and its artifact checksums separately.
 
 ## Final candidate checklist
 
+- [ ] Recheck the [68080 instruction forms](../opForge-reference-manual.md#68080-instruction-forms)
+  against Apollo's official release when available. Until then use the
+  [public decoder](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/main/sources/official/cpu-decoder/decoder_cpu.ods)
+  and confirmed corrections from Gunnar. Check the README, release notes,
+  migration guide and all manual formats in both distributions. Keep
+  build-specific results and open questions in the
+  [engineering matrix](../../scripts/hardware/68080/README.md).
 - [ ] Complete Erik's editorial review of the [reference manual](../opForge-reference-manual.md).
   After edits, regenerate the PDF and AmigaGuide and check examples and links.
 - [ ] Record the final Git SHA. Run the [quality and workflow gates](README.md#validation-follows-risk)

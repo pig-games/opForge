@@ -84,13 +84,11 @@ when migrating an imported statement, preview its actual expansion.
 
 A scanner warning means the converter needs a human decision. An instruction
 may already assemble, yet have a different size or encoding. In the
-[ApolloDemo comparison](#apollodemo-field-check), all four routine bodies match
-Willem's patched vasm byte for byte in a flat comparison. Desktop also
-assembles all four original files into linkable Hunk objects. You can
-[replace one object or rebuild all four](#replace-one-object-in-apollodemo)
-without editing the sources, headers or Makefile. The final executable is
-identical with the tested compiler and linker. Keep vasm for files outside
-the supported subset. See the separate [AmigaOS status](#amigaos-follow-up).
+[ApolloDemo comparison](#apollodemo-field-check), three routine bodies
+match patched vasm byte for byte. You can
+[replace one object](#replace-one-object-in-apollodemo) without editing
+the source or headers. Check vector routines separately before linking.
+See the [AmigaOS status](#amigaos-follow-up).
 
 ## How this fits into the architecture
 
@@ -469,8 +467,8 @@ Checked `mot.i` statements emit literal shortcuts including `MOVEQ`,
 `move.l #72,d3` emits `7648`. Decisions that need symbol values, provenance
 or displacement ranges stay in the family. The shared assembler tracks
 chosen widths across bounded layout passes. An unstable layout fails.
-The supported choices cover the [ApolloInvaders check](#apolloinvaders-field-check).
-They do not emulate every vasm optimization. In particular, opForge retains
+The [ApolloInvaders check](#apolloinvaders-field-check) explains the
+limits of this preset. For example, opForge retains
 jumps to the next label and zero arithmetic. It keeps `suba.w #$8000,a0`
 because subtracting the sign-extended word adds 32768. Replacing it with
 `lea -32768(a0),a0` would change the result.
@@ -767,53 +765,42 @@ the requested memory classes use a [named Hunk object](#named-sections-on-amigao
 
 ### Moving classic instructions on the 68080
 
-For the current 68080 core, translate old F2-family instructions to the
-current FC forms explicitly; retaining the old encoding is not the goal.
-Use the same CPU package revision on each host. The converter leaves
+For `.cpu 68080`, translate classic FPU instructions to the FC forms
+explicitly. Use the same CPU package revision on each host. The converter leaves
 instruction arithmetic and precision choices to you.
 
-| Classic source | Current 68080 source | Instruction words |
+| Classic source | 68080 source | Instruction words |
 |---|---|---|
 | `move.l $4.w,A6` | unchanged | `2C78 0004` |
 | `fmul.s #2,FP1` | `fmul.s #2,FP1,FP1` | `FC3C 112B 4000 0000` |
 | `fmove.s FP1,(A0)+` | `fstore.s FP1,(A0)+` | `FC18 1022` |
 | `move.l (A0,D0*4),A0` | `move.l (A0,D0.w*4),A0` | `2070 0400` |
-| `divu.l #18200,D3` | unchanged | `4C7C 3003 0000 4718` |
+| `divu.l #18200,D3` | unchanged | `4C7C 3000 0000 4718` |
 
 For a compact scaled index the adapter supplies the default word width
 in `MOVE.L` and `MOVEA.L` with an address register destination.
 An empty `*` comment separated by whitespace after that complete form
 is accepted. Use `;` when converting. The earlier `*` is multiplication.
 
-Do not use the historical `WORD_FMUL` helper to select a two-operand
-FPU instruction for the current 68080. It is not a current FC encoding.
-For fractional literal values, provide an independently prepared IEEE-754
-memory constant and load the value with the current FPU instruction.
+Use three operands for `FMUL`. For fractional values, provide an
+IEEE-754 memory constant and load it with `FLOAD.S` or `FLOAD.D`.
 
 ### Moving 68080 vector code
 
-Current AMMX uses 128-bit vector registers, V0–V31. Historic
-64-bit scalar-register AMMX forms are not accepted on the current
-target. Review register width, memory layout and mask semantics before
-manually migrating to the current forms. For example, use
-`VADD.B V0,V1,V2` for current vector byte addition,
-`VMOVE16 (A0)+,V0` for current 16-byte load, and
+AMMX uses 128-bit vector registers, V0–V31. Check register width,
+memory layout and mask semantics when migrating vector code. Use
+`VADD.B V0,V1,V2` for vector byte addition,
+`VMOVE16 (A0)+,V0` for a 16-byte load, and
 `STOREMASK V3,D17,(A2)` for a 16-bit byte write mask.
 Pair-producing instructions require an even destination V register.
 
-On A6000 Cores 13020 and 13035, use A0–A7 for VMOVE and FPU
-memory operands. Use a register or memory source for `SPLATL`.
-For TEX and REX, keep the base in A0–A7 and the stride and data
-in D0–D7. Confirm that these registers are free before assigning them.
-For an indexed VMOVE16 source on Core 13020, compute the address
-with `LEA` into a free low address register, then use an indirect load.
-See the [68080 instruction forms](opForge-reference-manual.md#68080-instruction-forms)
-and the [A6000 hardware results](../scripts/hardware/68080/README.md).
-
-Do not use the historical `MOT_MASK3` helper to reproduce old STOREM3
-instructions on the current target. The converter does not translate
-old instruction semantics automatically. Use the exact matching CPU
-package and assembler on each host.
+For a counted byte copy, write `VMOVE16C (A0),(A1),D3` with the count
+register last. For a register list, `VSTOREM V4,#1,(A1)+` stores V4
+and V5. The immediate is the number of registers minus one.
+For a scaled source address, use `LEA 0(A0,D3.W*4),A2` followed by
+`VMOVE16 (A2),(A1)` when A2 is free. See the
+[68080 instruction forms](opForge-reference-manual.md#68080-instruction-forms).
+Use the matching CPU package and assembler on each host.
 
 ## Safe subset
 
@@ -861,30 +848,18 @@ The raw binary comparison below establishes no linkable object equivalence.
 
 ### ApolloInvaders field check
 
-Run Desktop opForge from [ApolloInvaders at 81d8bd0e](https://github.com/WDrijver/ApolloInvaders/tree/81d8bd0e6a8eb63d185ffa37adc837ca6917249e).
-The source, relative filenames and all 330 assets can stay unchanged.
-Use a separate output name to preserve Willem's build.
+Before assembling a project such as ApolloInvaders,
+check its vector operations and mask registers against the
+[68080 instruction forms](opForge-reference-manual.md#68080-instruction-forms).
+The `vasm-speed` preset optimizes instruction sizes. It cannot infer
+a vector's layout or translate a mask between instruction sets.
+A source that depends on a different vector width needs a port first.
 
-```sh
-mkdir -p build
-opforge --no-env --cpu 68080 --syntax mot --syntax-optimizations vasm-speed -Iassets --hunk build/Invaders.opforge src/ApolloInvaders.s
-```
+For a compatible project checkout, use the
+[Hunk comparison tool](../tools/check_apolloinvaders.py) with the same
+source, asset files and include paths for both assemblers. Start with
+`--variant release`. Compare the output before measuring build times.
 
-Add `-DPERFMETER=1` or `-DBENCH=1` for the other configurations. Use
-`--labels build/Invaders.lbl` for a separate symbol file. Expect seven
-warnings about raw `STOREM3` mask fields. Keep them visible. `--Werror`
-rejects these spellings. The four explicit ApolloDemo aliases in the
-editor settings do not enable the additional Desktop optimizations.
-
-To compare from the opForge checkout, point the [checker](../tools/check_apolloinvaders.py)
-at the project and external ApolloCrossDev assembler. Python is only
-needed for this verification. Use `--variant release` to check one build.
-
-```sh
-python3 tools/check_apolloinvaders.py --project "$INVADERS" --opforge target/release/opforge --vasm "$PREFIX/bin/vasmm68k_mot"
-```
-
-The checker assembles release, debug, meter and bench into temporary files.
 For each variant, `assembly_seconds` measures wall time around each assembler
 process, including asset reads and the fresh output write. Checkout setup
 and Hunk comparison are outside that interval. Run a release build with
@@ -906,15 +881,8 @@ the loaded images agree. The debug check compares loadable content and
 requires a separate opForge label file. It excludes embedded vasm symbols
 and line records. This check covers assembly only.
 
-The [AmigaOS release check](#native-asset-and-instruction-checks) assembled
-the same unmodified source and 330 assets under FS-UAE with 2 MiB Chip
-and 6 MiB Fast RAM. The complete 147,704,096-byte executable matched
-Desktop exactly. The other three configurations were checked on Desktop.
-Use the pinned ApolloCrossDev assembler as the reference. The separately
-distributed AmigaOS vasm 2.0g ran out of memory at 8 MiB. With 256 MiB
-of additional Zorro III RAM it produced the same DATA and BSS but a
-different CODE section and relocation set. See the [native subset](#native-subset)
-for other projects.
+See the [AmigaOS checks](#native-asset-and-instruction-checks) for
+asset paths and the memory needed for large Hunk files.
 
 The [native performance comparison](performance/vm-efficiency.md#native-statement-render-policy-reuse)
 measures the cost of making compatibility statements visible, even when the
@@ -922,40 +890,36 @@ source never calls them. It includes both original and converted builds.
 
 ### ApolloDemo field check
 
-Desktop assembles the four [original ApolloDemo sources](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
-with their original filenames and implicit modules. No wrapper, `.use`,
-source conversion or Python step is required. The `vasm-speed` preset covers
-the three `-opt-speed` choices used here. The rest of the C build,
-including the linker, still uses Willem's toolchain.
+Desktop assembles three [ApolloDemo sources](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Projects/ApolloDemo)
+with their original filenames and implicit modules. `WaitVBL`, `CPUDelay`
+and `TakeOver` use the three size choices below. The fourth routine,
+`EndianSwap8`, needs a vector port. Its loop swaps adjacent bytes in
+eight-byte blocks. Preserve the loop stride and tail handling when
+choosing the [vector operations](#moving-68080-vector-code).
 
 Use the assembler from [ApolloCrossDev's installer](https://github.com/WDrijver/ApolloCrossDev/blob/96bd2d8977670fc22787c208d732317d0167cb64/GCC-6.50-Dev-MacOS.sh).
 It builds vasm 2.0g with [both Apollo patches](https://github.com/WDrijver/ApolloCrossDev/tree/96bd2d8977670fc22787c208d732317d0167cb64/Compilers/_archives/vasm).
 The test used CPU backend 2.8d, Motorola syntax 3.19f and
 [DevPac headers at 979237c](https://github.com/WDrijver/DevPac/tree/979237caa1a6adf78a4a62df80012503b04a38c9/Include).
-The older vasm 1.8g used for the small fixtures rejects `DBRA.L`.
-Keep the long counter in this project.
 
-| Routine | Flat bytes matched | Padded CODE | Linked entry | Build alias and local offsets |
-|---|---:|---:|---:|---|
-| WaitVBL | 20/20 | 20 | `$94` | `SHORT_BEQ=BEQ`, `wait` at 0 |
-| CPUDelay | 26/26 | 28 | `$00` | `SHORT_BCS=BCS`, `.WaitLoop` at `$10` |
-| EndianSwap8 | 54/54 | 56 | `$1c` | None. Loops at `$0a` and `$24`, counters at `$1a` and `$2c` |
-| TakeOver | 64/64 | 64 | `$54` | `RESTORE_A=MOVEM.L`, `INTName` at `$2e` |
+| Routine | Flat bytes matched | Padded CODE | Build alias and local offsets |
+|---|---:|---:|---|
+| WaitVBL | 20/20 | 20 | `SHORT_BEQ=BEQ`, `wait` at 0 |
+| CPUDelay | 26/26 | 28 | `SHORT_BCS=BCS`, `.WaitLoop` at `$10` |
+| TakeOver | 64/64 | 64 | `RESTORE_A=MOVEM.L`, `INTName` at `$2e` |
 
-The **164-byte flat comparison** uses temporary copies without linkage,
+The 110-byte flat comparison uses temporary copies without linkage,
 with two vector headers for TakeOver and definitions for its three unresolved
-vectors. All instruction lines stay intact. The **168-byte object code
-comparison** uses unmodified inputs, including the original SDK includes
-and external references. The objects differ in unit names and symbol/debug
-records. Their code, external fields and final linked executable match.
+vectors. All instruction lines stay intact. The Hunk objects use unmodified
+inputs, including SDK headers and external references. The `vasm-speed`
+preset and the individual aliases produce identical opForge objects.
 
 **Branch encodings.** The [68080 package](../crates/opforge-families/src/m68080/package_programs.rs)
 measures `DBcc` and `FDBcc` from the displacement word. This is the
 instruction address + 2 for D0–D7 integer counters and + 4 with a BANK
 prefix or an FPU condition word. The default and `.W` use word counters.
 All three spellings require even displacements. Only `.L` sets bit 0.
-The two EndianSwap8 loops encode as `51c8 ffef` and `51c8 fff7`.
-This smaller example emits `4e71 51c8 fffd` in both assemblers.
+This example emits `4e71 51c8 fffd` with opForge and patched vasm.
 
 ```asm
 loop:
@@ -963,12 +927,10 @@ loop:
     dbra.l d0,loop
 ```
 
-The encoding fixes, postincrement `STORE` and `CLR.L An` belong to the
-68080 CPU implementation and also work under `--syntax opforge`. The
-[explicit size choices](#instruction-and-sdk-helpers) match the two short
-branches and the `2c5f` restore selected by vasm with `-opt-speed`.
-The Hunk code blocks for CPUDelay and EndianSwap8 each have one extra
-`4e71` padding word beyond the flat image.
+The [explicit size choices](#instruction-and-sdk-helpers) match the two
+short branches and the `2c5f` restore selected by vasm with `-opt-speed`.
+The Hunk code block for CPUDelay has one extra `4e71` padding word
+beyond the flat image.
 
 **Headers and linking.** TakeOver's `XREF _LVOCloseWorkBench` is followed
 by an `EQU`. The object defines `EXT_ABS $ffffffb2` (−78). The calls to
@@ -999,61 +961,29 @@ opforge --no-env --cpu 68080 --syntax mot --syntax-alias SHORT_BEQ=BEQ \
   --hunk-object ApolloWaitVBL.o ApolloWaitVBL.s
 ```
 
-For all four objects, set `PREFIX` to the installed Apollo GCC prefix,
-`OPFORGE` to the absolute path of the Desktop executable and `SDK` to the
-DevPac `Include` directory. Use paths without spaces. Start with a fresh
-copy of the project. Make does not track changes to the assembler command.
-
-```sh
-export PATH="$PREFIX/bin:$PATH"
-make PREFIX="$PREFIX" S_COMPILER="$OPFORGE" \
-  S_FLAGS="--no-env --cpu 68080 --syntax mot --syntax-optimizations vasm-speed -I$SDK --hunk-object \$@" build
-```
-
-The shell preserves `$@` for GNU Make to expand to each object filename.
-Use `build` to retain the objects. The checked-in Makefile stays unchanged.
-
 #### Reproduce the ApolloDemo check
 
-Set `APOLLO` to the pinned ApolloCrossDev checkout, `VASM` to the external
-patched assembler and `SDK` to the DevPac `Include` directory.
+Set `SDK` to the DevPac `Include` directory. From a clean copy of
+ApolloDemo, build each object under a separate name.
 
 ```sh
-cargo build --locked --profile test -p cli
-python3 -B tools/check_apollodemo.py \
-  --project "$APOLLO/Projects/ApolloDemo" --opforge target/debug/opforge \
-  --vasm "$VASM" --sdk "$SDK" --verbose
+mkdir -p build
+for name in ApolloWaitVBL ApolloCPUDelay ApolloTakeOver; do
+  opforge --no-env --cpu 68080 --syntax mot --syntax-optimizations vasm-speed \
+    -I "$SDK" --hunk-object "build/$name.o" "$name.s" || exit 1
+done
 ```
 
-The [probe](../tools/check_apollodemo.py) checks the source blob IDs, runs
-the original `-Fhunk -m68080 -m68881 -opt-speed -linedebug -kick1hunks`
-build with the SDK path, and compares `-Fbin` images in temporary directories.
-For each routine it compares the complete opForge object built with the
-preset to one built with the individual aliases. It also checks symbol
-offsets and the SDK probes. A separate two-call macro
-fixture combines `\@` labels, `XDEF` and `XREF` lists and relocated `DC.L`
-rows. It compares all Hunk records after the unit name with `-nosym`,
-including 28 code bytes, two local pointers, four external references
-and two exports.
-
-Append `--toolchain "$PREFIX"` for the C build using Apollo GCC 6.5.0b,
-libnix and the NDK. A link-only fixture combines references to an absolute
-vector with a `DC.L` table of pointers to a C global. It checks vector
-displacements −78 and −74, data addends 0, +4 and −4, and the matching
-+4 immediate. It compares every linked byte with the patched vasm build.
-
-The project comparison verifies the pinned C files, headers and Makefile, builds a
-fresh reference and replaces each object separately, then the first three
-together, then all four. Each relink checks the other objects and the full
-executable. Finally it rebuilds both C files and all four assembly files
-from scratch with the Make overrides above. Debug paths can change the
-digest across runs, so compare both links within one run. This checks
-linking only. It does not execute the program on AmigaOS or Apollo hardware.
+Compare the CODE sizes with the table above. Each exported entry is
+at offset zero. For `TakeOver`, check the three external references
+before linking. The [full project checker](../tools/check_apollodemo.py)
+also requires the fourth routine. It cannot certify an unmodified build
+of the pinned project.
 
 ## Editor actions
 
-For ApolloDemo, put these settings in the VS Code workspace alongside
-the SDK include path. They match the Make overrides above.
+For the three ApolloDemo objects, put these settings in the VS Code
+workspace alongside the SDK include path.
 
 ```json
 {
@@ -1116,7 +1046,8 @@ reviewed definitions. Standard calls need no `.use`, module wrapper or
 local copy of the library. Size-changing instruction aliases must be enabled
 in the project or imported explicitly. Match the [workspace settings](#editor-actions) to your build.
 For ApolloDemo, use `hunk-object`, the SDK include directory and the three
-instruction aliases. Open `ApolloEndianSwap8.s`, select lines 8–9 and run
+instruction aliases. To preview just the declarations in `ApolloEndianSwap8.s`,
+select lines 8–9 and run
 **opForge: Expand Selected Statements in Place**. Review the diff before
 choosing **Apply**.
 
@@ -1440,9 +1371,9 @@ path. With Willem’s original file, run this command in the project directory.
 opforge ApolloWaitVBL.s --cpu 68080 --syntax mot --syntax-optimizations vasm-speed --hunk-object ApolloWaitVBL.o
 ```
 
-Use the same preset for all four routines. It shortens the branches in
-`ApolloWaitVBL.s` and `ApolloCPUDelay.s`, leaves `ApolloEndianSwap8.s`
-unchanged and selects the register restore in `ApolloTakeOver.s`.
+The preset shortens the branches in `ApolloWaitVBL.s` and
+`ApolloCPUDelay.s` and selects the register restore in `ApolloTakeOver.s`.
+The vector routine requires a separate port.
 For the takeover routine, also supply the SDK include directory. For
 example, with the headers in `Work:Include` run
 
@@ -1612,36 +1543,13 @@ the Desktop checks alone.
 ### Reproduce the AmigaOS comparison
 
 Follow the [FS-UAE setup](../agents/rules/fs-uae.md) with a 64 KiB stack.
-Use the external paths from the [ApolloDemo check](#apollodemo-field-check).
-
-```sh
-cargo build --locked --profile test -p cli
-python3 -B tools/check_apollodemo.py \
-  --project "$APOLLO/Projects/ApolloDemo" --opforge target/debug/opforge \
-  --vasm "$VASM" --sdk "$SDK" --toolchain "$PREFIX" --fs-uae
-```
-
-The [guest tests](../crates/opforge-asm/src/tests/native_devpac.rs) require
-fresh FS-UAE completion and compare each complete object against Desktop.
-With the external toolchain, the checker compares code and exported offsets
-with the patched vasm objects, then substitutes each captured object alone
-and all four together in the C build. Every other input object stays
-byte-identical. Debug records and padding can differ between assemblers.
-The acceptance checks compare the complete linked executable and its four
-routine addresses within the same build. Omit `--toolchain "$PREFIX"` to
-skip relinking.
-
-All four FS-UAE objects matched Desktop byte for byte. Each exported its
-entry at offset zero. The padded CODE and linker-visible records matched
-patched vasm. The original C build produced the same 60,460 bytes after
-each individual replacement and with all four guest objects together.
-
-| Original source | Guest object bytes | CODE bytes including padding | Linked text offset |
-|---|---:|---:|---:|
-| `ApolloWaitVBL.s` | 100 | 20 | `$94` |
-| `ApolloCPUDelay.s` | 108 | 28 | `$00` |
-| `ApolloEndianSwap8.s` | 144 | 56 | `$1C` |
-| `ApolloTakeOver.s` | 252 | 64 | `$54` |
+For a project comparison, assemble the same three files as in the
+[ApolloDemo check](#apollodemo-field-check) on both hosts with the same
+filenames, CPU support package, options and SDK headers. Use a fresh
+destination for each object. Compare the complete files after a successful
+guest exit. For comparisons with patched vasm, check the CODE bytes,
+relocations and exported offsets separately because the unit name and
+debug metadata can differ.
 
 The separate [object controls](../crates/opforge-asm/src/tests/native_hunk_unit.rs)
 check 48 implicit CODE cases and 53 named section cases against
@@ -1650,17 +1558,6 @@ hand-derived records and expected rejections. To run both suites, use
 ```sh
 cargo test --locked -p asm --lib -- native_units_fs_uae unit_sections_fs_uae --ignored --test-threads=1
 ```
-
-The flat copies omit `XDEF` and `XREF`. `TakeOver` uses two SDK vector
-headers instead of the original include graph. The guest matched `WaitVBL`
-(20 bytes), `CPUDelay` (26), `EndianSwap8` (54), `TakeOver` (64) and the
-separate 30-byte SDK layout. The checker extracts 78 pairs of real spellings
-from the SDK listing and assigns 156 distinct test values. All 312 bytes
-must agree with Desktop, vasm and the expected big-endian sequence. The
-full SDK probe uses the 30 live headers selected by the vasm listing. Its
-2,741 equates and alignment bytes matched on all three assemblers (10,966
-bytes). This check and the original `ApolloTakeOver.s` object comparison
-both use the complete include graph. The linked program is not executed.
 
 ### Native asset and instruction checks
 
@@ -1701,12 +1598,9 @@ With `--cpu 68080 --syntax mot --syntax-optimizations vasm-speed`, the
 cover short and extended branches, checked immediate choices and local
 labels. The [Hunk probes](../crates/opforge-asm/src/tests/native_hunk_unit.rs)
 check section order, memory flags, relocation addends and a paged output
-larger than 8 MiB. The [external project test](../crates/opforge-asm/src/tests/native_invaders_project.rs)
-requires `OPFORGE_INVADERS_PROJECT` pointing to the project root and the
-FS-UAE settings in [the comparison instructions](#reproduce-the-amigaos-comparison).
-It checks the complete release executable against a fresh Desktop assembly.
-The separate START-to-DONE time measures the guest command as observed
-by the host. It excludes boot, staging and the Desktop comparison.
+larger than 8 MiB. For [project comparisons](#apolloinvaders-field-check),
+first confirm that the source assembles on Desktop. Measure the guest
+command from START to DONE, excluding boot, staging and the Desktop check.
 
 For a clean comparison, run the emulator alone, keep its CPU and memory
 profile fixed and use fresh build and scratch directories. Compare the
@@ -1715,22 +1609,10 @@ comparing times. For a self-build, record the cold rebuilt count and
 confirm zero reused objects. Report a warm run separately. A Desktop
 cross-build and an AmigaOS self-build measure different work.
 
-Run each case separately with a fresh guest workspace. The optional
-second case needs your own converted release source with an explicit
-`.output "out.bin", format=hunk, sections=...` naming the actual sections
-in order. Use paths relative to the assets include root. It assembles the
-translation in opForge syntax on both editions and checks both files
-against the original Desktop Motorola build. The release timing experiment
-resolved active conditions and made branch widths and PC-relative
-operands explicit. It does not imply that the migration script handles
-all of those decisions or preserves other build variants.
-
-```sh
-export OPFORGE_INVADERS_PROJECT="$INVADERS"
-cargo test --locked -p asm --lib native_invaders_project_fs_uae -- --ignored --nocapture --test-threads=1
-export OPFORGE_INVADERS_CONVERTED="$CONVERTED_RELEASE"
-cargo test --locked -p asm --lib native_invaders_converted_fs_uae -- --ignored --nocapture --test-threads=1
-```
+Run each case separately with a fresh guest workspace. When comparing
+a translated source, specify the same Hunk sections in the same order
+and use paths relative to the assets include root. Check active conditions,
+branch widths and PC-relative operands for every build configuration.
 
 ### Remaining native profile work
 

@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 8081d93eb7f36b9fe057de7ab8c0d215b4aaa80170c64b5c772f17cc73e686d2
+@remark Markdown SHA-256 780d4bbc0a1581ece9fbce09c63f8ce39309f6aa407fa028a9cc3dc80e16c08c
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -5530,11 +5530,9 @@ through 68080.
 shipped 68020+ full-extension addressing forms. 68040 additionally accepts
 MOVE16 and rejects CALLM, RTM, and MOVEC CAAR.
 
-The 68080 surface includes Apollo integer, AMMX, and FPU instructions,
-D0-D31 integer data registers, V0-V31 vector registers, FP0-FP31
-floating-point registers, and .fpu 68080. The target describes the current
-128-bit AMMX and FC floating-point decoder; it does not select historical
-core encodings.
+The 68080 target includes Apollo integer, 128-bit AMMX and FC
+floating-point instructions. It provides D0-D31 integer data registers,
+V0-V31 vector registers, FP0-FP31 floating-point registers and .fpu 68080.
 
 Common forms include moveq #7,d0 for an immediate, move.l (a0)+,d1 for
 postincrement, and move.l 4(a0),d1 for a displacement. The mnemonic suffix
@@ -5583,9 +5581,8 @@ legal on 68040, while .fpu 68080 is legal on 68080.
   .apollo on
   .apollo off
 
-On 68080, both settings are accepted. The CPU selector determines
-instruction availability; .apollo does not switch between current and
-historical decoder encodings.
+Both settings are accepted on 68080. Use .cpu 68080 to select the
+instruction set.
 @endnode
 
 @node 68080-instruction-forms "68080 instruction forms"
@@ -5595,22 +5592,14 @@ historical decoder encodings.
 @{b}68080 instruction forms@{ub}
 @{"Up" link e3-fpu-and-apollo-extensions}  @{"Contents" link MAIN}
 
-The hardware notes in this section refer to the A6000 with UniCorn Core
-13020 (EXP48.26) and Core 13035 (EXP48.28). The assembler keeps the
-requested register fields even where those cores selected a different
-register. Check other core revisions separately.
-
-The upper address registers A8-A15 also have the aliases B0-B7. The
-current decoder defines LEA, long ADDQ/SUBQ, and long CMP forms for these
-registers, not the historical direct MOVE.L or MOVEA.L forms. The
-assembler rejects those direct transfers. For a scaled brief index, LEA
+The upper address registers A8-A15 have the aliases B0-B7. Use LEA, long
+ADDQ/SUBQ and long CMP with these registers. For a scaled brief index, LEA
 16(A4,D2.L*4),A15 emits 4F 74 2C 10. Specify the scale explicitly,
 including *1 for an unscaled index. The base and index use low registers.
 CMP.L A15,D24 emits 71 0F C1 87, including the BANK prefix for the upper
-data register. Current vector arithmetic, splat, pack, and
-multiple-register operations can use upper address registers in indirect,
-postincrement, predecrement, and signed 16-bit displacement memory
-operands. Hardware qualification is separate.
+data register. Vector arithmetic, splat, pack and multiple-register
+operations can encode upper address registers in indirect, postincrement,
+predecrement and signed 16-bit displacement operands.
 
 For two data registers, MOVE, ADD, SUB, CMP, AND, OR and EOR with .B, .W
 or .L can select D0-D31. opForge adds a BANK word when either register is
@@ -5628,23 +5617,21 @@ source and AA for a memory destination. For example, ADD.L (A0),D15 emits
 04 DF 90. For EOR.L D15,(A0) the words are 71 04 BF 90. D0-D7 need no
 prefix.
 
-On Core 13035 all six operations selected the requested data register in
-the tested forms through A0 with D7, D15, D23 and D31. The same ADD and
-CMP programs also matched on Core 13020.
+SPLATB, SPLATW and SPLATL fill a V register with 16 copies of a byte,
+eight copies of a word or four copies of a long. For example, SPLATL
+#$74117622,V8 emits FE 3C 88 01 74 11 76 22.
 
-On both cores, SPLATL #imm32,Vn broadcast the four bytes following the
-immediate. Those bytes also executed. Use a register or memory source. For
-example, load a constant into D7 and use SPLATL D7,V8. Byte and word
-immediates worked in the tested cases.
+MOVE3Q #value,destination writes a long to writable memory. Use -1 or 1
+through 7. A zero instruction field encodes -1. Omit the instruction size
+suffix. The base and index use low registers. For example, MOVE3Q
+#-1,-4(A0,D2.L*4) emits 10 70 2C FC. With D2 = 4 it writes $FFFFFFFF at
+A0+12. Use a bare label or label.L for a relocatable address in a Hunk. An
+absolute word must be representable as a sign-extended 16-bit address.
 
-For 68080 MOVE2.B, MOVE2.W, and MOVE2.L transfers, use a memory effective
-address and a pair of data or address registers. MOVE2.W (A1),.pair(D2,D3)
-loads the pair and emits 0E 51 24 03. MOVE2.W .pair(D2,D3),(A1) stores it
-and emits 0E 51 2C 03. On both cores, byte and word postincrement loads
-into address registers replaced only the low byte or word. Ordinary
-MOVEA.W sign-extends. The tested postincrement cases gave the flags of two
-consecutive moves. Avoid depending on the flags across core revisions.
-Predecrement behavior is undefined.
+For MOVE2.B, MOVE2.W and MOVE2.L, use a memory effective address and a
+pair of data or address registers. MOVE2.W (A1),.pair(D2,D3) loads the
+pair and emits 0E 51 24 03. MOVE2.W .pair(D2,D3),(A1) stores it and emits
+0E 51 2C 03.
 
 For long integer arithmetic, MULU.L, MULS.L, DIVU.L, and DIVS.L accept
 D0-D31 as single-result data-register destinations. The source is a data
@@ -5656,37 +5643,23 @@ separate registers. DIVUL.L and DIVSL.L divide a 32-bit dividend and
 return a separate remainder and quotient in Dr:Dq. The two data registers
 must be distinct. For example, MULU.L D17,D31:D19 emits 4C 01 36 9F.
 
-The current 68080 provides VMOVE8 and VMOVE16, and the 16-byte masked
-variants VMOVE16.BM, VMOVE16.WM, VMOVE16C, VMOVE16C.BM, and VMOVE16C.WM.
-Use source, destination, and (for counted forms) the final D0-D31 count
-register. Apollo's VMOVE8/16 reference lists V registers, (An), (An)+,
--(An), d16(An) and absolute long sources. The assembler also accepts brief
-and full-extension indexed, PC-relative and explicit absolute short
-sources. Destinations are V registers, (An), (An)+, or -(An).
-Memory-indirect and 128-bit immediate operands are not accepted. Mask
-suffixes skip zero bytes or transparent $F81F words. The count limits
-write enables and leaves normal EA updates intact. A count of zero writes
-nothing, and counts of 16 or more are clamped to 16 bytes.
+Use VMOVE8 and VMOVE16 for eight- and sixteen-byte transfers. Write the
+source first and the destination second. Sources include V registers,
+(An), (An)+, -(An), d16(An) and absolute long addresses. Destinations are
+V registers, (An), (An)+ or -(An). To compute a scaled source address, use
+LEA 0(A0,D3.W*4),A2 then VMOVE16 (A2),(A1) with A2 available as scratch.
 
-On Core 13020, direct brief indexed VMOVE16 reads returned unexpected data
-at scales 1, 2, 4 and 8. Use a displacement or compute the address first.
-With A2 available as scratch, LEA 0(A0,D3.W*4),A2 followed by VMOVE16
-(A2),(A1) copied the expected bytes. The same sequence with D3.L*4 also
-worked.
-
-Use A0-A7 for VMOVE memory operands on both cores. VMOVE8 and VMOVE16 with
-A10/A11 encoded used A2/A3 for indirect, postincrement, predecrement and
-displaced-source tests. The assembler preserves the requested bank. VLOADM
-and VSTOREM used A10/A11 in the same tests.
+VMOVE16C takes a final count register D0-D31. A count of zero enables no
+writes. The count limits byte writes within a 16-byte transfer.
+Postincrement still advances the address by 16, even at zero. On both
+VMOVE16 and VMOVE16C, .BM skips zero bytes and .WM skips transparent $F81F
+words.
 
   .cpu 68080
   .org 0
       VMOVE16 (A0)+,(A1)+
       VMOVE16.BM V8,(A2)
       VMOVE16C (A6),(A7),D3
-
-Classic MOVE16 remains distinct from the current AMMX operation. The
-current decoder does not require source or destination data alignment.
 
 For indexed memory operands that accept full extensions, use an explicit
 .W or .L displacement, for example 4.W(A2,D1.W*2) or 6.L(A0,D1.W*4).
@@ -5700,24 +5673,10 @@ uses word size without a suffix. The package supports both directions with
 data or address registers and indirect, postincrement, or predecrement
 memory operands.
 
-For the current 68080 decoder, TEX (An,Ax,Ay*Dm),Dn loads a texture byte
-and REX Dn,(An,Ax,Ay*Dm) stores one. Dm supplies the stride. Use A0-A15
-for the base, A0-A7 for the coordinates, and D0-D31 for the stride and
-data. For example, TEX (A0,A2,A1*D3),D4 emits FE 30 34 3E 90 0A and REX
-D4,(A0,A2,A1*D3) emits FE 30 34 3F 90 0A. The tested positive 16.16
-coordinates used their integer parts.
-
-On both cores, use A0-A7 for the base and D0-D7 for stride and data. The
-D21 stride followed D5, and REX with D17 stored the low byte of D1. In an
-earlier A10 test the offset equalled X alone. That test left A12
-unspecified.
-
-On Core 13035, TEX (A10,A3,A4*D5),D1 and the corresponding REX used A12
-for Y. With A3 = 3.5, A4 = 2.25 and D5 = 6, changing A12 from 0.25 to 3.25
-to 5.25 moved the offset from 3 to 21 to 33 bytes. With A2 as the base, Y
-followed A4. Also, TEX (A2,A3,A4*D21),D1 wrote D1 using bits 31-8 from
-D17. Avoid relying on preservation of the destination's high bits with an
-upper-bank stride or data register.
+TEX (An,Ax,Ay*Dm),Dn loads a texture byte and REX Dn,(An,Ax,Ay*Dm) stores
+one. The encoding provides A0-A15 for the base, A0-A7 for the coordinates
+and D0-D31 for stride and data. For example, TEX (A0,A2,A1*D3),D4 emits FE
+30 34 3E 90 0A and REX D4,(A0,A2,A1*D3) emits FE 30 34 3F 90 0A.
 
 On the 68080, BRA, BSR and Bcc measure displacement from the address of
 the instruction plus two bytes. For an explicit short branch, use .B or .S
@@ -5768,29 +5727,15 @@ remember that MOVEX.L reverses byte order. Use DATALDM to load an
 unchanged long from memory.
 
 @{b}Reading an accumulator clears it.@{ub} MOVEC ACC0,D0 returns the visible 32
-bits. On Core 13020 these matched product bits 63-32 in single-product
-tests.
+bits. A single data register cannot save or restore the complete 48-bit
+accumulator.
 
-Avoid MOVEC D0,ACC0 for initialization or restore. It assembles, but
-Apollo reports that writes had no effect on a V4 test core. Reading after
-a write to a cleared ACC0 also gave zero on Core 13020.
-
-The Apollo MAC notes
-(https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/c6b8f898b0cf96128edded173359be99cabd4e2f/core/cpu-68080/prm/integer/mac.md#L58-L73)
-give a sequence for putting back the visible words. With both accumulators
-already cleared, load D1 with $80000000 and use MSAC D0,D1<<,ACC0 and MSAC
-D2,D1<<,ACC1. These encode as 4C00 1C24 and 4C02 1C35. Each subtraction
-puts the saved value in bits 63-32. The eight overflow bits and eight low
-precision bits are absent from the saved words. This sequence cannot
-restore the complete 48-bit state.
-
-On the 68080, classic MOVE16 (A0)+,(A1)+ emits F6 20 90 00. Current AMMX
+On the 68080, classic MOVE16 (A0)+,(A1)+ emits F6 20 90 00. AMMX
 operations use independent 128-bit registers V0-V31, separate from integer
-data registers D0-D31. Source/middle/destination vector operations use
-VADD.B (ea),Vb,Vd, VAND Va,Vb,Vd, and the other current vector mnemonics.
-Pair-producing UNPACKPIX, UNPACKBUSW, MERGEB, MERGEW, and MERGEL specify
-the first destination V register; it must be even. The second is the next
-register.
+data registers D0-D31. Three-operand vector instructions include VADD.B
+(ea),Vb,Vd and VAND Va,Vb,Vd. Pair-producing UNPACKPIX, UNPACKBUSW,
+MERGEB, MERGEW, and MERGEL specify the first destination V register; it
+must be even. The second is the next register.
 
 A symbolic PC-relative AMMX source uses the first effective address word
 as the PC base, four bytes after the start of the FE/FF instruction. With
@@ -5811,57 +5756,44 @@ address register list wraps from A15 to A0. For example, ADDRSTM
 A14,#3,(A6)+ stores A14, A15, A0 and A1. Take care with loads that include
 A7 (SP).
 
-On Core 13035, DATASTM D30,#3,-(A1) reduced A1 by 16 and stored D30, D31,
-D0 and D1 in ascending memory order. VSTOREM V30,#3,-(A1) reduced A1 by 64
-and stored V30, V31, V0 and V1 in that order.
-
-The 68080 target accepts 128-bit vector operations only; it does not
-encode 64-bit AMMX, retired texture variants or historical Line-A forms.
+DATASTM D30,#3,-(A1) selects four data registers. VSTOREM V30,#3,-(A1)
+selects four vector registers.
 
 For classic addressing, MOVE.W and MOVE.L from explicit absolute .w or .l
 addresses to An select MOVEA. With a 68020 or later package, move.l
 (a0,d0.w*4),a0 uses a brief index extension. Use .w or .l on the data
-index and a scale of 1, 2, 4 or 8. The same form accepts MOVEA.L.
-Single-destination DIVU.L #value,Dn and DIVS.L #value,Dn encode the
-destination in both register fields.
+index and a scale of 1, 2, 4 or 8. The same form accepts MOVEA.L. For
+single-destination DIVU.L #value,Dn and DIVS.L #value,Dn, the 68020, 68030
+and 68040 encode Dn in both register fields. The 68080 leaves the low six
+bits of the extension word clear. For example, DIVU.L #18200,D3 on the
+68080 emits 4C 7C 30 00 00 00 47 18.
 
-The current 68080 FPU uses independent registers FP0 through FP31. FADD,
-FSUB, FMUL, and FDIV take three operands. Omit the suffix for an
-FP-register source, or use .L (signed long integer), .S (binary32), or .D
-(binary64) for an effective-address source. For example, FADD FP0,FP1,FP2
-emits FC 00 12 E8. The current unary and comparison forms FSQRT, FNEG,
-FABS, FCMP, FINT and FINTRZ take a source and destination; FTST takes one
-source.
+The 68080 FPU uses independent registers FP0 through FP31. FADD, FSUB,
+FMUL, and FDIV take three operands. Omit the suffix for an FP-register
+source, or use .L (signed long integer), .S (binary32), or .D (binary64)
+for an effective-address source. For example, FADD FP0,FP1,FP2 emits FC 00
+12 E8. The unary and comparison forms FSQRT, FNEG, FABS, FCMP, FINT and
+FINTRZ take two operands. FTST takes one source.
 
 Use FLOAD.S (A0)+,FP16 or FSTORE.D FP20,(A2) for transfers. For
 FP-register copies, use FLOAD FP0,FP2 or FLOAD.D FP18,FP31; both spellings
 select a binary64 FP-register source. FLOADM.D (A2)+,FP0,#31 and FSTOREM.D
 FP18,#2,(A2)+ transfer 32 and 3 registers respectively; the literal repeat
 field is 0-31, and register numbering wraps modulo 32. Each register
-transfers eight bytes. Current scalar EA encoding accepts ordinary address
-modes and D0-D7 for .L or .S. Upper address registers A8-A15 (B0-B7) can
-be encoded for indirect, postincrement, predecrement and signed 16-bit
-displacement memory operands; multiple-register transfers accept upper
-indirect and update modes. Use A0-A7 for FPU memory operands on both
-cores. With A10/A11 encoded, double transfers used A2/A3 for indirect,
-postincrement, predecrement and displaced-source tests. Postincrement also
-selected the low pointers for .L, .S, FADD.D and two-register FLOADM.D and
-FSTOREM.D. This applies to the address registers. Both low and high FP
-registers were tested.
+transfers eight bytes. Scalar EA encoding accepts ordinary address modes
+and D0-D7 for .L or .S. Upper address registers A8-A15 (B0-B7) can be
+encoded for indirect, postincrement, predecrement and signed 16-bit
+displacement memory operands. Multiple-register transfers accept upper
+indirect and update modes.
 
 Use FSTORERZ.L for signed and FSTOREURZ.L for unsigned long conversion
 rounded toward zero. Ordinary displacement, scaled brief indexed, and
 non-indirect full-extension indexed address forms are supported for scalar
 memory operands.
 
-With FPCR zero on both cores, FINT rounded 2.5 to 3 and -2.5 to -3. FINTRZ
-gave 2 and -2. For the binary64 value $3FF0000018000000, FSTORE.S produced
-$3F800000. Rounding to nearest would give $3F800001. These observations
-cover finite inputs with FPCR zero.
-
-For a symbolic PC-relative source on a current 68080 FPU instruction, the
-PC base is the address of the first EA extension word, four bytes after
-the instruction starts. For example, at $1000 with value at $1010, FLOAD.L
+For a symbolic PC-relative source on a 68080 FPU instruction, the PC base
+is the address of the first EA extension word, four bytes after the
+instruction starts. For example, at $1000 with value at $1010, FLOAD.L
 value(PC),FP20 emits FC BA 40 01 00 0C. The same base applies to brief and
 full indexed operands. The CPU adds the scaled index at execution. Write
 value.W(PC,D1.W*4) or value.L(PC,D1.W*4) to force a word or long base
@@ -5870,28 +5802,18 @@ and stays 12.
 
 For direct integer or single-precision operands, move values from D8-D31
 through a free D0-D7 register. opForge rejects direct upper data
-registers. On Core 13020, trying to encode D17 by setting bit 8 of the D1
-form still selects D1. The candidate D9 and D25 encodings select A1. A raw
-FSTORE.L using either can overwrite the pointer in A1. This restriction
-does not limit the separate FP0-FP31 register file.
+registers. This restriction does not limit the separate FP0-FP31 register
+file.
 
 Use FMOVE.L with FPCR, FPSR or FPIAR for control-register transfers, for
-example FMOVE.L FPSR,D0. These control registers are distinct from the FP
-data registers. Do not modify FPCR during ordinary program execution;
-control-register state can be saved and restored during exception handling
-or task switching. Floating-point branches and supported transcendental
-operations such as FSIN and FCOS remain available. FP data-register
-operations use FC encodings, not classic FMOVE, FMOVEM, or two-operand
-arithmetic. BANK is integer-only. FPU arithmetic and transfer immediates
-use integer expressions converted to the specified IEEE-754 format; for
-example, FMUL.S #2,FP1,FP2 emits FC 3C 12 2B 40 00 00 00. @{b}AmigaOS@{ub} uses
-signed 32-bit integer expressions for this conversion.
+example FMOVE.L FPSR,D0. Use the FC forms above for FP data registers. The
+BANK prefix applies only to integer instructions. FPU arithmetic and
+transfer immediates use integer expressions converted to the specified
+IEEE-754 format. For example, FMUL.S #2,FP1,FP2 emits FC 3C 12 2B 40 00 00
+00. @{b}AmigaOS@{ub} uses signed 32-bit integer expressions for this conversion.
 
 MOVEC accepts D0-D31 and A0-A15 (including the B0-B7 aliases) for its
-general register operand. The MOVEC counters BPC, BPW, DCH, DCM, STR, STC,
-STB, and MWR are absent on some recent cores. IEP3 and its historical
-alias STH use register code $00C. Use the current target forms above for
-FPU transfers.
+general register operand. IEP3 uses register code $00C.
 @endnode
 
 @node fpu-and-mmu-operand-limits "FPU and MMU operand limits"

@@ -1,5 +1,8 @@
 # Apollo host scalar reader experiment
 
+Host optimization is paused. The [package size investigation](apollo-68080-package-growth.md)
+compares the two decoder revisions independently of the trial builds.
+
 ## Pinned baseline, 30 December 2026
 
 The optimization branch starts at `43ae3d679beed988d3857d052208fd3bf3a768dd`,
@@ -552,3 +555,93 @@ native charges the fetch first. At five deep call boundaries native
 reaches its own depth limit before Rust exhausts the step budget. These
 are separate from the eight success cases, whose expected postfix comes
 from the live Rust expression parser.
+
+## Isolating the recursion check
+
+The shared 68020 trial at `132ff3c8ad15ac3c07853628659265c9520fb511`
+keeps just the eight-byte comparison and branch in EXVM's CALL handler.
+The existing loop rejects a call on finding 17 prior frames for that
+target. Up to 16 total frames, even a stack made entirely of matches
+cannot trigger that error. The trial skips the loop only in that case.
+Target validation, the 512-frame bound, frame writes and the step budget
+remain in place. At 17 frames or more it still counts matching targets.
+The predicate and opcode paths are the pinned versions.
+
+An independent linked-image check followed the branch to the original
+frame write and enumerated all 131,071 match patterns at depths 0–16.
+The release 68020 Hunk grew to 3,014,448 bytes, SHA-256
+`349de7a072e277a9db8976fecf02ff473f20bda94b01dc923f2d61bf4976b15e`.
+The 68080 profile yielded 3,014,508 bytes, SHA-256
+`2e90fbbe3be1ccf68bd6c0e1407e48e39688c5e2778e8625fa61b81c337c7cda`.
+Both retained the pinned data and BSS sizes and the same 20 external
+packages. All profile decisions are made at assembly time. The eight
+bytes implement the algorithm in both profiles.
+
+### Isolated A6000 comparison
+
+On epoch 70, after a fresh transfer check, job `000000460000002a`
+reported Core 13062. AmigaCtl 11 reported Exec 51.3. EXP48.28 and
+ApolloOS 9.9.21b are from the last operator report. Two eight-pair
+jobs exchanged the order of the arms. Each invocation checked 664
+boundary and expression cases and ran 96 repetitions of 32 timed
+expressions. Both jobs returned all expected records. Times are
+microseconds per expression from the E-clock. MAD is the median
+absolute deviation within that arm and job.
+
+| Job | Arm | Median | Range | MAD | Faster pairs for trial |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `0000004600000050` | Pinned | 109.442 | 107.922–340.338 | 1.490 | |
+| Same | Trial | 96.270 | 94.197–221.869 | 1.986 | 7/8 |
+| `0000004600000060` | Pinned | 105.448 | 105.263–105.939 | 0.048 | |
+| Same | Trial | 92.287 | 92.171–92.471 | 0.100 | 8/8 |
+
+The second job's median fell by 12.5%. The first job was much noisier.
+These measurements isolate a shared EXVM change. An end-to-end benefit
+requires separate release measurements.
+
+### Game results and the interrupted baseline
+
+Job `0000004600000097` matched all 330 files and 147,173,361 bytes
+from the SD volume and again from private RAM. Both fresh Desktop
+assemblies produced the same Hunk as the [earlier game
+comparison](#game-input-compatibility). The A6000 used a fresh workspace
+and 65,536-byte Shell stack for each assembly. Each invocation verified
+the tool, start and completion records, zero return, output size and
+BLAKE2s over the complete file, then reclaimed its own scratch.
+
+| Converted, epoch 70 | Job | Prepare, s | Link, s | Finished, s | Job with verification, s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Pinned 68020 | `00000046000000b4` | 55.18 | 6.56 | 65.62 | 267.28 |
+| Eight-byte trial | `00000046000000c9` | 54.80 | 6.58 | 65.20 | 267.30 |
+
+Both output digests covered 147,704,096 bytes including the relocations.
+The logs agreed after removing times. The 0.42 s reduction in the
+assembler's own interval is a single comparison. It does not establish a
+repeatable gain or distinguish an order effect.
+
+The next job, `00000046000000de`, ran the **pinned 68020 baseline** on
+Motorola syntax. The last confirmed active sample was at 60.20 s.
+The next status read timed out and the operator reported a crash.
+The server subsequently reported epoch 71, the same job ID and fixture
+digest, and no worker. Releasing just that stale job returned code −1
+and restored idle. The retained 82 bytes contain startup and the
+pre-launch Shell marker. There is no return marker or verified
+output. The 69-byte result length is consistent with the header alone.
+Do not treat the later elapsed value on the abandoned marker as a
+timing. The trial did not run on the Motorola input.
+
+### What the interruptions establish
+
+| Observation | Evidence and limits |
+| --- | --- |
+| Epoch 57 pinned startup-check job | Lost completion. No confirmed fault location. |
+| Epoch 59 reader trial | Line-A requester named the task. The photograph lacks a reliable complete PC and segment base. |
+| Epoch 62 transfer | Submission interrupted. No accepted job ID in the host records. |
+| Epoch 63 transfer | Reboot reported during a copy and verification fixture with no assembler command. |
+| Epoch 66 game trial | Startup only. Neither assembly nor the subsequent file check has a completion record. |
+| Epochs 67 to 68 and 68 to 69 | Service epoch changes observed between jobs. No witnessed reset in either interval. |
+| Epoch 69 self-build trial and epoch 70 pinned game | Both logs end before the Shell return marker. Startup, assembly and the assembler's own I/O remain indistinguishable. Neither log establishes that the separate output reread began. |
+
+The pre-launch marker precedes the input/output handle check and
+`SystemTagList`. It cannot establish that the assembler gained control.
+Do not attribute all incidents to one executable or to one hardware cause.

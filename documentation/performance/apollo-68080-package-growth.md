@@ -161,7 +161,7 @@ separate output verification. Each row is a single observation.
 | Game and build | Job | Prepare, s | Link, s | Finished, s | Evidence |
 |---|---|---:|---:|---:|---|
 | Converted, historical three-target build | `0000004a00000262` | 18.72 | 25.78 | 48.34 | Complete, 18 sections verified |
-| Motorola, historical three-target build | `0000004a00000383` | 30.84 | 32.06 | 69.16 | Assembly complete, verification interrupted |
+| Motorola, historical three-target build | `0000004a00000383` | 30.84 | 32.06 | 69.16 | Complete, 18 sections verified after recovery |
 | Converted, current source, BS54 external | `0000004900000074` | 61.30 | 26.18 | 91.72 | Recovered log and file, excluded from statistics |
 | Converted, current source, BS55 external | `000000490000005c` | 42.36 | 26.62 | 72.82 | Complete, entire file verified |
 
@@ -171,7 +171,14 @@ reproduced the historical binary byte for byte. Its SHA-256 is
 It used the original ISA spellings and its own Rust reference.
 The historical medians were 49.86 s converted and 66.08 s Motorola.
 The separate AmigaDOS clock pair around the fresh commands measured
-48.46 and 69.30 s respectively.
+48.46 and 69.30 s respectively. Both historical files matched the
+147,704,096-byte reference with SHA-256
+`fc877808f5082ec176f19d36d8ed227c94809cba1db8bee0064b36abfa6a1e42`.
+After the crash between Motorola verification jobs, the guarded release
+cleared only the abandoned marker for `0000004a000003d5`. A fresh transfer
+check and Core 13062 reading preceded all 18 replacement section checks
+from `0000004b0000002b` through `0000004b0000012a`. The checks reread the
+closed file on disk without rerunning the assembler.
 
 The external packages used the same updated source and the pinned
 and first BS55 builds described below. Both files matched the new

@@ -657,5 +657,13 @@ The pre-launch marker precedes the input/output handle check and
 `SystemTagList`. It cannot establish that the assembler gained control.
 Do not attribute all incidents to one executable or to one hardware cause.
 
-The operator restarted the machine after a software update before the
-epoch 72 status check. Exclude that transition from the fault count.
+The operator confirmed that an unexpected epoch change indicates a crash
+on this installation. Count these incidents even when nobody saw the
+transition. An epoch alone does not distinguish a Workbench restart from
+a full reboot or identify a faulting instruction. The operator restarted
+the machine for a software update before the epoch 72 check. Exclude
+that known restart from the fault count.
+
+After the guarded release of the rolled-back marker, the
+[historical disk result](apollo-68080-package-growth.md#disk-observations-on-the-a6000)
+matched the Rust reference across all 18 sections.

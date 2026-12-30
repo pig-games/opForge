@@ -199,6 +199,29 @@ fn apollo() -> Vec<Case> {
             " move.l 4(a0),8(a1)\n move.l 4(a0),8+(a1)",
             None,
         ),
+        // Both displacement spellings carry the base in the second item.
+        // Test an unsupported earlier row, plus forms where its required
+        // class really does match or the operand is incomplete.
+        case(
+            "tuple-paired",
+            "68020",
+            " move.l (10,a0),(12,a1)\n move.l 10(a0),12(a1)",
+            Some("23 68 00 0a 00 0c 23 68 00 0a 00 0c"),
+        ),
+        case(
+            "tuple-indexed",
+            "68080",
+            " move.l (10,a0,d0.w),(12,a1)\n move.w (2,a2),(4,a2)",
+            Some("23 70 00 0a 00 0c 35 6a 00 02 00 04"),
+        ),
+        case("tuple-pc-020", "68020", " move.l (10,pc),(12,a1)", None),
+        case("tuple-bad-class", "68080", " move.l (10,d0),(12,a1)", None),
+        case(
+            "tuple-missing-index",
+            "68080",
+            " move.l (10,a0,),(12,a1)",
+            None,
+        ),
         // Mixed profile: the long divide before the CPU switch uses the current
         // 68080 reserved-zero tail; the 68881 operations retain classic words.
         case(

@@ -1058,6 +1058,7 @@ knownRegister	.block
 	bsr.w exactName
 	tst.l d0
 	bne.w done
+	moveq #-1, d3
 	bsr.w findRegisterClass
 done
 	movem.l (sp)+, d1-d4/a0-a1/a6
@@ -1065,27 +1066,33 @@ done
 	rts
 	.bend  ; knownRegister
 
-; D1.W=name ID. Returns D0=0 and D2.W=class for the first register row,
-; 1 for an unknown name. The package is admitted; clobbers D4/A6.
+; D1.W=name ID, D3.W=required class (0..254) or -1 for any class.
+; D0=1 for unknown, 0 with D2.W=class for a known name. Prefer a row
+; of the required class. A different class proves a mismatch only after
+; checking every occurrence of that name. Clobbers D4/A6.
 findRegisterClass	.block
 	movea.l package.Context.Package(a2), a6
 	jsr candidateRanges.registerSpan
 	move.l d0, d4
+	moveq #1, d0
 loop
 	tst.l d4
-	beq.w no
+	beq.w done
 	cmp.w (a6), d1
-	beq.w yes
+	bne.w next
+	moveq #0, d0
+	moveq #0, d2
+	move.w 2(a6), d2
+	tst.w d3
+	bmi.w done
+	cmp.w d2, d3
+	beq.w done
+next
 	addq.l #package.REGISTER_BYTES, a6
 	subq.l #1, d4
 	bra.w loop
-yes
-	moveq #0, d2
-	move.w 2(a6), d2
-	moveq #0, d0
-	rts
-no
-	moveq #1, d0
+done
+	tst.l d0
 	rts
 	.bend  ; findRegisterClass
 
@@ -1388,8 +1395,9 @@ done
 	rts
 	.bend  ; tupleClasses
 
-; A0/A1 bound one operand; D4.B is required class + 1. Only the exact
-; compiled-scalar/one-or-two-name wrapper can prove a base-register mismatch.
+; A0/A1 bound one operand, D4.B is required class + 1. Accept only the
+; exact scalar(name[,name]) or (scalar,name[,name]) shape. The same
+; package-class requirement applies to the second tuple item in both.
 ; D0=0 unknown/matches, 1 mismatch; others preserved.
 tupleOperandClass	.block
 	movem.l d1-d5/a0-a1/a3/a6, -(sp)
@@ -1397,6 +1405,12 @@ tupleOperandClass	.block
 	sub.l a0, d0
 	cmpi.l #9, d0
 	blo.w unknown
+	moveq #abi.PRVM_TOKEN_KIND_OPEN_PAREN, d5
+	cmp.b (a0), d5
+	bne.w scalarStart
+	addq.l #1, a0
+	moveq #abi.PRVM_TOKEN_KIND_COMMA, d5
+scalarStart
 	jsr expression.capsuleSpan
 	tst.l d0
 	bne.w unknown
@@ -1417,7 +1431,7 @@ oneName
 	bne.w unknown
 baseName
 	lea 0(a0, d1.l), a3
-	cmpi.b #abi.PRVM_TOKEN_KIND_OPEN_PAREN, (a3)
+	cmp.b (a3), d5
 	bne.w unknown
 	lea 1(a3), a0
 	lea 5(a3), a1
@@ -1436,10 +1450,9 @@ baseName
 lookup
 	move.w d5, d1
 	move.w d4, d3
-	bsr.w findRegisterClass
-	tst.l d0
-	bne.w unknown
 	subq.w #1, d3
+	bsr.w findRegisterClass
+	bne.w unknown
 	cmp.w d2, d3
 	beq.w unknown
 	moveq #1, d0

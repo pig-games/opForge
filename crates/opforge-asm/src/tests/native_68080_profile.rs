@@ -3,6 +3,9 @@ use super::*;
 use clap::Parser;
 use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
 
+#[path = "native_68080_readers.rs"]
+mod readers;
+
 const PROFILE: &str = "OPFORGE_NATIVE_68080";
 const COMMON: &str = "cpu-support/motorola68000/common.opn";
 const CPU_020: &str = "cpu-support/motorola68000/m68020.opn";

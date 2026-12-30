@@ -85,3 +85,73 @@ the Motorola `vasm-speed` and converted opForge sources both assemble under
 Rust to the same 147,704,096-byte Hunk with SHA-256
 `c4f90899b53cbe079c548702122aae9808bee081d028deab9d0b0a2f909e83d0`.
 A6000 timings for these workloads remain open.
+
+## First scalar candidate, Core 13062
+
+After the owner reported a reboot, the server identified epoch 57. A new
+`ApolloControl CO` returned 13062 (job `0000003900000019`). The owner
+confirmed the configuration was unchanged. All observations below use
+the new boot, fresh transfer checks and a separate RAM workspace.
+
+The [reader selection](../../native/motorola68000/amigaos/vm/exprvm/reader_use.i)
+binds the same alias at assembly time. Both implementations share the
+width check and short-read path. Neither adds a runtime selection or an
+indirect call. The candidate replaces 19 local BSR.W sites with direct JSR
+imports. The shared change adds 40 code bytes and 19 relocations to the
+ordinary executable. Selecting Apollo instead of its corresponding baseline
+adds 36 code bytes and 19 relocations. Data and BSS sizes stay fixed within
+each profile. Rebuilding the generic host after adding the Apollo provider
+reproduced the entire generic wide-load Hunk.
+
+| Candidate | File bytes | SHA-256 |
+| --- | ---: | --- |
+| 68020 wide loads | 3,014,556 | `a703111c41ec3f1b994f8213490bed0ab7252117aede2663e792a7e43ef7bcd5` |
+| 68080 MOVZ and MOVEX | 3,014,612 | `8bd00b595d6960c900ae31f4c412997cc5477d219416df6ccb54beffa755fb8b` |
+
+### Contract observations
+
+The [reader probe](../../native/motorola68000/amigaos/tests/exprvm/reader_probe.asm)
+varies the starting byte through 0–255, the bound from one byte behind
+the cursor through five ahead, the incoming X bit and the width. The
+[sequential model](../../crates/opforge-asm/src/tests/native_68080_readers.rs)
+predicts the status, partial result, preserved D2, XNZVC, cursor and limit.
+A three-byte prefix of a long leaves the third byte in D1. A two-byte
+prefix leaves the low word. Completing a word clears X. Both A6000 jobs
+`0000003900000026` and `0000003900000033` returned all 10,752 observations
+exactly (258,048 bytes, SHA-256
+`046b3c84535bfa0ef35dd11c98c6e0fd73e2478010fce15e531c59b1cfabc833`).
+A 68020 FS-UAE guest independently matched the generic observations.
+
+Job `0000003900000094` checked 19,584 further observations using 272 starts,
+four bounds and two CCR seeds. It covered MOVZ.B and MOVEX.W/L from
+(A4)+ to D1, MOVZ.W from (A2)+ to D2, both EXVM byte sequences and three
+EXVM target sequences. A target outside the program fails after consuming
+a complete word. A short target consumes nothing. MOVZ.B zero-extends
+before setting N, so the EXVM comparison includes TST.B to restore byte
+flags. The 391,680 returned bytes matched the independent model (SHA-256
+`0508602219b9b3dbb94a79677750eb9f8109a7116c25c8f569634037007bfe2a`).
+
+### Isolated reader time
+
+Job `00000039000000a1` used timer.device ReadEClock (709,379 Hz) around
+each loop. The six rounds cover all orders of the three variants. Two-way
+comparisons alternate. Each sample traverses 256 consecutive operands
+8,192 times, cycling start offsets 0–15 over repeated 0–255 input.
+Every sample returned the expected 32-bit sum. Times include call, status
+branch where applicable, sum and loop overhead. Entries are median
+nanoseconds per operation with minimum and maximum.
+
+| Operation | Pinned reader | Ordinary wide load | Apollo |
+| --- | ---: | ---: | ---: |
+| ExprVM byte | 75.14 (75.07–75.35) | 75.20 (75.13–77.60) | 75.68 (75.10–77.70) |
+| ExprVM LE16 | 224.28 (223.95–231.57) | 117.60 (117.50–118.08) | 117.75 (117.55–118.45) |
+| ExprVM LE32 | 522.24 (521.69–522.52) | 139.09 (138.99–139.96) | 107.21 (107.01–108.15) |
+| EXVM byte | 43.29 (43.24–43.40) | same | 54.13 (53.99–54.77) |
+| EXVM target | 128.36 (128.24–130.58) | same | MOVEX.W 128.35 (128.10–133.45), MOVZ.W 128.70 (128.22–132.78) |
+
+Leave EXVM unchanged. The shared reader removes nested byte calls for
+complete words and longs. Only MOVEX.L has a clear additional isolated
+gain. The candidate remains experimental. A mixed-CPU warm-cache repeat
+failed with exit 20 after successful cold output. The first instrumented
+fixed build also failed, in source replay. Its counters and elapsed time
+are excluded. No end-to-end gain has been established.

@@ -457,8 +457,20 @@ TARGETS = {
             'opforge.assembler.symbols.bindings',
             'opforge.platform.memory',
             'opforge.vm.exprvm.runtime',
+            'opforge.vm.exprvm.readers_68080',
+            'opforge.vm.exprvm.readers',
             'opforge.debug.runtime_profile',
         ),
+    ),
+    'opforge.vm.exprvm.readers': (
+        'native/motorola68000/amigaos/vm/exprvm/readers.asm',
+        'byte',
+        (),
+    ),
+    'opforge.vm.exprvm.readers_68080': (
+        'native/motorola68000/amigaos/vm/exprvm/readers_68080.asm',
+        'byte',
+        (),
     ),
     'opforge.vm.exprvm.i64_math': (
         'native/motorola68000/amigaos/vm/exprvm/i64_math.asm',
@@ -804,7 +816,9 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.assembler.source.acquisition': ('b1f52a8935156ad8d93b550ab8b1e51dc3ef3db5065e0938593a014076528aaa', 67, 33, ('front_code', 'code', 'data'), 64),
  'opforge.assembler.source.program': ('ffc8389fce2d46df306373993354ef95e8e9c9b4e59b9f9469cf2dd3e63ea6c5', 61, 19, ('front_code', 'code'), 32),
  'opforge.assembler.modules.template_format': ('9b7341975c7ade5b6a9b166ab8b06605725044f7d9729aba3d6a94967536ef2a', 1, 5, ('code',), 1),
- 'opforge.vm.exprvm.values_runtime': ('48f766823f302cc8b6c57ec9326c06149d13f314e6000d55a2c04c774009f08c', 32, 7, ('code', 'data'), 79),
+ 'opforge.vm.exprvm.values_runtime': ('49b31e30bb6ca77d4032617525b6585fb1f7e44aab2110d96090d2add9356e68', 29, 9, ('code', 'data'), 74),
+ 'opforge.vm.exprvm.readers': ('3a51f1c7b784e49f9c4d4c095da2516c0a902fb11e515953c774d47e369f8014', 3, 0, ('code',), 6),
+ 'opforge.vm.exprvm.readers_68080': ('189e1d3e83b7ac3377fd77e1694a2cfea2b73289b9114242f01a0a8af1223ceb', 3, 0, ('code',), 7),
  'opforge.assembler.modules.configuration': ('23ab99e35dc6a6888014ee792c543601de4b4530107e814ae166df5be541a84e', 23, 14, ('code',), 17),
  'opforge.vm.prvm.operand_surface': ('5872631f529aa16fb862a20adff85738c4c5af4649eef6790c1d5919b2a07f47', 5, 3, ('code',), 20),
  'opforge.assembler.prepare.operand_surface': ('7b1c022bc7bc5bef25aeb2ff30a5e013bb8caa083a9a231c9a12fa24bb2f1d79', 4, 6, ('front_code', 'code'), 2)}

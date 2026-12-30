@@ -24,8 +24,8 @@ continue to control the assembled program.
 
 | Build define | Executable | Implementation selection |
 | --- | --- | --- |
-| `OPFORGE_NATIVE_68080` omitted | 68020-compatible AmigaOS Hunk | Current modules and direct call sites. |
-| `-D OPFORGE_NATIVE_68080` | 68080 AmigaOS Hunk | Enables the 68080 startup check. The current growth copy is shared. |
+| `OPFORGE_NATIVE_68080` omitted | 68020-compatible AmigaOS Hunk | Uses ordinary instructions in the experimental ExprVM readers. |
+| `-D OPFORGE_NATIVE_68080` | 68080 AmigaOS Hunk | Keeps the Shell startup check and selects the 68080 ExprVM readers at assembly time. |
 
 The host build and on-device self-host command use the same define.
 
@@ -87,8 +87,10 @@ boundary checker should still inspect both possible imports.
 The `68080` profile can use a single 68020-safe startup check before any
 enhanced instruction. Use `ExecBase.AttnFlags` bit 10 where supported and return
 a clear diagnostic on an unsupported host. Keep that check, its diagnostic,
-and all CPU-specific code and state out of the generic executable. Cover
-independently callable engines as well as startup from the Shell. An
+and all CPU-specific code and state out of the generic executable. The
+experimental library and its callers must match the host. A caller entering
+an engine directly must satisfy its CPU precondition before entry. There is
+no per-call CPU check, indirect dispatch or runtime fallback. An
 attention flag alone gives no guarantee about OS preservation of high data
 or vector registers. Verify the actual task switch, callback and library
 boundaries before relying on any additional state. Do not change supervisor

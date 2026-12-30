@@ -8,10 +8,11 @@
 	.use opforge.assembler.symbols.bindings as bindings
 	.use opforge.platform.memory as memory
 	.use opforge.vm.exprvm.runtime as runtime
+	.include "reader_use.i"
 	.include "../../debug/telemetry_macros.i"
 	.pub
-STATUS_OK = 0
-STATUS_MALFORMED = 1
+STATUS_OK = reader.STATUS_OK
+STATUS_MALFORMED = reader.STATUS_MALFORMED
 STATUS_STORAGE = 2
 STATUS_DEPTH = 3
 ; Scalar entry diagnostics preserve the compact/folding evaluator contract.
@@ -198,7 +199,7 @@ stepReady
 	bne.w observationReady
 	move.l #POSITION_SEEN, State.PositionObserved(a3)
 observationReady
-	bsr.w byte
+	jsr reader.byte
 	bne.w missingEnd
 	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_EXPRVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_EXPRESSION_EVALUATOR
 	tst.l d1
@@ -267,7 +268,7 @@ compactByte
 	bne.w literalReadError
 	bsr.w push
 	bne.w literalDepthError
-	bsr.w byte
+	jsr reader.byte
 	bne.w malformed
 	ext.w d1
 	ext.l d1
@@ -278,7 +279,7 @@ compactWord
 	bne.w literalReadError
 	bsr.w push
 	bne.w literalDepthError
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	ext.l d1
 	bra.w compactSigned
@@ -288,7 +289,7 @@ compactLong
 	bne.w literalReadError
 	bsr.w push
 	bne.w literalDepthError
-	bsr.w longLe
+	jsr reader.longLe
 	bne.w malformed
 compactSigned
 	move.l d1, Cell.Low(a1)
@@ -305,7 +306,7 @@ compactUnsigned
 	bne.w literalReadError
 	bsr.w push
 	bne.w literalDepthError
-	bsr.w longLe
+	jsr reader.longLe
 	bne.w malformed
 	move.l d1, Cell.Low(a1)
 	clr.l Cell.High(a1)
@@ -326,7 +327,7 @@ compactBinary
 	moveq #2, d6
 	bra.w arithmeticKnown
 stringLiteral
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	move.l a5, d0
 	sub.l a4, d0
@@ -373,10 +374,10 @@ literal
 	bne.w literalReadError
 	bsr.w push
 	bne.w literalDepthError
-	bsr.w longLe
+	jsr reader.longLe
 	bne.w malformed
 	move.l d1, Cell.Low(a1)
-	bsr.w longLe
+	jsr reader.longLe
 	bne.w malformed
 	move.l d1, Cell.High(a1)
 	bra.w next
@@ -398,7 +399,7 @@ pushPc
 	move.l #POSITION_UNSAFE, State.PositionObserved(a3)
 	bra.w next
 symbol
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	cmp.l Frame.Count(a6), d1
 	bhs.w malformed
@@ -616,7 +617,7 @@ unary
 binary
 	moveq #2, d6
 arithmetic
-	bsr.w byte
+	jsr reader.byte
 	bne.w malformed
 	btst #MODE_SCALAR_BIT, State.Mode+3(a3)
 	beq.w canonicalIds
@@ -707,7 +708,7 @@ unavailableArithmetic
 	bsr.w top
 	bra.w unavailableSymbol
 list
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	cmp.l d7, d1
 	bhi.w malformed
@@ -783,7 +784,7 @@ listReady
 	bra.w next
 structLiteral
 	; Resolve the nominal schema through the same typed symbol table as aliases.
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	cmp.l Frame.Count(a6), d1
 	bhs.w malformed
@@ -833,7 +834,7 @@ schemaReady
 	bne.w malformed
 	move.l values.StructRecord.Nominal(a1), State.Nominal(a3)
 	move.l values.StructRecord.Count(a1), d5
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	cmp.l d5, d1
 	bne.w malformed
@@ -851,7 +852,7 @@ schemaReady
 	tst.l d5
 	beq.w structAppend
 structField
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	move.l d1, values.Field.Member(a2)
 	; Membership plus exact count and constructor uniqueness proves completeness.
@@ -910,7 +911,7 @@ structReady
 	move.l #structs.LITERAL, Cell.Kind(a1)
 	bra.w next
 range
-	bsr.w byte
+	jsr reader.byte
 	bne.w malformed
 	cmpi.l #3, d1
 	bhi.w malformed
@@ -965,7 +966,7 @@ unavailableAggregate
 	bne.w depth
 	bra.w unavailableSymbol
 member
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	move.l d1, d6
 	bsr.w top
@@ -1046,13 +1047,13 @@ unavailableIndex
 	bsr.w top
 	bra.w unavailableSymbol
 builtin
-	bsr.w byte
+	jsr reader.byte
 	bne.w malformed
 	cmpi.l #SPLIT_ID, d1
 	beq.w splitBuiltin
 	cmpi.l #LEN_ID, d1
 	bne.w malformed
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	cmpi.l #1, d1
 	bne.w malformed
@@ -1169,7 +1170,7 @@ stringBoolean
 	clr.l Cell.Provenance(a1)
 	bra.w next
 splitBuiltin
-	bsr.w wordLe
+	jsr reader.wordLe
 	bne.w malformed
 	cmpi.l #2, d1
 	bne.w malformed
@@ -1859,51 +1860,6 @@ policyReady
 	movem.l (sp)+, d0-d2
 	rts
 	.bend  ; arithmeticProvenance
-
-; A4/A5=cursor/end. D0/CCR=status,D1=unsigned byte,A4 advances on success.
-byte	.block
-	cmpa.l a5, a4
-	bhs.w bad
-	moveq #0, d1
-	move.b (a4)+, d1
-	moveq #STATUS_OK, d0
-	rts
-bad
-	moveq #STATUS_MALFORMED, d0
-	rts
-	.bend  ; byte
-
-; D0/CCR=status,D1=unsigned little-endian word. Preserves D2.
-wordLe	.block
-	move.l d2, -(sp)
-	bsr.w byte
-	bne.w done
-	move.l d1, d2
-	bsr.w byte
-	bne.w done
-	lsl.l #8, d1
-	or.l d2, d1
-done
-	movem.l (sp)+, d2
-	tst.l d0
-	rts
-	.bend  ; wordLe
-
-; D0/CCR=status,D1=little-endian long. Preserves D2.
-longLe	.block
-	move.l d2, -(sp)
-	bsr.w wordLe
-	bne.w done
-	move.l d1, d2
-	bsr.w wordLe
-	bne.w done
-	swap d1
-	or.l d2, d1
-done
-	movem.l (sp)+, d2
-	tst.l d0
-	rts
-	.bend  ; longLe
 
 ; A3=Work,A6=Frame,D6=first cell index. D0/CCR=status; others preserved.
 ; Validate assembler list projections; pack short character literals as scalars.

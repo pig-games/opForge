@@ -14,7 +14,7 @@ class NativeRuntimeBoundaryInventoryTests(unittest.TestCase):
         self.assertEqual(validate(), [])
 
     def test_audit_set_covers_promoted_orchestration_packages_and_vms(self):
-        self.assertEqual(len(TARGETS), 44)
+        self.assertEqual(len(TARGETS), 46)
         for module in (
             "opforge.assembler.driver", "opforge.assembler.prepare.frontend",
             "opforge.assembler.prepare.operand_surface",
@@ -35,6 +35,7 @@ class NativeRuntimeBoundaryInventoryTests(unittest.TestCase):
             "opforge.packages.validation", "opforge.vm.exvm.runtime",
             "opforge.vm.encoding.runtime", "opforge.vm.value.runtime",
             "opforge.vm.exprvm.i64_math", "opforge.vm.exprvm.values_runtime",
+            "opforge.vm.exprvm.readers", "opforge.vm.exprvm.readers_68080",
             "opforge.cli.entry",
             "opforge.assembler.symbols.imports",
             "opforge.assembler.symbols.preparation_values",

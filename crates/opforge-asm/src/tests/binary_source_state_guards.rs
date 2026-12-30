@@ -1,5 +1,6 @@
 //! Synthetic package policy regressions; both executors receive the same selector edits.
 use super::*;
+use crate::native_runtime_package::inspect;
 use opcore::{parser::Expr, tokenizer::Span};
 use registry::family::AssemblerContext;
 use types::symbol::SymbolTable;
@@ -129,7 +130,7 @@ fn compact_state_false_guard_policy_host_contract() {
             .values
             .contains(&numeric.state.defaults[clause.key as usize]));
         let wire = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&wire[..4], b"BS54");
+        assert_eq!(&wire[..4], b"BS55");
         let long =
             |offset| u32::from_be_bytes(wire[offset..offset + 4].try_into().unwrap()) as usize;
         let word = |offset| u16::from_be_bytes(wire[offset..offset + 2].try_into().unwrap());
@@ -139,7 +140,7 @@ fn compact_state_false_guard_policy_host_contract() {
             .collect::<Vec<_>>();
         assert_eq!(rows.len(), if fallback { 2 } else { 1 });
         assert_eq!(
-            word(rows[0] + 30),
+            word(inspect::detail(&wire, rows[0]).unwrap() + 20),
             guarded.state_guard,
             "guarded row must execute before fallback"
         );
@@ -149,7 +150,7 @@ fn compact_state_false_guard_policy_host_contract() {
             "guarded unsupported recipe remains an explicit barrier"
         );
         if fallback {
-            assert_eq!(word(rows[1] + 30), 0);
+            assert_eq!(word(inspect::detail(&wire, rows[1]).unwrap() + 20), 0);
             assert_ne!(
                 wire[rows[1] + 5],
                 6,
@@ -385,7 +386,7 @@ fn compact_actual_state_package_binding_rust_oracle() {
 }
 
 #[test]
-#[ignore = "requires configured FS-UAE; actual BS54 state/package modules imported by a small Hunk consumer"]
+#[ignore = "requires configured FS-UAE; actual BS55 state/package modules imported by a small Hunk consumer"]
 fn compact_actual_state_package_binding_probe_fs_uae() {
     use crate::fs_uae_smoke::{
         opforge_self_host_package_digest, run_prebuilt_compact_cli_case_from_env,

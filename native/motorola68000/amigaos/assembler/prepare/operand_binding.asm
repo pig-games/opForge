@@ -4,6 +4,7 @@
 	.cpu 68020
 	.include "../../debug/telemetry_macros.i"
 	.use opforge.packages.format as package
+	.include "../../packages/candidate_tables.i"
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.source.payload_bounds as payloads
@@ -16,8 +17,6 @@
 STATUS_OK = 0
 STATUS_MISMATCH = 1
 STATUS_INVALID = 2
-PROJECTION_BYTES = 12
-SEQUENCE_BYTES = 12
 MAX_OPERANDS = package.OPERAND_LIMIT
 TOKEN_HASH = 8
 TOKEN_MINUS = 19
@@ -359,11 +358,13 @@ next
 	move.b Work.Qualifier(a6), d0
 	cmp.b package.Row.Qualifier(a5), d0
 	bne.w advance
+	movea.l Work.Package(a6), a0
+	.CANDIDATE_DETAIL a0, a5, a4, d0
 	moveq #0, d0
-	move.b package.Row.Program+1(a5), d0
+	move.b package.Detail.Program+1(a4), d0
 	cmp.w Work.Count(a6), d0
 	seq d0
-	tst.b package.Row.Program(a5)
+	tst.b package.Detail.Program(a4)
 	beq.w exactArity
 	tst.b d0
 	beq.w consume
@@ -372,7 +373,7 @@ exactArity
 	tst.b d0
 	beq.w advance
 	moveq #0, d6
-	move.w package.Row.TableProgram(a5), d6
+	move.w package.Detail.TableProgram(a4), d6
 	cmpi.w #$ffff, d6
 	beq.w advance  ; a general fallback is still owned by layout
 	move.w d6, d7
@@ -423,7 +424,7 @@ nonIdentifier
 	moveq #0, d6
 guards
 	moveq #0, d7
-	move.w package.Row.InputCount(a5), d7
+	move.w package.Detail.InputCount(a4), d7
 	beq.w witnessed
 	movea.l Work.Record(a6), a0
 	lea Work.Trial(a6), a1
@@ -434,7 +435,7 @@ guards
 witnessed
 	tst.w d6
 	beq.w consume
-	move.w package.Row.Diagnostic(a5), d0
+	move.w package.Detail.Diagnostic(a4), d0
 	beq.w advance
 	bra.w remember
 unknownMnemonic
@@ -521,14 +522,17 @@ next
 	move.b Work.Qualifier(a6), d0
 	cmp.b package.Row.Qualifier(a5), d0
 	bne.w advance
-	cmp.w package.Row.RoleCount(a5), d4
+	movea.l Work.Package(a6), a0
+	.CANDIDATE_DETAIL a0, a5, a4, d0
+	cmp.w package.Detail.RoleCount(a4), d4
 	bne.w advance
 	move.l package.Row.RoleInputs(a5), d0
 	move.l d4, d1
-	mulu.w #PROJECTION_BYTES, d1
+	mulu.w #package.LINK_BYTES, d1
 	bsr.w table
 	bne.w invalid
-	movea.l a0, a4
+	movea.l Work.Package(a6), a1
+	.LINKED_PROJECTION a1, a0, a4, d0
 	cmpi.w #2, d4
 	beq.w defaultRole
 	cmpi.b #package.PROJECTION_WHOLE_REGISTER_LIST, package.Projection.Kind(a4)
@@ -537,9 +541,11 @@ next
 defaultRole
 	cmpi.w #package.PROJECTION_DEFAULT_SCALAR<<8, package.Projection.Kind(a4)
 	bne.w advance
-	cmpi.w #package.PROJECTION_BARE_REGISTER_UPDATE<<8|1, PROJECTION_BYTES+package.Projection.Kind(a4)
+	addq.l #package.LINK_BYTES, a0
+	.LINKED_PROJECTION a1, a0, a4, d0
+	cmpi.w #package.PROJECTION_BARE_REGISTER_UPDATE<<8|1, package.Projection.Kind(a4)
 	beq.w defaultUpdate
-	cmpi.w #package.PROJECTION_NAMED<<8|1, PROJECTION_BYTES+package.Projection.Kind(a4)
+	cmpi.w #package.PROJECTION_NAMED<<8|1, package.Projection.Kind(a4)
 	bne.w advance
 	bsr.w normalizeDefaultScalar
 	bra.w defaultResult
@@ -591,7 +597,7 @@ done
 	rts
 	.bend  ; normalizeOperandSurface
 
-; A4=proved two-role table,A6=Work. Require the full omitted-left form
+; A4=second of two proved roles,A6=Work. Require the full omitted-left form
 ; and the package's exact right name before inserting an ordinary zero token.
 normalizeDefaultScalar	.block
 	moveq #0, d0
@@ -607,7 +613,7 @@ normalizeDefaultScalar	.block
 	moveq #0, d3
 	bsr.w exactName
 	bne.w done
-	cmp.w PROJECTION_BYTES+package.Projection.Class(a4), d1
+	cmp.w package.Projection.Class(a4), d1
 	bne.w mismatch
 	bsr.w insertDefaultScalar
 	bne.w done
@@ -637,12 +643,12 @@ normalizeDefaultUpdate	.block
 update
 	jsr nested.rawRegisterUpdate
 	bne.w mismatch
-	cmp.l PROJECTION_BYTES+package.Projection.Literal(a4), d1
+	cmp.l package.Projection.Literal(a4), d1
 	bne.w mismatch
 	moveq #0, d3
 	bsr.w exactName
 	bne.w done
-	cmp.w PROJECTION_BYTES+package.Projection.Class(a4), d1
+	cmp.w package.Projection.Class(a4), d1
 	bne.w mismatch
 	movea.l Work.Record(a6), a1
 	adda.w Work.Tail(a6), a1
@@ -952,7 +958,9 @@ bad
 rowProjections	.block
 	movem.l d3-d4/d6-d7/a3-a5, -(sp)
 	moveq #0, d7
-	move.w package.Row.RoleCount(a5), d7
+	movea.l Work.Package(a6), a0
+	.CANDIDATE_DETAIL a0, a5, a4, d0
+	move.w package.Detail.RoleCount(a4), d7
 	bne.w haveRoles
 	bsr.w conservativePolicy
 haveRoles
@@ -965,22 +973,24 @@ done
 	rts
 	.bend  ; rowProjections
 
-; D0=projection offset,D7=count. Keep stage/row cursors and counters.
+; D0=projection link offset,D7=count. Preserve the row cursor and count.
 projections	.block
 	movem.l d3-d4/d6-d7/a3-a5, -(sp)
 	cmpi.w #16, d7
 	bhi.w bad
 	move.l d7, d1
-	mulu.w #PROJECTION_BYTES, d1
+	mulu.w #package.LINK_BYTES, d1
 	bsr.w table
 	bne.w done
-	movea.l a0, a4
+	movea.l a0, a5
 next
 	tst.l d7
 	beq.w ok
+	movea.l Work.Package(a6), a0
+	.LINKED_PROJECTION a0, a5, a4, d0
 	bsr.w projection
 	bne.w done
-	adda.w #PROJECTION_BYTES, a4
+	addq.l #package.LINK_BYTES, a5
 	subq.w #1, d7
 	bra.w next
 ok

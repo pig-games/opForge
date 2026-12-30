@@ -39,8 +39,10 @@ DENSE_TELEMETRY_DEFINES = {
     "OPFORGE_TOKEN_DETAIL_TELEMETRY", "OPFORGE_BINDING_DETAIL_TELEMETRY",
     "OPFORGE_TEMPLATE_WORK_TELEMETRY", "OPFORGE_INPUT_TELEMETRY",
 }
-PACKAGE_HEADER_BYTES = 266
-PACKAGE_MAGIC = b"BS54"
+PACKAGE_HEADER_BYTES = 310
+PACKAGE_MAGIC = b"BS55"
+MAX_CAPSULE_BYTES = 2_097_152
+MAX_COMPACT_CAPSULE_BYTES = MAX_CAPSULE_BYTES - 8
 SELF_HOST_TARGET = "m68020--motorola68k"
 CPU_SUPPORT_DIR = "cpu-support"
 SELF_HOST_ARCHIVE = f"{CPU_SUPPORT_DIR}/motorola68000/m68020.opn"
@@ -151,9 +153,12 @@ DICTIONARY_PREPARATION_OFFSETS = (40, 80, 88, 100, 116, 136, 222, 230, 238)
 
 
 def raw_archive_capsule(capsule, common):
+    if not PACKAGE_HEADER_BYTES <= len(capsule) <= MAX_COMPACT_CAPSULE_BYTES:
+        raise ValueError("Invalid compact capsule size")
     start, count = struct.unpack_from(">II", capsule, 8)
     runtime_bytes = struct.unpack_from(">I", capsule, 72)[0]
-    if start != (runtime_bytes | 0x80000000) or runtime_bytes & 1:
+    if (start != (runtime_bytes | 0x80000000)
+            or runtime_bytes < PACKAGE_HEADER_BYTES or runtime_bytes & 1):
         raise ValueError("Invalid compact dictionary offset")
     start = runtime_bytes
     refs_start = start + 16
@@ -184,7 +189,7 @@ def raw_archive_capsule(capsule, common):
         raise ValueError("Unused compact dictionary cells")
     raw_end = len(raw)
     raw.extend(capsule[local_end:])
-    if len(raw) > 1_048_576:
+    if len(raw) > MAX_CAPSULE_BYTES:
         raise ValueError("Invalid raw capsule size")
     struct.pack_into(">II", raw, 4, len(raw), start)
     for offset in DICTIONARY_PREPARATION_OFFSETS:
@@ -215,7 +220,7 @@ def checked_archive_capsule(common, archive, target=SELF_HOST_TARGET):
     for row in range(8, cursor, 8):
         offset = int.from_bytes(archive[row:row + 4], "big")
         size = int.from_bytes(archive[row + 4:row + 8], "big")
-        if (offset != cursor or not PACKAGE_HEADER_BYTES <= size <= 1_048_576 - 8
+        if (offset != cursor or not PACKAGE_HEADER_BYTES <= size <= MAX_COMPACT_CAPSULE_BYTES
                 or size > len(archive) - offset):
             raise ValueError("Invalid family archive capsule range")
         cursor = offset + size
@@ -256,6 +261,37 @@ def load_cpu_support_files(bundle, rows):
             raise ValueError(f"CPU-support file mismatch: {name}")
         files[name] = data
     return files
+
+
+def check_candidate_storage(package, runtime_bytes):
+    """Check BS55 storage boundaries before staging a self-host workload."""
+    # The tables precede the dictionary. Archive reconstruction keeps all
+    # their offsets, including the two separate link streams, unchanged.
+    cursor = None
+    for label, field, stride in (
+        ("candidate", 16, 16), ("register", 24, 6), ("program", 32, 12),
+        ("detail", 270, 30), ("stage", 278, 12), ("projection", 286, 12),
+    ):
+        offset, count = struct.unpack_from(">II", package, field)
+        if (offset < PACKAGE_HEADER_BYTES or offset % 2 or count > 65535
+                or (cursor is not None and offset != cursor)
+                or offset + count * stride > runtime_bytes):
+            raise ValueError(f"Invalid {label} table region")
+        cursor = offset + count * stride
+    stages, projections, exclusions, end = struct.unpack_from(">IIII", package, 294)
+    if (cursor != stages or (projections | exclusions | end) & 1
+            or not stages <= projections <= exclusions <= end <= runtime_bytes):
+        raise ValueError("Invalid candidate link/exclusion regions")
+    diagnostics = struct.unpack_from(">I", package, 160)[0]
+    if diagnostics and (diagnostics != end or diagnostics + 2 > runtime_bytes):
+        raise ValueError("Invalid candidate diagnostic pool")
+    for label, start, stop, count_field in (
+        ("stage", stages, projections, 282),
+        ("projection", projections, exclusions, 290),
+    ):
+        count = struct.unpack_from(">I", package, count_field)[0]
+        if any(index >= count for index, in struct.iter_unpack(">H", package[start:stop])):
+            raise ValueError(f"Invalid {label} link ID")
 
 
 def load_bundle(bundle):
@@ -377,11 +413,13 @@ def load_bundle(bundle):
     # assets and header regions; the native runtime interprets VM opcodes.
     if fnv(package) != manifest["runtime_package_digest"] or package[:4] != PACKAGE_MAGIC:
         raise ValueError("Runtime package mismatch")
-    if len(package) < PACKAGE_HEADER_BYTES or int.from_bytes(package[4:8], "big") != len(package):
+    if (not PACKAGE_HEADER_BYTES <= len(package) <= MAX_CAPSULE_BYTES
+            or int.from_bytes(package[4:8], "big") != len(package)):
         raise ValueError("Invalid runtime package header")
     runtime_bytes = int.from_bytes(package[72:76], "big")
     if not PACKAGE_HEADER_BYTES <= runtime_bytes <= len(package) or runtime_bytes % 2:
         raise ValueError("Invalid runtime package region")
+    check_candidate_storage(package, runtime_bytes)
     bindings_offset = int.from_bytes(package[144:148], "big")
     bindings_count = int.from_bytes(package[148:152], "big")
     bindings_end = bindings_offset + bindings_count * 8
@@ -391,8 +429,6 @@ def load_bundle(bundle):
     if any(package[offset + 6:offset + 8] != b"\0\0"
            for offset in range(bindings_offset, bindings_end, 8)):
         raise ValueError("Invalid member-binding reserved field")
-    if package[162:164] != b"\0\0":
-        raise ValueError("Invalid head-policy program header")
     for label, header_offset, expected_size in (
         ("head-policy", 152, 4), ("declaration", 164, DECLARATION_PLAN_BYTES)
     ):

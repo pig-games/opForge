@@ -57,11 +57,12 @@ done
 ROWS = 7
 ; Populate the wire fields the component reads. Deliberately different priorities
 ; let the assertions detect any within-key reordering.
-row	.macro mnemonic, suffix, rank, weight
+; Opaque detail IDs witness that ranges preserve candidate identity and order.
+row	.macro mnemonic, suffix, rank, identity
 	move.w #.mnemonic, pkg.Row.Name(a1)
 	move.b #.suffix, pkg.Row.Qualifier(a1)
 	move.b #.rank, pkg.Row.Owner(a1)
-	move.w #.weight, pkg.Row.Priority(a1)
+	move.w #.identity, pkg.Row.Detail(a1)
 	adda.w #pkg.ROW_BYTES, a1
 .endmacro
 cases	.block
@@ -87,9 +88,9 @@ cases	.block
 	bne.w bad
 	cmpi.l #2, d3
 	bne.w bad
-	cmpi.w #900, pkg.Row.Priority(a5)
+	cmpi.w #900, pkg.Row.Detail(a5)
 	bne.w bad
-	cmpi.w #3, pkg.Row.Priority+pkg.ROW_BYTES(a5)
+	cmpi.w #3, pkg.Row.Detail+pkg.ROW_BYTES(a5)
 	bne.w bad
 	jsr ranges.next
 	lea Table+4*pkg.ROW_BYTES, a2
@@ -97,9 +98,9 @@ cases	.block
 	bne.w bad
 	cmpi.l #2, d3
 	bne.w bad
-	cmpi.w #88, pkg.Row.Priority(a5)
+	cmpi.w #88, pkg.Row.Detail(a5)
 	bne.w bad
-	cmpi.w #4, pkg.Row.Priority+pkg.ROW_BYTES(a5)
+	cmpi.w #4, pkg.Row.Detail+pkg.ROW_BYTES(a5)
 	bne.w bad
 	jsr ranges.next
 	tst.l d3
@@ -246,7 +247,7 @@ cases	.block
 	bsr.w first
 	bsr.w linear
 	bne.w bad
-	cmpi.w #900, Table+pkg.ROW_BYTES+pkg.Row.Priority
+	cmpi.w #900, Table+pkg.ROW_BYTES+pkg.Row.Detail
 	bne.w bad
 	; Repreparing repaired immutable input restores indexed lookup.
 	move.w #10, Table+pkg.ROW_BYTES+pkg.Row.Name

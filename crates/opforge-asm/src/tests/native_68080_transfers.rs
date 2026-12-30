@@ -16,7 +16,7 @@ const SEED_LOADS: &[u8] = &[
 
 #[test]
 fn m68080_native_triple_shapes_follow_the_immediate_position() {
-    use crate::native_runtime_package::{prepare_package_with_names, ROW};
+    use crate::native_runtime_package::{inspect, prepare_package_with_names};
     let core = vm::runtime_model_core::RuntimeModelCore::from_registry(
         &engine::build_default_asm_registry(),
     )
@@ -24,9 +24,7 @@ fn m68080_native_triple_shapes_follow_the_immediate_position() {
     let resolved = core.resolve_pipeline("m68080", None).unwrap();
     let package = prepare_package_with_names(&core, &resolved).unwrap();
     let bytes = &package.bytes;
-    let start = u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as usize;
-    let count = u32::from_be_bytes(bytes[20..24].try_into().unwrap()) as usize;
-    let rows = bytes[start..start + count * ROW].as_chunks::<ROW>().0;
+    let rows = inspect::rows(bytes).unwrap();
     // Both native classifiers split off a trailing # before checking
     // operand roles. A leading or middle # stays in the value triple.
     for (mnemonic, shape) in [
@@ -41,10 +39,10 @@ fn m68080_native_triple_shapes_follow_the_immediate_position() {
         ("perm", 11),
     ] {
         let mut found = false;
-        for row in rows {
-            let name = u16::from_be_bytes([row[0], row[1]]) as usize;
-            if row[5] == 9 && package.names[name] == mnemonic {
-                assert_eq!(row[3], shape, "{mnemonic}");
+        for &row in &rows {
+            let name = inspect::word(bytes, row).unwrap() as usize;
+            if bytes[row + 5] == 9 && package.names[name] == mnemonic {
+                assert_eq!(bytes[row + 3], shape, "{mnemonic}");
                 found = true;
             }
         }
@@ -54,24 +52,22 @@ fn m68080_native_triple_shapes_follow_the_immediate_position() {
     // immediate form needs an explicit proof of all three slots.
     for mnemonic in ["fadd", "fsub", "fmul", "fdiv"] {
         let mut qualifiers = std::collections::BTreeSet::new();
-        for row in rows {
-            let name = u16::from_be_bytes([row[0], row[1]]) as usize;
-            if package.names[name] != mnemonic || row[5] != 9 || row[3] != 11 {
+        for &row in &rows {
+            let name = inspect::word(bytes, row).unwrap() as usize;
+            if package.names[name] != mnemonic || bytes[row + 5] != 9 || bytes[row + 3] != 11 {
                 continue;
             }
-            let stage = u32::from_be_bytes(row[12..16].try_into().unwrap()) as usize;
-            let inputs =
-                u32::from_be_bytes(bytes[stage + 8..stage + 12].try_into().unwrap()) as usize;
+            let stage = inspect::inputs(bytes, row).unwrap()[0];
+            let inputs = inspect::stage_inputs(bytes, stage).unwrap();
             let count = u16::from_be_bytes(bytes[stage + 4..stage + 6].try_into().unwrap());
+            assert_eq!(inputs.len(), usize::from(count));
             // The match must check the leading hash on operand 0.
             if bytes[stage] == 0
-                && bytes[inputs..inputs + usize::from(count) * 12]
-                    .as_chunks::<12>()
-                    .0
+                && inputs
                     .iter()
-                    .any(|projection| projection[..2] == [25, 0])
+                    .any(|&projection| bytes[projection..projection + 2] == [25, 0])
             {
-                qualifiers.insert(row[2]);
+                qualifiers.insert(bytes[row + 2]);
             }
         }
         assert_eq!(qualifiers.len(), 3, "{mnemonic} .L/.S/.D");

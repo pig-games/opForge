@@ -105,7 +105,7 @@ previous
 	bne.w bind
 	cmp.w BranchWidth.Target(a3), d1
 	bne.w bind
-	move.w package.Row.Program(a5), d3
+	move.w Attempt.Detail+package.Detail.Program(a5), d3
 	cmp.w BranchWidth.Program(a3), d3
 	bne.w bind
 	move.w package.Context.CurrentSection(a2), d3
@@ -158,7 +158,7 @@ substitution
 bind
 	move.l #-1, BranchWidth.Position(a3)  ; no position from a failed candidate
 	move.w d1, BranchWidth.Target(a3)
-	move.w package.Row.Program(a5), BranchWidth.Program(a3)
+	move.w Attempt.Detail+package.Detail.Program(a5), BranchWidth.Program(a3)
 	move.w package.Context.CurrentSection(a2), BranchWidth.Section(a3)
 	movea.l a3, a4
 	movem.l (sp)+, d1-d4/a0-a3

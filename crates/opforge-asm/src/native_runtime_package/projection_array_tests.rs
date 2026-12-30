@@ -36,10 +36,6 @@ fn programs() -> Programs<'static> {
     programs
 }
 
-fn offset(bytes: &[u8], at: usize) -> usize {
-    u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
-}
-
 #[test]
 fn roles_execution_and_sequence_stages_share_finalized_ordered_arrays() {
     let names = vec!["instruction".into(), "direct_register".into()];
@@ -52,49 +48,70 @@ fn roles_execution_and_sequence_stages_share_finalized_ordered_arrays() {
         },
     ];
     let candidate = candidate(inputs.clone());
-    let mut wire = vec![0; ROW * 2];
-    let mut arrays = ProjectionArrays::default();
-    for row in [0, ROW] {
-        write_candidate(&mut wire, row, &candidate, &names, &programs, &mut arrays).unwrap();
-        assert_eq!(wire[row + 5], 4);
-        assert_eq!(offset(&wire, row + 12), ROW * 2);
-        assert_eq!(offset(&wire, row + ROLE_INPUTS), ROW * 2);
-    }
-    let sequence_start = wire.len();
-    let stages = vec![
-        SemanticStage {
-            program: Some(7),
-            fixup: false,
-            inputs: inputs.clone(),
-        },
-        SemanticStage {
-            program: Some(7),
-            fixup: false,
-            inputs,
-        },
-    ];
-    assert_eq!(
-        write_sequence(&mut wire, &stages, &programs, &mut arrays).unwrap(),
-        Some(sequence_start as u32)
-    );
-    for stage in [sequence_start, sequence_start + 12] {
-        assert_eq!(offset(&wire, stage + 8), ROW * 2);
-    }
-    assert_eq!(
-        wire.len(),
-        sequence_start + 24,
-        "only stage descriptors are new"
-    );
-    assert_eq!(arrays.0.len(), 1);
-
     let mut reversed = candidate.clone();
     reversed.roles.reverse();
-    write_roles(&mut wire, 0, &reversed.roles, &programs, &mut arrays).unwrap();
-    let reversed_offset = offset(&wire, ROLE_INPUTS);
-    assert_ne!(reversed_offset, ROW * 2, "array order is part of identity");
+    let mut sequence = candidate.clone();
+    sequence.recipe = CandidateRecipe::SemanticSequence {
+        stages: vec![
+            SemanticStage {
+                program: Some(7),
+                fixup: false,
+                inputs: inputs.clone(),
+            },
+            SemanticStage {
+                program: Some(7),
+                fixup: false,
+                inputs,
+            },
+        ],
+    };
+    let mut tables = CandidateTables::default();
+    let mut records = Vec::new();
+    for source in [&candidate, &candidate, &sequence, &reversed] {
+        records.push((
+            source,
+            write_candidate(source, &names, &programs, &mut tables).unwrap(),
+        ));
+    }
+    let wire = inspect::publish(tables, records);
+    let rows = inspect::rows(&wire).unwrap();
+    let inputs = inspect::inputs(&wire, rows[0]).unwrap();
+    assert_eq!(wire[rows[0] + 5], 4);
+    assert_eq!(wire[rows[1] + 5], 4);
+    assert_eq!(inspect::inputs(&wire, rows[1]).unwrap(), inputs);
+    assert_eq!(inspect::roles(&wire, rows[0]).unwrap(), inputs);
+    assert_eq!(inspect::roles(&wire, rows[1]).unwrap(), inputs);
     assert_eq!(
-        &wire[reversed_offset..reversed_offset + 12],
-        &wire[ROW * 2 + 12..ROW * 2 + 24]
+        inspect::long(&wire, rows[0] + ROW_INPUTS).unwrap(),
+        inspect::long(&wire, rows[1] + ROLE_INPUTS).unwrap()
+    );
+    let stages = inspect::inputs(&wire, rows[2]).unwrap();
+    assert_eq!(stages.len(), 2);
+    assert_eq!(
+        stages[0], stages[1],
+        "identical stage descriptors are shared"
+    );
+    for stage in stages {
+        assert_eq!(inspect::stage_inputs(&wire, stage).unwrap(), inputs);
+    }
+    assert_eq!(inspect::long(&wire, PROJECTION_COUNT).unwrap(), 2);
+    assert_eq!(inspect::long(&wire, STAGE_COUNT).unwrap(), 1);
+    assert_eq!(
+        inspect::roles(&wire, rows[3]).unwrap(),
+        [inputs[1], inputs[0]],
+        "array order is part of identity"
+    );
+    assert_ne!(
+        inspect::long(&wire, rows[3] + ROLE_INPUTS).unwrap(),
+        inspect::long(&wire, rows[0] + ROLE_INPUTS).unwrap()
+    );
+    assert_eq!(
+        &wire[inputs[0]..inputs[0] + 12],
+        &[0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0]
+    );
+    assert_eq!(
+        &wire[inputs[1]..inputs[1] + 12],
+        &[1, 1, 0, 3, 0, 0, 0, 0, 255, 255, 0, 0]
     );
 }
 
@@ -102,27 +119,27 @@ fn roles_execution_and_sequence_stages_share_finalized_ordered_arrays() {
 fn rejected_arrays_and_sequences_never_publish_offsets() {
     let names = vec!["instruction".into(), "direct_register".into()];
     let programs = programs();
-    let mut wire = vec![0; ROW];
-    let mut arrays = ProjectionArrays::default();
     let rejected = candidate(vec![Projection::Expression(0), Projection::Expression(3)]);
-    write_candidate(&mut wire, 0, &rejected, &names, &programs, &mut arrays).unwrap();
-    assert_eq!(wire[5], 6);
-    assert_eq!(offset(&wire, 12), 0);
-    assert_eq!(offset(&wire, ROLE_INPUTS), 0);
-    assert_eq!(wire.len(), ROW);
-    assert!(arrays.0.is_empty());
-
+    let mut tables = CandidateTables::default();
+    let original = tables.clone();
+    let record = write_candidate(&rejected, &names, &programs, &mut tables).unwrap();
+    assert_eq!(record.recipe, 6);
+    assert_eq!(record.inputs, 0);
+    assert_eq!(record.roles, 0);
+    assert_eq!(
+        tables, original,
+        "rejected projections never enter the dictionaries"
+    );
     let valid = candidate(vec![Projection::Expression(0)]);
-    write_candidate(&mut wire, 0, &valid, &names, &programs, &mut arrays).unwrap();
-    let original = wire.clone();
-    let original_arrays = arrays.0.clone();
+    let record = write_candidate(&valid, &names, &programs, &mut tables).unwrap();
+    let original = tables.clone();
     let matched = SemanticStage {
         program: None,
         fixup: false,
         inputs: vec![Projection::Constant(321)],
     };
     for stages in [
-        vec![matched.clone()], // A match-only sequence is not executable.
+        vec![matched.clone()],
         vec![
             matched.clone(),
             SemanticStage {
@@ -140,23 +157,46 @@ fn rejected_arrays_and_sequences_never_publish_offsets() {
         ],
     ] {
         assert_eq!(
-            write_sequence(&mut wire, &stages, &programs, &mut arrays).unwrap(),
+            write_sequence(&stages, &programs, &mut tables).unwrap(),
             None
         );
-        assert_eq!(wire, original);
-        assert_eq!(arrays.0, original_arrays);
+        assert_eq!(
+            tables, original,
+            "rejected sequence publishes no records or links"
+        );
     }
     let stages = [SemanticStage {
         program: Some(7),
         ..matched
     }];
-    let start = wire.len();
-    write_sequence(&mut wire, &stages, &programs, &mut arrays)
+    let sequence_inputs = write_sequence(&stages, &programs, &mut tables)
         .unwrap()
         .unwrap();
-    let input = offset(&wire, start + 8);
-    assert_eq!(input, start + 12, "rejected staging left no stale offset");
+    let sequence = inspect::source(CandidateRecipe::None);
+    let wire = inspect::publish(
+        tables,
+        vec![
+            (&valid, record),
+            (
+                &sequence,
+                Candidate {
+                    recipe: 9,
+                    input_count: 1,
+                    inputs: sequence_inputs,
+                    ..Candidate::default()
+                },
+            ),
+        ],
+    );
+    let rows = inspect::rows(&wire).unwrap();
+    let stage = inspect::inputs(&wire, rows[1]).unwrap()[0];
+    let input = inspect::stage_inputs(&wire, stage).unwrap()[0];
     assert_eq!(&wire[input + 4..input + 8], &321i32.to_be_bytes());
+    assert_eq!(
+        inspect::long(&wire, PROJECTION_COUNT).unwrap(),
+        2,
+        "rejected staging leaves no stale projections"
+    );
 }
 
 #[test]
@@ -167,20 +207,30 @@ fn branch_identity_flags_are_finalized_before_sharing() {
     let ordinary = candidate(inputs.clone());
     let mut branch = ordinary.clone();
     branch.recipe = CandidateRecipe::SemanticBranch { program: 7, inputs };
-    let mut wire = vec![0; ROW * 2];
-    let mut arrays = ProjectionArrays::default();
-    write_candidate(&mut wire, 0, &ordinary, &names, &programs, &mut arrays).unwrap();
-    let scalar = offset(&wire, 12);
-    let scalar_bytes = wire[scalar..scalar + 24].to_vec();
-    write_candidate(&mut wire, ROW, &branch, &names, &programs, &mut arrays).unwrap();
-    let affine = offset(&wire, ROW + 12);
-    assert_eq!(wire[ROW + 5], 5);
-    assert_ne!(scalar, affine);
-    assert_eq!(offset(&wire, ROW + ROLE_INPUTS), scalar);
-    assert_eq!(&wire[scalar..scalar + 24], scalar_bytes);
-    assert_eq!(&wire[affine..affine + 22], &scalar_bytes[..22]);
+    let mut tables = CandidateTables::default();
+    let ordinary_row = write_candidate(&ordinary, &names, &programs, &mut tables).unwrap();
+    let branch_row = write_candidate(&branch, &names, &programs, &mut tables).unwrap();
+    let wire = inspect::publish(
+        tables,
+        vec![(&ordinary, ordinary_row), (&branch, branch_row)],
+    );
+    let rows = inspect::rows(&wire).unwrap();
+    let scalar = inspect::inputs(&wire, rows[0]).unwrap();
+    let affine = inspect::inputs(&wire, rows[1]).unwrap();
+    assert_eq!(wire[rows[1] + 5], 5);
     assert_eq!(
-        &wire[affine + 22..affine + 24],
+        scalar[0], affine[0],
+        "unchanged opcode projection is shared"
+    );
+    assert_ne!(scalar[1], affine[1]);
+    assert_eq!(inspect::roles(&wire, rows[1]).unwrap(), scalar);
+    assert_eq!(
+        &wire[scalar[1]..scalar[1] + 10],
+        &wire[affine[1]..affine[1] + 10]
+    );
+    assert_eq!(&wire[scalar[1] + 10..scalar[1] + 12], &[0, 0]);
+    assert_eq!(
+        &wire[affine[1] + 10..affine[1] + 12],
         &SCALAR_ADDRESS_IDENTITY.to_be_bytes()
     );
 }

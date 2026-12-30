@@ -1,5 +1,6 @@
 //! Package-defined tuple projections and semantic sequences over packed operands.
 use super::*;
+use crate::native_runtime_package::inspect;
 
 const BODY: &str = r#"tst.b 0(a0,d3.w)
 move.b d0,0(a0,d1.l)
@@ -351,8 +352,7 @@ fn binary_pc_dispatch_lea_has_executable_package_row() {
         (0..count).any(|index| {
             let row = offset + index * crate::native_runtime_package::ROW;
             u16::from_be_bytes(wire[row..row + 2].try_into().unwrap()) == rows[0].1.mnemonic
-                && u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap())
-                    == rows[0].1.priority
+                && inspect::detail_word(&wire, row, 0).unwrap() == rows[0].1.priority
                 && wire[row + 3] == 6
                 && wire[row + 5] == 9
         }),

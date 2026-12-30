@@ -5,7 +5,7 @@
 	.cpu 68020
 	.pub
 
-MAGIC = $42533534; BS54
+MAGIC = $42533535; BS55
 TARGET_PRESERVE_WRAPPERS = 1
 TARGET_NESTED_PATHS = 2
 TARGET_ADDITIVE_PATHS = 4
@@ -165,8 +165,20 @@ NameDomainLow	.long ?
 DictionaryCapacity	.long ?
 ErrorDirective	.word ?  ; shared source diagnostic with one decoded literal string
 WarningDirective	.word ?  ; nonfatal final-pass source diagnostic with one literal string
+; Candidate dictionaries and consecutive windows of big-endian word IDs.
+; All offsets are absolute from the capsule base. Counts are records.
+Details	.long ?
+DetailCount	.long ?
+Stages	.long ?
+StageCount	.long ?
+Projections	.long ?
+ProjectionCount	.long ?
+StageLinks	.long ?
+ProjectionLinks	.long ?
+Exclusions	.long ?
+ExclusionEnd	.long ?
 	.endstruct
-HEADER_BYTES = Header.WarningDirective+2
+HEADER_BYTES = Header.ExclusionEnd+4
 
 ; Adjacent preparation-program fields share this bounded offset/extent pair.
 PreparationProgram	.struct
@@ -223,33 +235,42 @@ High	.long ?
 PARAMETER_BYTES = Parameter.High+4
 PARAMETER_LIMIT = 512
 
+; The first long remains the direct search key. Identity is the original
+; row ordinal, even when two rows share every immutable descriptor.
 Row	.struct
 Name	.word ?
 Qualifier	.byte ?
 Shape	.byte ?
 Owner	.byte ?
 Recipe	.byte ?
+Detail	.word ?  ; zero-based Detail ID
+Inputs	.long ?  ; StageLinks for a sequence, otherwise ProjectionLinks
+RoleInputs	.long ?  ; ProjectionLinks used during operand binding
+	.endstruct
+ROW_BYTES = Row.RoleInputs+4
+
+Detail	.struct
 Priority	.word ?
 Program	.word ?
 InputCount	.word ?
-Inputs	.long ?
 WidthRank	.byte ?
 Unstable	.byte ?
 MemberExcluded	.byte ?
 RequiredForms	.byte ?
 Mode	.word ?
-TupleClasses	.word ?  ; operand bytes: zero or required register class + 1
+TupleClasses	.word ?
 Exclusions	.long ?
 TableProgram	.word ?
-StateGuard	.word ?  ; one-based package state guard; zero means unguarded
-RequiredForm2	.byte ?  ; low nibble: third operand wrapper predicate
-TupleClass2	.byte ?  ; third operand register class + 1
-Diagnostic	.word ?  ; one-based offset in DiagnosticPool
-RoleCount	.word ?  ; complete independent numeric operand-role projections
+StateGuard	.word ?
+RequiredForm2	.byte ?
+TupleClass2	.byte ?
+Diagnostic	.word ?
+RoleCount	.word ?
 RoleReserved	.word ?
-RoleInputs	.long ?  ; flat Projection table; zero when RoleCount is zero
-.endstruct
-ROW_BYTES = Row.RoleInputs+4
+	.endstruct
+DETAIL_BYTES = Detail.RoleReserved+2
+LINK_BYTES = 2
+RECIPE_SEQUENCE = 9
 REGISTER_BYTES = 6; name, class and value words
 
 ; Each value diagnostic stores lengths for two literal/decimal/literal templates.
@@ -257,8 +278,8 @@ DIAGNOSTIC_LENGTHS = 4
 DIAGNOSTIC_LITERAL_BIT = 15
 RECIPE_DIAGNOSTIC = 10
 DIAGNOSTIC_SHAPE = 254
-DIAGNOSTIC_ARITY_INVERT_BIT = 0; high byte of Row.Program
-DIAGNOSTIC_SPELLING_BIT = 7; high byte of Row.TableProgram
+DIAGNOSTIC_ARITY_INVERT_BIT = 0; high byte of Detail.Program
+DIAGNOSTIC_SPELLING_BIT = 7; high byte of Detail.TableProgram
 DIAGNOSTIC_ROOT = 0
 DIAGNOSTIC_PAREN = 1
 DIAGNOSTIC_TUPLE_FIRST = 2
@@ -331,6 +352,8 @@ ValueProgram	.word ?
 Reserved	.word ?
 .endstruct
 
+PROJECTION_BYTES = Projection.Reserved+2
+
 CallIndexProjection	.struct
 Kind	.byte ?
 Operand	.byte ?
@@ -398,8 +421,9 @@ Reserved	.byte ?
 Program	.word ?
 InputCount	.word ?
 Reserved2	.word ?
-Inputs	.long ?
+Inputs	.long ?  ; ProjectionLinks
 .endstruct
+STAGE_BYTES = SequenceStage.Inputs+4
 
 ; Program families are package kinds, never VM revision selectors.
 PROGRAM_FIXED = 1

@@ -4,6 +4,7 @@
 	.module opforge.assembler.symbols.members
 	.cpu 68020
 	.use opforge.packages.format as package
+	.include "../../packages/candidate_tables.i"
 	.use opforge.assembler.source.records as writer
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.vm.tkvm.abi as tokenizer
@@ -279,6 +280,7 @@ done
 ; Package validation has bounded every row and role span. Clobbers
 ; D4/D7/A0-A1. No source values or candidate predicates are evaluated.
 tupleRole	.block
+	move.l a2, -(sp)
 	move.l package.Header.RowCount(a6), d7
 	movea.l a6, a0
 	adda.l package.Header.Rows(a6), a0
@@ -289,11 +291,13 @@ row
 	bne.w nextRow
 	cmp.b package.Row.Qualifier(a0), d6
 	bne.w nextRow
-	move.w package.Row.RoleCount(a0), d4
+	.CANDIDATE_DETAIL a6, a0, a1, d0
+	move.w package.Detail.RoleCount(a1), d4
 	beq.w nextRow
-	movea.l a6, a1
-	adda.l package.Row.RoleInputs(a0), a1
+	movea.l a6, a2
+	adda.l package.Row.RoleInputs(a0), a2
 role
+	.LINKED_PROJECTION a6, a2, a1, d0
 	cmpi.b #package.PROJECTION_TUPLE_MEMBER, package.Projection.Kind(a1)
 	bne.w nextRole
 	cmp.b package.Projection.Operand(a1), d5
@@ -307,7 +311,7 @@ role
 	cmp.b package.Projection.Reserved(a1), d3
 	beq.w found
 nextRole
-	adda.w #package.Projection.Reserved+2, a1
+	addq.l #package.LINK_BYTES, a2
 	subq.w #1, d4
 	bne.w role
 nextRow
@@ -316,9 +320,11 @@ nextRow
 	bra.w row
 absent
 	moveq #1, d0
+	movea.l (sp)+, a2
 	rts
 found
 	moveq #0, d0
+	movea.l (sp)+, a2
 	rts
 	.bend  ; tupleRole
 

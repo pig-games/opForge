@@ -1,5 +1,6 @@
 //! Qualified absolute-memory operands from the tokenizer runtime.
 use super::*;
+use crate::native_runtime_package::inspect;
 
 #[test]
 fn compact_absolute_memory_to_memory_defined_labels_rust_oracle() {
@@ -244,21 +245,21 @@ fn compact_bss_to_struct_has_executable_package_sequence() {
             u16::from_be_bytes(wire[row..row + 2].try_into().unwrap()) == move_id
                 && wire[row + 2] == qualifier
                 && wire[row + 3] == 10
-                && u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap()) == 75
+                && inspect::detail_word(&wire, row, 0).unwrap() == 75
         })
         .unwrap();
     assert_eq!(wire[member_row + 5], 6); // TargetMember match remains unsupported in the native package.
-    assert_eq!(wire[member_row + 19] & 0x0f, 10); // source needs exactly two tuple items
     assert_eq!(
-        u16::from_be_bytes(wire[member_row + 22..member_row + 24].try_into().unwrap()),
-        0x0900
-    ); // PC base register class + 1
+        wire[inspect::detail(&wire, member_row).unwrap() + 9] & 0x0f,
+        10
+    ); // source needs exactly two tuple items
+    assert_eq!(inspect::detail_word(&wire, member_row, 12).unwrap(), 0x0900); // PC base register class + 1
     assert!((0..count).any(|index| {
         let row = offset + index * crate::native_runtime_package::ROW;
         u16::from_be_bytes(wire[row..row + 2].try_into().unwrap()) == move_id
             && wire[row + 2] == qualifier
             && wire[row + 3] == 10 // direct_direct
-            && u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap()) == 160
+            && inspect::detail_word(&wire, row, 0).unwrap() == 160
             && wire[row + 5] == 9 // semantic sequence
     }));
 }

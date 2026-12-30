@@ -1,5 +1,6 @@
 //! Positive scalar immediates and forward memory targets across Hunk sections.
 use super::*;
+use crate::native_runtime_package::inspect;
 use vm::binary_source_package::{BinarySourcePackage, CandidateRecipe, Projection};
 
 const WIDTHS: [(&str, &[u8]); 3] = [
@@ -462,16 +463,11 @@ fn compact_immediate_memory_packet_sequence() {
                     && packet[row + 2] == candidate.qualifier.unwrap() as u8 + 1
                     && packet[row + 3] == 8
             })
-            .map(|row| {
-                (
-                    u16::from_be_bytes(packet[row + 6..row + 8].try_into().unwrap()),
-                    row,
-                )
-            })
+            .map(|row| (inspect::detail_word(&packet, row, 0).unwrap(), row))
             .collect::<BTreeMap<_, _>>();
         let row = rows[&priority];
         assert_eq!(packet[row + 5], 9);
-        let steps = long(&packet, row + 12);
+        let steps = inspect::inputs(&packet, row).unwrap();
         if width == "l" {
             assert!(rows[&99] < rows[&130]);
             assert_eq!(
@@ -479,26 +475,26 @@ fn compact_immediate_memory_packet_sequence() {
                 9,
                 "explicit member target must carry its executable sequence"
             );
-            let member_steps = long(&packet, rows[&99] + 12);
+            let member_steps = inspect::inputs(&packet, rows[&99]).unwrap();
             assert_eq!(
                 [
-                    packet[member_steps],
-                    packet[member_steps + 12],
-                    packet[member_steps + 24],
-                    packet[member_steps + 36]
+                    packet[member_steps[0]],
+                    packet[member_steps[1]],
+                    packet[member_steps[2]],
+                    packet[member_steps[3]]
                 ],
                 [0, 1, 2, 2]
             );
-            let member_inputs = long(&packet, member_steps + 8);
+            let member_inputs = inspect::stage_inputs(&packet, member_steps[0]).unwrap()[0];
             assert_eq!(&packet[member_inputs..member_inputs + 2], &[19, 1]);
-            let immediate = long(&packet, member_steps + 32);
+            let immediate = inspect::stage_inputs(&packet, member_steps[2]).unwrap()[0];
             assert_eq!(&packet[immediate..immediate + 4], &[0, 0, 0, 0]);
             let field = numeric.names.iter().position(|name| name == "l").unwrap() as u16;
             assert_eq!(
                 &packet[member_inputs + 2..member_inputs + 4],
                 &field.to_be_bytes()
             );
-            let member_fixup = long(&packet, member_steps + 44);
+            let member_fixup = inspect::stage_inputs(&packet, member_steps[3]).unwrap()[0];
             assert_eq!(&packet[member_fixup..member_fixup + 2], &[16, 1]);
             assert_eq!(
                 &packet[member_fixup + 2..member_fixup + 4],
@@ -507,15 +503,15 @@ fn compact_immediate_memory_packet_sequence() {
             assert!(rows[&111] < rows[&130]);
             assert!(rows[&115] < rows[&130]);
             assert_eq!(
-                [packet[steps], packet[steps + 12], packet[steps + 24]],
+                [packet[steps[0]], packet[steps[1]], packet[steps[2]]],
                 [1, 2, 2]
             );
             for operand in 0..2 {
-                let inputs = long(&packet, steps + (operand + 1) * 12 + 8);
+                let inputs = inspect::stage_inputs(&packet, steps[operand + 1]).unwrap()[0];
                 assert_eq!(&packet[inputs..inputs + 4], &[0, operand as u8, 0, 0]);
             }
         } else {
-            let input = long(&packet, steps + 12 + 8) + 12;
+            let input = inspect::stage_inputs(&packet, steps[1]).unwrap()[1];
             assert_eq!(&packet[input..input + 4], &[0, 0, 0, 0]);
             assert_ne!(
                 u16::from_be_bytes(packet[input + 8..input + 10].try_into().unwrap()),

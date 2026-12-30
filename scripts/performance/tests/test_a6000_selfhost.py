@@ -369,6 +369,19 @@ class HardwareCompletionTests(unittest.TestCase):
             package.extend(data)
             return offset
 
+        row_offset = append_aligned(b"\0" * 16)
+        detail_offset = append_aligned(b"\0" * 30)
+        stage_offset = append_aligned(b"\0" * 12)
+        projection_offset = append_aligned(b"\0" * 12)
+        stage_links = append_aligned(b"\0\0")
+        projection_links = append_aligned(b"\0\0")
+        exclusions = append_aligned(b"\0\0")
+        # Empty register and program tables both end at the first detail.
+        struct.pack_into(">IIII", package, 24, detail_offset, 0, detail_offset, 0)
+        for header_offset, offset in ((16, row_offset), (270, detail_offset),
+                                      (278, stage_offset), (286, projection_offset)):
+            struct.pack_into(">II", package, header_offset, offset, 1)
+        struct.pack_into(">IIII", package, 294, stage_links, projection_links, exclusions, len(package))
         package[144:148] = runner.PACKAGE_HEADER_BYTES.to_bytes(4, "big")
         package[148:152] = (0).to_bytes(4, "big")
         head_offset = append_aligned(b"HEAD")
@@ -832,6 +845,103 @@ class HardwareCompletionTests(unittest.TestCase):
             manifest["bootstrap_hunk_digest"] = runner.fnv(bootstrap)
         (root / "manifest.json").write_text(json.dumps(manifest))
 
+    def test_bs55_table_regions_are_bounded(self):
+        for header_offset in (16, 24, 32, 270, 278, 286):
+            for field_offset, value in ((header_offset, 0), (header_offset, 311),
+                                        (header_offset + 4, 0xffffffff)):
+                with self.subTest(field=field_offset, value=value), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    self.bundle(root, False)
+                    package = bytearray(self.package())
+                    struct.pack_into(">I", package, field_offset, value)
+                    self.replace_package(root, package)
+                    with self.assertRaisesRegex(ValueError, "table region"):
+                        runner.load_bundle(root)
+        for header_offset, value in ((294, 0), (298, 311), (302, 308), (306, 0xffffffff)):
+            with self.subTest(field=header_offset), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.bundle(root, False)
+                package = bytearray(self.package())
+                struct.pack_into(">I", package, header_offset, value)
+                self.replace_package(root, package)
+                with self.assertRaisesRegex(ValueError, "link/exclusion regions"):
+                    runner.load_bundle(root)
+
+    def test_bs55_links_and_diagnostic_boundary(self):
+        for stream, label in ((294, "stage"), (298, "projection")):
+            with self.subTest(stream=stream), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.bundle(root, False)
+                package = bytearray(self.package())
+                offset = struct.unpack_from(">I", package, stream)[0]
+                struct.pack_into(">H", package, offset, 1)
+                self.replace_package(root, package)
+                with self.assertRaisesRegex(ValueError, f"{label} link ID"):
+                    runner.load_bundle(root)
+        package = bytearray(self.package())
+        end = struct.unpack_from(">I", package, 306)[0]
+        struct.pack_into(">I", package, 160, end)
+        runner.check_candidate_storage(package, len(package))
+        struct.pack_into(">I", package, 160, end - 2)
+        with self.assertRaisesRegex(ValueError, "diagnostic pool"):
+            runner.check_candidate_storage(package, len(package))
+
+    def test_bs55_compact_restoration_preserves_pre_dictionary_tables(self):
+        package = bytearray(self.package(b"m68020--motorola68k"))
+        restored = runner.checked_archive_capsule(self.common_file(), self.family_archive(package))
+        self.assertEqual(restored, package)
+        self.assertEqual(restored[270:310], package[270:310])
+
+    def test_capsule_bounds_match_two_mib_native_contract(self):
+        # A large shared cell makes compact size smaller than restored size.
+        cell = struct.pack(">HHH", 100, 1, 0) + b"x" * 100
+        common = struct.pack(">4sIII", b"BCM1", len(cell),
+                             *runner.native_dictionary_digest(cell)) + cell
+        base = self.package(b"m68020--motorola68k")
+        start = struct.unpack_from(">I", base, 72)[0]
+
+        def capsule_for_raw_size(raw_size):
+            capsule = bytearray(base[:start])
+            capsule.extend(common[4:16] + struct.pack(">IH", 0, 0x8000))
+            tail_start = len(capsule)
+            capsule.extend(b"\0" * (raw_size - start - len(cell)))
+            struct.pack_into(">III", capsule, 4, len(capsule), start | 0x80000000, 1)
+            for offset in runner.DICTIONARY_PREPARATION_OFFSETS:
+                struct.pack_into(">I", capsule, offset, tail_start)
+            return bytes(capsule)
+
+        capsule = capsule_for_raw_size(runner.MAX_CAPSULE_BYTES)
+        restored = runner.raw_archive_capsule(capsule, common)
+        self.assertEqual(len(restored), 2_097_152)
+        with self.assertRaisesRegex(ValueError, "raw capsule size"):
+            runner.raw_archive_capsule(capsule_for_raw_size(runner.MAX_CAPSULE_BYTES + 2), common)
+        empty_common = struct.pack(">4sIII", b"BCM1", 0, *runner.native_dictionary_digest(b""))
+        max_compact = bytearray(base[:start])
+        max_compact.extend(empty_common[4:16] + struct.pack(">I", 0))
+        tail_start = len(max_compact)
+        max_compact.extend(b"\0" * (runner.MAX_COMPACT_CAPSULE_BYTES - len(max_compact)))
+        struct.pack_into(">III", max_compact, 4, len(max_compact), start | 0x80000000, 0)
+        for offset in runner.DICTIONARY_PREPARATION_OFFSETS:
+            struct.pack_into(">I", max_compact, offset, tail_start)
+        self.assertEqual(len(runner.raw_archive_capsule(max_compact, empty_common)), 2_097_128)
+        max_compact.append(0)
+        with self.assertRaisesRegex(ValueError, "compact capsule size"):
+            runner.raw_archive_capsule(max_compact, empty_common)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.bundle(root, False)
+            package = bytearray(self.package())
+            package.extend(b"\0" * (runner.MAX_CAPSULE_BYTES - len(package)))
+            struct.pack_into(">I", package, 4, len(package))
+            self.replace_package(root, package)
+            runner.load_bundle(root)
+            package.extend(b"\0\0")
+            struct.pack_into(">I", package, 4, len(package))
+            self.replace_package(root, package)
+            with self.assertRaisesRegex(ValueError, "runtime package header"):
+                runner.load_bundle(root)
+
     def test_runtime_package_rejects_superseded_magic_and_truncated_header(self):
         for magic, size, error in ((b"BS31", 228, "package mismatch"),
                                   (b"BS32", 228, "package mismatch"),
@@ -850,6 +960,7 @@ class HardwareCompletionTests(unittest.TestCase):
                                   (b"BS36", 366, "package mismatch"),
                                   (b"BS38", runner.PACKAGE_HEADER_BYTES, "package mismatch"),
                                   (b"BS39", runner.PACKAGE_HEADER_BYTES, "package mismatch"),
+                                  (b"BS54", 270, "package mismatch"),
                                   (runner.PACKAGE_MAGIC, runner.PACKAGE_HEADER_BYTES - 1, "package header")):
             with self.subTest(magic=magic, size=size), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -886,12 +997,13 @@ class HardwareCompletionTests(unittest.TestCase):
                 self.assertGreaterEqual(program_offset, runtime_bytes)
             runner.load_bundle(root)
 
-    def test_bs40_bundle_ignores_retired_prvm_version_words(self):
+    def test_bundle_ignores_retired_prvm_version_words(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.bundle(root, False)
             package = bytearray(self.package())
-            for offset in (96, 160, 172):
+            # Only MacroReserved and DeclarationPlanReserved remain unused.
+            for offset in (96, 172):
                 package[offset:offset + 2] = b"\xab\xcd"
             self.replace_package(root, package)
             runner.load_bundle(root)
@@ -906,13 +1018,15 @@ class HardwareCompletionTests(unittest.TestCase):
             (144, 4, 201, "member-binding table"),
             (168, 4, 13, "declaration"),
             (168, 4, 23, "declaration"),
-            (162, 2, 1, "head-policy"),
+            # Byte 160 now starts the diagnostic pool offset, a full long.
+            (160, 2, 0xabcd, "diagnostic pool"),
+            (162, 2, 1, "diagnostic pool"),
             (runner.BUILTIN_LEN_NAME_OFFSET, 2, 6, "expression builtin IDs"),
             (runner.BUILTIN_LEN_NAME_OFFSET, 2, 65535, "expression builtin IDs"),
             (runner.BUILTIN_SPLIT_NAME_OFFSET, 2, 5, "expression builtin IDs"),
             (runner.BUILTIN_SPLIT_NAME_OFFSET, 2, 65535, "expression builtin IDs"),
             (144, 4, 219, "member-binding table"),
-            (148, 4, 6, "member-binding"),
+            (148, 4, 65535, "member-binding"),
             (148, 4, 0xFFFFFFFF, "member-binding table"),
             (184, 4, 0, "expression program"),
             (184, 4, 206, "expression program"),

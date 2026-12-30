@@ -13,8 +13,10 @@
 	.use opforge.assembler.prepare.operand_surface as surface
 	.use opforge.assembler.prepare.name_source as nameSource
 	.use opforge.assembler.prepare.expression as expression
-DEMAND_PROJECTIONS = package.HEADER_BYTES+2*package.ROW_BYTES
-DEMAND_BYTES = DEMAND_PROJECTIONS+24
+DEMAND_DETAIL = package.HEADER_BYTES+2*package.ROW_BYTES
+DEMAND_PROJECTIONS = DEMAND_DETAIL+package.DETAIL_BYTES
+DEMAND_LINKS = DEMAND_PROJECTIONS+2*package.PROJECTION_BYTES
+DEMAND_BYTES = DEMAND_LINKS+2*package.LINK_BYTES
 Visit	.struct
 Mode	.word ?
 Count	.word ?
@@ -226,12 +228,18 @@ demandChecks	.block
 	move.l #2, package.Header.RowCount(a2)
 	lea package.HEADER_BYTES(a2), a3
 	move.w #7, package.Row.Name(a3)
-	move.w #1, package.Row.RoleCount(a3)
-	move.l #DEMAND_PROJECTIONS, package.Row.RoleInputs(a3)
+	move.l #DEMAND_DETAIL, package.Header.Details(a2)
+	move.l #1, package.Header.DetailCount(a2)
+	move.w #1, DEMAND_DETAIL+package.Detail.RoleCount(a2)
+	move.l #DEMAND_PROJECTIONS, package.Header.Projections(a2)
+	move.l #2, package.Header.ProjectionCount(a2)
+	move.l #DEMAND_LINKS, package.Header.ProjectionLinks(a2)
+	move.l #DEMAND_BYTES, package.Header.Exclusions(a2)
+	move.l #DEMAND_LINKS, package.Row.RoleInputs(a3)
+	move.w #1, DEMAND_LINKS+package.LINK_BYTES(a2)
 	lea package.ROW_BYTES(a3), a4
 	move.w #7, package.Row.Name(a4)
-	move.w #1, package.Row.RoleCount(a4)
-	move.l #DEMAND_PROJECTIONS+12, package.Row.RoleInputs(a4)
+	move.l #DEMAND_LINKS+package.LINK_BYTES, package.Row.RoleInputs(a4)
 	lea DEMAND_PROJECTIONS(a2), a3
 	move.b #package.PROJECTION_NAME_UNIQUENESS, package.Projection.Kind(a3)
 	move.w #$ffff, package.Projection.ValueProgram(a3)
@@ -254,7 +262,7 @@ demandChecks	.block
 copyPackage
 	move.w (a0)+, (a1)+
 	dbra d0, copyPackage
-	move.b #1, DEMAND_PROJECTIONS+12+package.Projection.Operand(a5)
+	move.b #1, DEMAND_PROJECTIONS+package.PROJECTION_BYTES+package.Projection.Operand(a5)
 	movea.l a2, a0
 	jsr observations.prepareDemand
 	movea.l a5, a0

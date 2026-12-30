@@ -112,8 +112,19 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             memory.extension,
         ));
     }
+    // Mode 111 stores the absolute/PC submode in the low three bits.
+    // Only 111 001 denotes an absolute long address.
+    let absolute_long = format!("{literal}1");
     for form in CURRENT_VMOVE_FORMS {
         for (src_shape, src, src_bank, src_low, src_mode, extension) in &sources {
+            let ea = if *src_mode == 0x38 && *src_low == absolute_long {
+                0x39
+            } else {
+                *src_mode
+            };
+            if !form.accepts_source_ea(ea) {
+                continue;
+            }
             for (dst_shape, dst_mode, dst_prefix) in modes {
                 let (dst_match, dst_bank, dst_low, dst_mode) =
                     operand(1, dst_shape, dst_mode, dst_prefix);
@@ -148,6 +159,13 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     });
                 }
             }
+        }
+        if !form.counted {
+            selectors.push(reject_operands(
+                owner, form.mnemonic,
+                "register_register|direct_register|register_direct|direct_direct|immediate_register|immediate_direct",
+                DIAG_FIXED_VMOVE,
+            ));
         }
     }
     selectors

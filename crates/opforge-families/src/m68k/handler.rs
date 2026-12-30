@@ -4080,23 +4080,29 @@ mod tests {
             let resolved = cpu.resolve_m68k_operands(op, &parsed, &ctx).unwrap();
             cpu.encode_m68k_instruction(op, &resolved, &ctx)
         };
-        // AMMX 69/70 with mode 110 and address selectors. These are
-        // encoded operands, independent of the registers selected on silicon.
-        let upper = [0xff, 0x36, 0x46, 0x3e, 0xb0, 0x0d];
-        let store = [0xfe, 0x76, 0x46, 0x3f, 0xb0, 0x0d];
-        let last = [0xff, 0xf7, 0xff, 0x3f, 0xf0, 0x0f];
+        // AMMX 69/70. The upper base has its own W1 bank bit.
+        // X and Y in W3 retain their individual register numbers.
+        let upper = [0xff, 0x36, 0x46, 0x3e, 0x30, 0x05];
+        let store = [0xfe, 0x76, 0x46, 0x3f, 0x30, 0x05];
+        let last = [0xff, 0x77, 0x7f, 0x3f, 0xf0, 0x0f];
         expect_encoded(encode(" TEX (A14,A5,A3*D4),D6"), &upper);
         expect_encoded(encode(" tex (b6,a5,a3*d4),d6"), &upper);
         expect_encoded(encode(" REX D22,(A6,A5,A3*D4)"), &store);
         expect_encoded(encode(" rex e14,(a6,a5,a3*d4)"), &store);
-        expect_encoded(encode(" REX D31,(A15,A7,A7*D31)"), &last);
-        expect_encoded(encode(" REX E23,(B7,SP,SP*E23)"), &last);
+        expect_encoded(encode(" REX D31,(A15,A15,A15*D7)"), &last);
+        expect_encoded(encode(" REX E23,(B7,B7,B7*D7)"), &last);
+        expect_encoded(
+            encode(" TEX (A0,SP,B3*D4),D5"),
+            &[0xfe, 0x30, 0x45, 0x3e, 0xb0, 0x07],
+        );
         for source in [
             " TEX (A16,A5,A3*D4),D6",
-            " TEX (A14,A13,A3*D4),D6",
-            " REX D22,(A6,A5,A11*D4)",
-            " REX D22,(A6,A5,B3*D4)",
+            " TEX (A14,A16,A3*D4),D6",
+            " REX D22,(A6,A5,A16*D4)",
+            " REX D22,(A6,A5,B8*D4)",
+            " TEX (A14,A5,A3*D8),D6",
             " TEX (A14,A5,A3*D32),D6",
+            " REX D22,(A6,A5,A3*E0)",
             " REX D22,(A6,A5,A3*E24)",
             " TEX (A14,A5,A3*A4),D6",
         ] {

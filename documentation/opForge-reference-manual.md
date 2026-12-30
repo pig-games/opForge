@@ -4220,9 +4220,9 @@ remainder and quotient in `Dr:Dq`. The two data registers must be distinct.
 For example, `MULU.L D17,D31:D19` emits `4C 01 36 9F`.
 
 Use `VMOVE8` and `VMOVE16` for eight- and sixteen-byte transfers.
-Write the source first and the destination second. Sources include
-V registers, `(An)`, `(An)+`, `-(An)`, `d16(An)` and absolute long
-addresses. Destinations are V registers, `(An)`, `(An)+` or `-(An)`.
+Write the source first and the destination second. Both operands accept
+V0–V31, `(An)`, `(An)+` or `-(An)`. The source also accepts `d16(An)`
+and absolute long addresses such as `$123456.L`.
 To compute a scaled source address, use `LEA 0(A0,D3.W*4),A2` then
 `VMOVE16 (A2),(A1)` with A2 available as scratch.
 
@@ -4254,10 +4254,11 @@ with data or address registers and indirect, postincrement, or predecrement
 memory operands.
 
 `TEX (An,Ax,Ay*Dm),Dn` loads a texture byte and
-`REX Dn,(An,Ax,Ay*Dm)` stores one. The encoding provides A0–A15
-for the base, A0–A7 for the coordinates and D0–D31 for stride
-and data. For example, `TEX (A0,A2,A1*D3),D4` emits `FE 30 34 3E 90 0A`
-and `REX D4,(A0,A2,A1*D3)` emits `FE 30 34 3F 90 0A`.
+`REX Dn,(An,Ax,Ay*Dm)` stores one. The base, X and Y each accept
+A0–A15. The width register Dm must be D0–D7. The pixel register Dn
+can be D0–D31. The final word holds Y in bits 15–12 and X in bits 3–0.
+For example, `REX D5,(A0,A1,A3*D4)` emits `FE 30 45 3F 30 01`.
+Changing X to A9 and Y to A11 changes the final word to `B0 09`.
 
 On the 68080, `BRA`, `BSR` and `Bcc` measure displacement from the
 address of the instruction plus two bytes. For an explicit short branch,

@@ -63,7 +63,7 @@ pub(super) fn remaining_probe_cases() -> Vec<Case> {
         .collect::<BTreeSet<_>>();
     let mut cases = Vec::new();
     let mut names = BTreeSet::new();
-    for (folder, minimum) in [("fixtures", 18), ("diagnostics", 73)] {
+    for (folder, minimum) in [("fixtures", 18), ("diagnostics", 75)] {
         let dir = probe_dir(folder);
         let mut paths = fs::read_dir(&dir)
             .unwrap()
@@ -97,6 +97,30 @@ fn code_words(case: &Case) -> Vec<u16> {
         .copied()
         .map(u16::from_be_bytes)
         .collect()
+}
+
+#[test]
+fn m68080_scaled_copy_probes_use_lea_then_indirect_vmove16() {
+    for (folder, name, indices) in [
+        ("fixtures", "vmove_masks", &[0x3400_u16][..]),
+        ("diagnostics", "vmove_diagnostic", &[0x3400][..]),
+        ("diagnostics", "bank_controls", &[0x3400, 0x3c00][..]),
+    ] {
+        let case = probe_hunk(&probe_dir(folder), name, &[]);
+        let words = code_words(&case);
+        for &index in indices {
+            let sequence = [0x45f0, index, 0x0ed2, 0x5411];
+            assert_eq!(
+                words.windows(4).filter(|w| *w == sequence).count(),
+                1,
+                "{name}"
+            );
+            assert!(
+                !words.windows(3).any(|w| w == [0x0ef0, 0x5411, index]),
+                "{name}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -144,7 +168,12 @@ fn m68080_texture_probes_bound_and_restore_upper_coordinates() {
         let mut observed = [0, 0];
         for (i, w) in words.windows(3).enumerate() {
             // A2 or A10, any stride/data bank, A3/A4 coordinates.
-            if w[0] & 0xfe3f == 0xfe32 && w[1] & 0xfe == 0x3e && w[2] == 0xc00b {
+            if w[0] & 0xfe3f == 0xfe32 && w[1] & 0xfe == 0x3e {
+                assert_eq!(w[2], 0x4003, "{name} A3/A4 at word {i}");
+                if name == "texture_banked" {
+                    assert_eq!(w[0] & 0xfeff, 0xfe72);
+                    assert_eq!(w[1] & !1, 0x233e, "D2 width and D19 pixel");
+                }
                 assert!(trials.contains(&i) && i + 3 <= trials.end, "{name}");
                 observed[usize::from(w[1] & 1)] += 1;
             }
@@ -273,16 +302,18 @@ pub(super) fn texture_probe_cases() -> Vec<Case> {
         }
     }
 
-    // AMMX 69/70 with confirmed mode 110 and address selectors. Each
-    // six-byte instruction is bracketed by two four-byte BSRs. The field
+    // Check every raw site, including the historic tests of reserved
+    // WIDTH bits. Each instruction is bracketed by two BSRs. The field
     // probe also records the initial state before each group of 32.
     for (row, (base, x, y, stride, data)) in operands.into_iter().enumerate() {
         let ea = format!("(A{base},A{x},A{y}*D{stride})");
-        writeln!(source, " TEX {ea},D{data}\n REX D{data},{ea}").unwrap();
+        if stride < 8 {
+            writeln!(source, " TEX {ea},D{data}\n REX D{data},{ea}").unwrap();
+        }
         let first =
             0xfe30 | ((base & 8) << 5) | (base & 7) | ((stride & 16) << 3) | ((data & 16) << 2);
         let second = ((stride & 15) << 12) | ((data & 15) << 8);
-        let third = 0x8008 | (y << 12) | x;
+        let third = (y << 12) | x;
         let pair = if row < check_start {
             [&reads, &writes]
         } else {
@@ -314,12 +345,72 @@ pub(super) fn texture_probe_cases() -> Vec<Case> {
                     );
                 }
             }
-            expected.extend(words);
+            if stride < 8 {
+                expected.extend(words);
+            }
         }
     }
-    assert_eq!(expected.len(), (96 + 80) * 6);
+    assert_eq!(expected.len(), 58 * 6);
+    // Cross both base banks and all four X/Y combinations with every data
+    // bank. Use the supported WIDTH limits and the two control registers.
+    for (base, first) in [(0, 0xfe30_u16), (8, 0xff30)] {
+        for (x, y, xy) in [
+            (1, 3, 0x3001_u16),
+            (9, 3, 0x3009),
+            (1, 11, 0xb001),
+            (9, 11, 0xb009),
+        ] {
+            for width in [0, 4, 5, 7] {
+                let ea = format!("(A{base},A{x},A{y}*D{width})");
+                for data in [5, 9, 17, 31] {
+                    writeln!(source, " TEX {ea},D{data}\n REX D{data},{ea}").unwrap();
+                    for opcode in [0x3e, 0x3f] {
+                        let head = first | ((data / 16) << 6);
+                        let op = width << 12 | (data % 16) << 8 | opcode;
+                        expected.extend([head, op, xy].map(u16::to_be_bytes).concat());
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(expected.len(), (58 + 256) * 6);
     let mnemonics = mnemonic_hunk("texture-bank-words", &source, &expected);
-    vec![fields, reads, writes, check_reads, check_writes, mnemonics]
+    let [xy_reads, xy_writes] = texture_coordinate_probe_cases();
+    vec![
+        fields,
+        reads,
+        writes,
+        check_reads,
+        check_writes,
+        mnemonics,
+        xy_reads,
+        xy_writes,
+    ]
+}
+
+fn texture_coordinate_probe_cases() -> [Case; 2] {
+    let probes =
+        ["raw_tex_xy", "raw_rex_xy"].map(|name| diagnostic_hunk(name, &["texture_xy.i"], 18720));
+    for (probe, op) in probes.iter().zip([0x3e, 0x3f]) {
+        // Cross A1/A9 and A3/A11 with D4 and A0 fixed, then isolate
+        // the D1 versus D17 pixel selector on A1/A3.
+        let group = [
+            [0xfe30, 0x4500 | op, 0x3001],
+            [0xfe30, 0x4500 | op, 0x3009],
+            [0xfe30, 0x4500 | op, 0xb001],
+            [0xfe30, 0x4500 | op, 0xb009],
+            [0xfe30, 0x4100 | op, 0x3001],
+            [0xfe70, 0x4100 | op, 0x3001],
+        ];
+        let code = code_words(probe);
+        for point in 0..4 {
+            for (index, expected) in group.iter().enumerate() {
+                let at = (0x36 + 96 * point + 14 * index) / 2;
+                assert_eq!(&code[at..at + 3], expected, "{}", probe.name);
+            }
+        }
+    }
+    probes
 }
 
 // AMMX 8, 9, 18 and 21. Word 1 B and D extend the four-bit starting

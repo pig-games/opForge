@@ -115,13 +115,13 @@ start:
         LEA mask_result,A0
         LEA expected_mask,A1
         BSR check16
-        ; A scaled source must select the known second half, not ignore
-        ; the scale or modify the base register.
+        ; Compute the scaled address in A2 before the indirect transfer.
         MOVEQ #1,D4
         LEA indexed_seed,A0
         LEA indexed_result,A1
         MOVEQ #4,D3
-        VMOVE16 (A0,D3.W*4),(A1)
+        LEA 0(A0,D3.W*4),A2
+        VMOVE16 (A2),(A1)
         LEA indexed_seed,A2
         CMPA.L A2,A0
         BNE failed

@@ -6,10 +6,10 @@ Trial .macro prepare,first,second,axes
         BSR record
 .endmacro
 Four .macro first,second
-        .Trial setup,.first,.second,$c00b
-        .Trial setup,.first,.second+$0800,$c00b
-        .Trial setup,.first+$0040,.second,$c00b
-        .Trial setup,.first+$0040,.second+$0800,$c00b
+        .Trial setup,.first,.second,$4003
+        .Trial setup,.first,.second+$0800,$4003
+        .Trial setup,.first+$0040,.second,$4003
+        .Trial setup,.first+$0040,.second+$0800,$4003
 .endmacro
 start:
         MOVEM.L D2-D7/A2-A6,-(SP)
@@ -25,25 +25,25 @@ start:
         .Four $ffb2,$5100
         .Four $ffb2,$d100
         ; 32–39. Change just one input relative to row 16 or 0.
-        .Trial zero_a12,$ff32,$5100,$c00b
-        .Trial change_a12,$ff32,$5100,$c00b
-        .Trial change_a4,$ff32,$5100,$c00b
-        .Trial change_a3,$ff32,$5100,$c00b
-        .Trial change_a11,$ff32,$5100,$c00b
-        .Trial change_d5,$ff32,$5100,$c00b
-        .Trial change_a12,$fe32,$5100,$c00b
-        .Trial change_a4,$fe32,$5100,$c00b
+        .Trial zero_a12,$ff32,$5100,$4003
+        .Trial change_a12,$ff32,$5100,$4003
+        .Trial change_a4,$ff32,$5100,$4003
+        .Trial change_a3,$ff32,$5100,$4003
+        .Trial change_a11,$ff32,$5100,$4003
+        .Trial change_d5,$ff32,$5100,$4003
+        .Trial change_a12,$fe32,$5100,$4003
+        .Trial change_a4,$fe32,$5100,$4003
         ; 40–41. Exchange the coordinate fields in the instruction.
-        .Trial setup,$ff32,$5100,$b00c
-        .Trial setup,$fe32,$5100,$b00c
+        .Trial setup,$ff32,$5100,$3004
+        .Trial setup,$fe32,$5100,$3004
         ; 42–43. Change only D17 high bits, then only its low byte.
-        .Trial high_d17,$feb2,$5100,$c00b
-        .Trial low_d17,$feb2,$5100,$c00b
+        .Trial high_d17,$feb2,$5100,$4003
+        .Trial low_d17,$feb2,$5100,$4003
         ; 44–47. Data D27,D19,D11,D3 with strides D5,D13,D21,D29.
-        .Trial setup,$ff72,$5b00,$c00b
-        .Trial setup,$ff72,$d300,$c00b
-        .Trial setup,$ffb2,$5b00,$c00b
-        .Trial setup,$ffb2,$d300,$c00b
+        .Trial setup,$ff72,$5b00,$4003
+        .Trial setup,$ff72,$d300,$4003
+        .Trial setup,$ffb2,$5b00,$4003
+        .Trial setup,$ffb2,$d300,$4003
         .RestoreBanks
         BRA capture
 setup:

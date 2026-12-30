@@ -16,21 +16,21 @@ start:
         LEA upper,A0
         LEA 0(A0),A10
         LEA observed,A1
-        ; AMMX 69. Confirmed mode 110, both coordinate selectors set.
+        ; AMMX 69. Mode 110, X = A3, Y = A4.
         ; Hold A3/A4 fixed within each group. Vary only the selector bits.
         ; W1 bit 6 and W2 bit 11 choose D1, D9, D17 or D25.
 Four .macro source,first,second
         BSR .source
-        .word .first,.second,$c00b
+        .word .first,.second,$4003
         BSR snapshot
         BSR .source
-        .word .first,.second+$0800,$c00b
+        .word .first,.second+$0800,$4003
         BSR snapshot
         BSR .source
-        .word .first+$0040,.second,$c00b
+        .word .first+$0040,.second,$4003
         BSR snapshot
         BSR .source
-        .word .first+$0040,.second+$0800,$c00b
+        .word .first+$0040,.second+$0800,$4003
         BSR snapshot
 .endmacro
 Matrix .macro source

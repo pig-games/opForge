@@ -199,11 +199,12 @@ start:
         MOVEQ #0,D0
         MOVE.B (A2),D0
         MOVE.L D0,(A3)+
-        ; indexed
+        ; Scaled LEA followed by a supported indirect VMOVE16.
         LEA indexed_seed,A0
         LEA indexed_result,A1
         MOVEQ #4,D3
-        VMOVE16 (A0,D3.W*4),(A1)
+        LEA 0(A0,D3.W*4),A2
+        VMOVE16 (A2),(A1)
         MOVE CCR,D1
         ANDI.L #$1f,D1
         LEA observation_indexed,A3

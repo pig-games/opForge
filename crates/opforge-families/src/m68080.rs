@@ -14,12 +14,10 @@ const MOVE2_EXTENSION_OPCODE: u16 = 0x0400;
 const MOVE2_STORE_BIT: u16 = 1 << 11;
 const MOVEH_EXTENSION_OPCODE: u16 = 0x0013;
 
-// Current variable-stride texture transfers: real CoreTester hardware
-// verifies mode 110 and the two address-coordinate selector bits.
+// AMMX 69/70. EA mode 110, then WIDTH/pixel and independent Y/X nibbles.
 const TEXTURE_OPCODE_WORD: u16 = 0xfe30;
 const TEXTURE_LOAD_OPCODE: u16 = 0x003e;
 const TEXTURE_STORE_OPCODE: u16 = 0x003f;
-const TEXTURE_COORDINATE_WORD: u16 = 0x8008;
 
 // Current 128-bit vector register file (separate from scalar and FPU registers).
 pub(crate) const CURRENT_VECTOR_CLASS: u16 = 9;
@@ -244,6 +242,14 @@ struct DevelopmentMove16 {
     first_word: u16,
     second_word: u16,
     counted: bool,
+}
+
+impl DevelopmentMove16 {
+    fn accepts_source_ea(&self, bits: u16) -> bool {
+        // Fixed VMOVE8/16: Vn, (An), (An)+, -(An), d16(An), abs.L.
+        // The separate counted forms retain their own memory selectors.
+        self.counted || matches!(bits, 0x00..=0x07 | 0x10..=0x2f | 0x39)
+    }
 }
 
 const CURRENT_VMOVE_FORMS: &[DevelopmentMove16] = &[

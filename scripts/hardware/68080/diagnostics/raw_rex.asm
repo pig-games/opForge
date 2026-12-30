@@ -33,17 +33,17 @@ start:
         DATASTM D17,#0,(A1)+
         MOVE.L D5,(A1)+
         DATASTM D21,#0,(A1)+
-        ; AMMX 69/70 with confirmed mode 110 and W3 bit 15/3.
-        .word $fe32,$513f,$c00b
+        ; AMMX 69/70. Mode 110, X = A3, Y = A4.
+        .word $fe32,$513f,$4003
         MOVEA.L #$00048000,A3
         MOVEQ #$32,D1
-        .word $feb2,$513f,$c00b
+        .word $feb2,$513f,$4003
         MOVEA.L #$00058000,A3
         MOVEQ #$33,D1
-        .word $fe72,$513f,$c00b
+        .word $fe72,$513f,$4003
         MOVEA.L #$00068000,A3
         MOVEQ #$34,D1
-        .word $ff32,$513f,$c00b
+        .word $ff32,$513f,$4003
         LEA 0(A5),A10
         .RestoreUpperXY
         LEA saved,A0

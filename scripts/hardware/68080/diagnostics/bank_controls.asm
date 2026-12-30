@@ -67,12 +67,14 @@ start:
         VMOVE16 V17,(A2)+
         MOVE.L #$9001,D3
         STOREMASK V17,D3,(A2)+
-        ; Use independent fixed destinations for the indexed cases.
+        ; Compare word and long LEA plus indirect transfer with d16(An).
         LEA indexed,A1
         MOVEQ #4,D3
-        VMOVE16 (A0,D3.W*4),(A1)
+        LEA 0(A0,D3.W*4),A2
+        VMOVE16 (A2),(A1)
         LEA indexed_long,A1
-        VMOVE16 (A0,D3.L*4),(A1)
+        LEA 0(A0,D3.L*4),A2
+        VMOVE16 (A2),(A1)
         LEA displaced,A1
         VMOVE16 16(A0),(A1)
         LEA saved,A0

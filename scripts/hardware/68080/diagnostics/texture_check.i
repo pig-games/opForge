@@ -2,7 +2,7 @@
         ; The addressed byte stays in the corresponding 128-byte buffer.
 Trial .macro first,second
         BSR prepare
-        .word .first,.second+Op,$b00d
+        .word .first,.second+Op,$3005
         BSR record
 .endmacro
 Four .macro first,second

@@ -4411,8 +4411,8 @@ fn m68080_prm_texture_transfers_and_moveh_store() {
     assert_eq!(
         bytes,
         [
-            0xFE, 0x30, 0x34, 0x3E, 0x90, 0x0A, 0xFE, 0x30, 0x34, 0x3F, 0x90, 0x0A, 0xFE, 0x37,
-            0x21, 0x3E, 0xE0, 0x0D, 0xFE, 0x32, 0x67, 0x3F, 0xB0, 0x08, 0x0E, 0x59, 0x38, 0x13,
+            0xFE, 0x30, 0x34, 0x3E, 0x10, 0x02, 0xFE, 0x30, 0x34, 0x3F, 0x10, 0x02, 0xFE, 0x37,
+            0x21, 0x3E, 0x60, 0x05, 0xFE, 0x32, 0x67, 0x3F, 0x30, 0x00, 0x0E, 0x59, 0x38, 0x13,
             0x0E, 0x64, 0x38, 0x13,
         ]
     );
@@ -5182,52 +5182,85 @@ fn m68080_current_upper_address_nea_words() {
 #[test]
 fn m68080_current_banked_move2_and_texture_words() {
     // Word 2 AA,BB,CC are independent two-bit bank selectors.
-    // TEX/REX W1 B,D extend the four-bit scalar fields in W2.
+    // TEX/REX split the pixel register across two words. WIDTH is D0-D7.
     let cases: &[(&str, &[u8])] = &[
-        // Lock the decoder words independently of Core 13020/13035 bank behavior.
+        // AMMX 69/70. The final word is yyyy 0000 0000 xxxx. For A1/A3 the
+        // low nibble must be 1, the high nibble must be 3.
         (
-            "    TEX (A2,A3,A4*D5),D1",
-            &[0xfe, 0x32, 0x51, 0x3e, 0xc0, 0x0b],
+            "    REX D5,(A0,A1,A3*D4)",
+            &[0xfe, 0x30, 0x45, 0x3f, 0x30, 0x01],
         ),
         (
-            "    TEX (A2,A3,A4*D21),D1",
-            &[0xfe, 0xb2, 0x51, 0x3e, 0xc0, 0x0b],
+            "    TEX (A0,A1,A3*D4),D5",
+            &[0xfe, 0x30, 0x45, 0x3e, 0x30, 0x01],
+        ),
+        (
+            "    REX D5,(A0,A9,A3*D4)",
+            &[0xfe, 0x30, 0x45, 0x3f, 0x30, 0x09],
+        ),
+        (
+            "    REX D5,(A0,A1,A11*D4)",
+            &[0xfe, 0x30, 0x45, 0x3f, 0xb0, 0x01],
+        ),
+        (
+            "    REX D5,(A0,A9,A11*D4)",
+            &[0xfe, 0x30, 0x45, 0x3f, 0xb0, 0x09],
+        ),
+        (
+            "    TEX (A15,A15,A15*D7),D31",
+            &[0xff, 0x77, 0x7f, 0x3e, 0xf0, 0x0f],
+        ),
+        (
+            "    REX E23,(B7,B7,B7*D7)",
+            &[0xff, 0x77, 0x7f, 0x3f, 0xf0, 0x0f],
+        ),
+        (
+            "    REX D0,(A0,A0,A0*D0)",
+            &[0xfe, 0x30, 0x00, 0x3f, 0x00, 0x00],
+        ),
+        (
+            "    TEX (A2,A3,A4*D5),D1",
+            &[0xfe, 0x32, 0x51, 0x3e, 0x40, 0x03],
+        ),
+        (
+            "    TEX (A0,A1,A3*D4),D17",
+            &[0xfe, 0x70, 0x41, 0x3e, 0x30, 0x01],
         ),
         (
             "    TEX (A10,A3,A4*D5),D1",
-            &[0xff, 0x32, 0x51, 0x3e, 0xc0, 0x0b],
+            &[0xff, 0x32, 0x51, 0x3e, 0x40, 0x03],
         ),
         (
             "    TEX (A10,A4,A3*D5),D1",
-            &[0xff, 0x32, 0x51, 0x3e, 0xb0, 0x0c],
+            &[0xff, 0x32, 0x51, 0x3e, 0x30, 0x04],
         ),
         (
-            "    TEX (A10,A3,A4*D21),D11",
-            &[0xff, 0xb2, 0x5b, 0x3e, 0xc0, 0x0b],
+            "    TEX (A10,A3,A12*D5),D11",
+            &[0xff, 0x32, 0x5b, 0x3e, 0xc0, 0x03],
         ),
         (
-            "    REX D19,(A10,A3,A4*D13)",
-            &[0xff, 0x72, 0xd3, 0x3f, 0xc0, 0x0b],
+            "    REX D19,(A10,A11,A4*D5)",
+            &[0xff, 0x72, 0x53, 0x3f, 0x40, 0x0b],
         ),
         (
             "    TEX (A2,A3,A4*D5),D17",
-            &[0xfe, 0x72, 0x51, 0x3e, 0xc0, 0x0b],
+            &[0xfe, 0x72, 0x51, 0x3e, 0x40, 0x03],
         ),
         (
             "    REX D1,(A2,A3,A4*D5)",
-            &[0xfe, 0x32, 0x51, 0x3f, 0xc0, 0x0b],
+            &[0xfe, 0x32, 0x51, 0x3f, 0x40, 0x03],
         ),
         (
-            "    REX D1,(A2,A3,A4*D21)",
-            &[0xfe, 0xb2, 0x51, 0x3f, 0xc0, 0x0b],
+            "    REX D17,(A0,A1,A3*D4)",
+            &[0xfe, 0x70, 0x41, 0x3f, 0x30, 0x01],
         ),
         (
             "    REX D1,(A10,A3,A4*D5)",
-            &[0xff, 0x32, 0x51, 0x3f, 0xc0, 0x0b],
+            &[0xff, 0x32, 0x51, 0x3f, 0x40, 0x03],
         ),
         (
             "    REX D17,(A2,A3,A4*D5)",
-            &[0xfe, 0x72, 0x51, 0x3f, 0xc0, 0x0b],
+            &[0xfe, 0x72, 0x51, 0x3f, 0x40, 0x03],
         ),
         (
             "    MOVE2.L (A2)+,.pair(D17,D27)",
@@ -5240,32 +5273,32 @@ fn m68080_current_banked_move2_and_texture_words() {
         ("    MOVE2.W (A0),.pair(A1,D8)", &[0x0e, 0x50, 0x94, 0x10]),
         ("    MOVE2.L (A1),.pair(D31,A7)", &[0x0e, 0x91, 0x74, 0xcf]),
         (
-            "    TEX (A2,A3,A4*D18),D19",
-            &[0xfe, 0xf2, 0x23, 0x3e, 0xc0, 0x0b],
+            "    TEX (A2,A3,A4*D2),D19",
+            &[0xfe, 0x72, 0x23, 0x3e, 0x40, 0x03],
         ),
         (
-            "    TEX (A8,A1,A2*D20),D25",
-            &[0xff, 0xf0, 0x49, 0x3e, 0xa0, 0x09],
+            "    TEX (A8,A9,A2*D4),D25",
+            &[0xff, 0x70, 0x49, 0x3e, 0x20, 0x09],
         ),
         (
-            "    REX D25,(A9,A3,A4*D21)",
-            &[0xff, 0xf1, 0x59, 0x3f, 0xc0, 0x0b],
+            "    REX D25,(A9,A3,A12*D5)",
+            &[0xff, 0x71, 0x59, 0x3f, 0xc0, 0x03],
         ),
         (
             "    REX D4,(B0,A2,A1*D3)",
-            &[0xff, 0x30, 0x34, 0x3f, 0x90, 0x0a],
+            &[0xff, 0x30, 0x34, 0x3f, 0x10, 0x02],
         ),
         (
-            "    REX D19,(A2,A3,A4*D18)",
-            &[0xfe, 0xf2, 0x23, 0x3f, 0xc0, 0x0b],
+            "    REX D19,(A2,A3,A4*D2)",
+            &[0xfe, 0x72, 0x23, 0x3f, 0x40, 0x03],
         ),
         (
-            "    TEX (A0,A1,A2*D8),D15",
-            &[0xfe, 0x30, 0x8f, 0x3e, 0xa0, 0x09],
+            "    TEX (A0,A1,A2*D7),D15",
+            &[0xfe, 0x30, 0x7f, 0x3e, 0x20, 0x01],
         ),
         (
             "    REX D31,(A7,A0,A1*D0)",
-            &[0xfe, 0x77, 0x0f, 0x3f, 0x90, 0x08],
+            &[0xfe, 0x77, 0x0f, 0x3f, 0x10, 0x00],
         ),
     ];
     for lockstep in [false, true] {
@@ -5283,8 +5316,14 @@ fn m68080_current_banked_move2_and_texture_words() {
             "    MOVE2.L (A2)+,.pair(V17,D27)",
             "    TEX (A0,A1,A2*V8),D15",
             "    TEX (A8,A9,A2*D20),D25",
-            "    TEX (A10,A3,A12*D5),D1",
-            "    REX D1,(A10,A11,A4*D5)",
+            "    TEX (A10,A3,A16*D5),D1",
+            "    REX D1,(A10,A16,A4*D5)",
+            "    TEX (A0,A1,A2*D8),D15",
+            "    REX D19,(A10,A3,A4*D13)",
+            "    TEX (A2,A3,A4*D18),D19",
+            "    REX D1,(A2,A3,A4*D21)",
+            "    TEX (A2,A3,A4*D29),D1",
+            "    REX D1,(A2,A3,A4*E0)",
             "    REX D25,(A9,A3,A12*D21)",
             "    REX V31,(A7,A0,A1*D0)",
         ] {
@@ -5654,8 +5693,8 @@ fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
             &[0x0e, 0x73, 0x1c, 0x8c, 0x2c, 0],
         ),
         (
-            "    VMOVE16 $1234.W,V17",
-            &[0x0e, 0xf8, 0x54, 0x81, 0x12, 0x34],
+            "    VMOVE16 $1234.L,V17",
+            &[0x0e, 0xf9, 0x54, 0x81, 0, 0, 0x12, 0x34],
         ),
         ("    VMOVE16 4(A2),(A3)+", &[0x0e, 0xea, 0x54, 0x1b, 0, 4]),
         (
@@ -5866,6 +5905,15 @@ fn m68080_current_vmove_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    VMOVE16 (A0)+,(A1)+", &[0x0e, 0xd8, 0x54, 0x19]),
         ("    VMOVE8 V31,V16", &[0x0e, 0xc7, 0x47, 0x80]),
+        ("    VMOVE8 16(A10),V17", &[0x0e, 0xea, 0x45, 0x81, 0, 16]),
+        (
+            "    VMOVE16.BM 16(A10),V17",
+            &[0x0e, 0xea, 0xc5, 0x81, 0, 16],
+        ),
+        (
+            "    VMOVE16.WM $123456.L,V31",
+            &[0x0e, 0xf9, 0xd4, 0xc7, 0, 0x12, 0x34, 0x56],
+        ),
         ("    VMOVE16.BM V8,(A2)", &[0x0e, 0xc0, 0xc5, 0x12]),
         ("    VMOVE16.WM -(A3),V31", &[0x0e, 0xe3, 0xd4, 0xc7]),
         ("    VMOVE16C (A0)+,(A1)+,D0", &[0x04, 0xd8, 0x04, 0x19]),
@@ -5897,6 +5945,15 @@ fn m68080_current_vmove_words() {
             "    VMOVE16 #1,V0",
             "    VMOVE16 V1,D2",
             "    VMOVE16 V1,4(A0)",
+            "    VMOVE16 (A0,D3.W*4),(A1)",
+            "    VMOVE16 16(A2,D3.W*2),(A9)+",
+            "    VMOVE16 6.L(A0,D1.W*4),V31",
+            "    VMOVE16 $1234.W,V17",
+            "    VMOVE16 4(PC),V1",
+            "    VMOVE16 (PC,D1.W),V1",
+            "    VMOVE8 (A0,D1.W*4),V1",
+            "    VMOVE16.BM $1234.W,V1",
+            "    VMOVE16.WM 4(A0,D1.W*4),V1",
             "    VMOVE16C V1,V2,A0",
         ] {
             let (entries, diagnostics) =
@@ -6067,8 +6124,8 @@ fn m68080_current_upper_address_vmove_fpu_and_branch_aliases() {
         ("    VMOVE16.BM (A8)+,(A9)+", &[0x0e, 0xd8, 0xc5, 0x59]),
         ("    VMOVE16.WM V14,(A10)+", &[0x0e, 0xc6, 0xd5, 0x5a]),
         (
-            "    VMOVE16 16(A2,D3.W*2),(A9)+",
-            &[0x0e, 0xf2, 0x54, 0x59, 0x32, 0x10],
+            "    VMOVE16 16(A2),(A9)+",
+            &[0x0e, 0xea, 0x54, 0x59, 0, 0x10],
         ),
         // CoreTester D2 proves the PRM split count field; D20 is low4=4, high1=1.
         ("    VMOVE16C (A8)+,(A9)+,D20", &[0x04, 0xd8, 0x4d, 0x59]),
@@ -9650,8 +9707,8 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (610, "    BRA.B+ $+130", vec![0x60, 0x01]),
                 (
                     611,
-                    "    VMOVE16 16(A2,D3.W*2),(A9)+",
-                    vec![0x0e, 0xf2, 0x54, 0x59, 0x32, 0x10],
+                    "    VMOVE16 16(A2),(A9)+",
+                    vec![0x0e, 0xea, 0x54, 0x59, 0, 0x10],
                 ),
                 (
                     612,
@@ -9672,12 +9729,12 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (
                     384,
                     "    TEX (A0,A2,A1*D3),D4",
-                    vec![0xFE, 0x30, 0x34, 0x3E, 0x90, 0x0A],
+                    vec![0xFE, 0x30, 0x34, 0x3E, 0x10, 0x02],
                 ),
                 (
                     385,
                     "    REX D4,(A0,A2,A1*D3)",
-                    vec![0xFE, 0x30, 0x34, 0x3F, 0x90, 0x0A],
+                    vec![0xFE, 0x30, 0x34, 0x3F, 0x10, 0x02],
                 ),
                 (336, "    ADDQ.L #1,B0", vec![0x52, 0x08]),
                 (337, "    SUBQ.L #8,B7", vec![0x51, 0x0F]),
@@ -9765,6 +9822,11 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (283, "    PERM #$1000,D0,D1"),
                 (284, "    DBRA.L D1,$+1"),
                 (285, "    BRA.S+ $+4"),
+                (700, "    VMOVE16 16(A2,D3.W*2),(A9)+"),
+                (701, "    VMOVE16 $1234.W,V17"),
+                (702, "    VMOVE16 (PC,D1.W),V1"),
+                (703, "    TEX (A2,A3,A4*D21),D1"),
+                (704, "    REX D17,(A0,A1,A3*E0)"),
                 (321, "    BFLYB D0,D1,.pair(D1,D2)"),
                 (322, "    BFLYW D0,D1,.pair(D4,D6)"),
                 (327, "    MINTERM D1-D4,D4"),

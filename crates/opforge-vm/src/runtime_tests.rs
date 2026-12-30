@@ -11472,6 +11472,19 @@ fn execution_model_reconstructs_fpu_and_ammx_records_from_serialized_programs() 
         );
     }
 
+    // AMMX 69/70. The serialized encoder receives Y first, then X.
+    // Neither high bit is a fixed address-register selector.
+    let coordinates =
+        |y, x| model.execute_encoding_program(&m68080, "enc.m68080.texture-coordinates", &[y, x]);
+    for y in 0..=15 {
+        for x in 0..=15 {
+            assert_eq!(coordinates(y, x).unwrap(), [y as u8 * 16, x as u8]);
+        }
+    }
+    for (y, x) in [(0, 16), (16, 0), (0, -1), (-1, 0)] {
+        assert!(coordinates(y, x).is_err());
+    }
+
     let texture_coordinates = vec![
         PortableOperandRecord::Register(a0),
         PortableOperandRecord::Register(a1),

@@ -41,8 +41,8 @@ use crate::families::m68k::package_programs::{
 
 use super::{
     DEVELOPMENT_MOVE16_FORMS, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES, INDIRECT_EA_MODE,
-    MOVE16_COUNT_SHIFT, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, TEXTURE_COORDINATE_WORD,
-    TEXTURE_LOAD_OPCODE, TEXTURE_STORE_OPCODE,
+    MOVE16_COUNT_SHIFT, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT, TEXTURE_LOAD_OPCODE,
+    TEXTURE_STORE_OPCODE,
 };
 
 mod bank;
@@ -136,6 +136,8 @@ const DIAG_UNAVAILABLE_INTEGER: &str = "encoding.m68080.current-integer-unavaila
 pub(super) const DIAG_RETIRED_AMMX: &str = "encoding.m68080.retired-ammx";
 pub(super) const DIAG_RETIRED_FPU: &str = "encoding.m68080.retired-fpu";
 const DIAG_CURRENT_LONG_PAIR: &str = "encoding.m68080.current-long-pair";
+const DIAG_TEXTURE_OPERANDS: &str = "encoding.m68080.texture-operands";
+const DIAG_FIXED_VMOVE: &str = "encoding.m68080.fixed-vmove";
 pub(super) const DIAG_RETIRED_FSAVE: &str = "encoding.m68080.retired-fsave";
 
 const AMMX_THREE_REGISTER_OPCODES: &[(&str, u32)] = &[
@@ -588,23 +590,24 @@ pub fn semantic_programs() -> Result<Vec<SemanticProgramDescriptor>, OpcpuCodecE
             id: PARAM_TEXTURE_COORDINATES.to_string(),
             kind: SemanticProgramKind::Encoding,
             program: compile_encoding_program(&[EncodingStep::Fields {
-                base: u32::from(TEXTURE_COORDINATE_WORD),
+                // AMMX 69/70. The final word holds two independent A0–A15 indices.
+                base: 0,
                 width: 2,
                 endian: EncodingEndian::Big,
                 fields: vec![
                     EncodingFieldSpec {
                         input: 0,
                         shift: 12,
-                        bits: 3,
+                        bits: 4,
                         min: 0,
-                        max: 7,
+                        max: 15,
                     },
                     EncodingFieldSpec {
                         input: 1,
                         shift: 0,
-                        bits: 3,
+                        bits: 4,
                         min: 0,
-                        max: 7,
+                        max: 15,
                     },
                 ],
             }])?,
@@ -1425,6 +1428,80 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
     Ok(programs)
 }
 
+// Reject unmatched forms after the legal selectors. Both assemblers can
+// diagnose these without asking the family parser to retry the operands.
+fn reject_operands(
+    owner: &ScopedOwner,
+    mnemonic: &str,
+    shape: &str,
+    diagnostic: &str,
+) -> ModeSelectorDescriptor {
+    ModeSelectorDescriptor {
+        owner: owner.clone(),
+        mnemonic: mnemonic.into(),
+        shape_key: shape.into(),
+        mode_key: "semantic".into(),
+        operand_plan: format!("{MODE_SELECTOR_PLAN_SEMANTIC_REJECT_PREFIX}{diagnostic}{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{MODE_SELECTOR_PLAN_LITERAL_PREFIX}0"),
+        priority: 100,
+        unstable_widen: false,
+        width_rank: 0,
+    }
+}
+
+fn texture_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
+    let mut selectors = Vec::new();
+    let upper = super::CURRENT_ADDRESS_BANK_CLASS;
+    let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
+    let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
+    let value = MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX;
+    for (mnemonic, operand, register_operand, shape_key, operation) in [
+        ("TEX", 0, 1, "direct_register", TEXTURE_LOAD_OPCODE),
+        ("REX", 1, 0, "register_direct", TEXTURE_STORE_OPCODE),
+    ] {
+        let tuple = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}{operand}/i");
+        // WIDTH is an AGU index (D0-D7). Only the pixel operand has
+        // a fifth data-register bit. X and Y carry their full indices.
+        let width = format!("{tuple}/t2/r/r0");
+        let pixel = format!("reg{register_operand}.classes0+12");
+        let high = format!("{pixel}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
+        let low = format!("{pixel}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
+        for (base_class, base_bank) in [(1, 0), (upper, 1)] {
+            let base = format!("{tuple}/t0/r{base_class}");
+            let base_low = if base_bank == 0 {
+                base.clone()
+            } else {
+                format!("{value}{}:{base}", current_vector::VALUE_ADDRESS_LOW)
+            };
+            for (xc, yc) in [(1, 1), (upper, 1), (1, upper), (upper, upper)] {
+                let x = format!("{tuple}/t1/r{xc}");
+                let y = format!("{tuple}/t2/l/r{yc}");
+                selectors.push(ModeSelectorDescriptor {
+                    owner: owner.clone(),
+                    mnemonic: mnemonic.to_string(),
+                    shape_key: shape_key.to_string(),
+                    mode_key: "semantic".to_string(),
+                    operand_plan: format!(
+                        "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{tuple}/a3,{base},{x},{y},{width},{pixel};\
+                         encode:{PARAM_AMMX_VEA_BASE_FIRST}{sep}{literal}{base_bank},{literal}0,{high},{literal}6,{base_low};\
+                         encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{sep}{literal}{operation},{width},{low};\
+                         encode:{PARAM_TEXTURE_COORDINATES}{sep}{y},{x}"
+                    ),
+                    priority: 0,
+                    unstable_widen: false,
+                    width_rank: 0,
+                });
+            }
+        }
+        selectors.push(reject_operands(
+            owner,
+            mnemonic,
+            shape_key,
+            DIAG_TEXTURE_OPERANDS,
+        ));
+    }
+    selectors
+}
+
 /// Select the first package-owned 68080 integer-extension slice.
 pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
     let owner = ScopedOwner::Cpu("m68080".to_string());
@@ -1909,51 +1986,7 @@ pub fn mode_selectors() -> Vec<ModeSelectorDescriptor> {
         }
     }
 
-    for (mnemonic, operand, register_operand, shape_key, operation) in [
-        ("TEX", 0, 1, "direct_register", TEXTURE_LOAD_OPCODE),
-        ("REX", 1, 0, "register_direct", TEXTURE_STORE_OPCODE),
-    ] {
-        let tuple = format!("{MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX}{operand}/i");
-        let x = format!("{tuple}/t1/r1");
-        let y = format!("{tuple}/t2/l/r1");
-        let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
-        let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
-        let value = MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX;
-        let high = direct_fpu::REPEAT_HIGH;
-        let low = direct_fpu::REPEAT_LOW;
-        for (base_class, base_bank) in [(1, 0), (11, 1)] {
-            let base = format!("{tuple}/t0/r{base_class}");
-            let base_low = if base_bank == 0 {
-                base.clone()
-            } else {
-                format!("{value}{}:{base}", current_vector::VALUE_ADDRESS_LOW)
-            };
-            for stride_class in [0, 12] {
-                let stride = format!("{tuple}/t2/r/r{stride_class}");
-                let stride_high = format!("{value}{high}:{stride}");
-                let stride_low = format!("{value}{low}:{stride}");
-                for register_class in [0, 12] {
-                    let register = format!("reg{register_operand}.class{register_class}");
-                    let reg_high =
-                        format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX}4");
-                    let reg_low =
-                        format!("{register}{MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX}15");
-                    selectors.push(ModeSelectorDescriptor {
-                    owner: owner.clone(),
-                    mnemonic: mnemonic.to_string(),
-                    shape_key: shape_key.to_string(),
-                    mode_key: "semantic".to_string(),
-                    operand_plan: format!(
-                        "{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{tuple}/a3,{base},{x},{y},{stride},{register};encode:{PARAM_AMMX_VEA_BASE_FIRST}{sep}{literal}{base_bank},{stride_high},{reg_high},{literal}6,{base_low};encode:{PARAM_AMMX_THREE_REGISTER_SECOND}{sep}{literal}{operation},{stride_low},{reg_low};encode:{PARAM_TEXTURE_COORDINATES}{sep}{y},{x}"
-                    ),
-                    priority: 0,
-                    unstable_widen: false,
-                    width_rank: 0,
-                });
-                }
-            }
-        }
-    }
+    selectors.extend(texture_selectors(&owner));
 
     selectors.extend([
         // Apollo permits CLR.L on address registers. Keep the family's
@@ -2214,6 +2247,8 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
         DiagnosticDescriptor { code: DIAG_RETIRED_AMMX.into(), message_template: "legacy 64-bit AMMX form is not supported on the current m68080 target".into() },
         DiagnosticDescriptor { code: DIAG_RETIRED_FPU.into(), message_template: "superseded FPU form is not supported on the current m68080 target".into() },
         DiagnosticDescriptor { code: DIAG_CURRENT_LONG_PAIR.into(), message_template: "current long arithmetic requires distinct data registers and a supported effective address".into() },
+        DiagnosticDescriptor { code: DIAG_TEXTURE_OPERANDS.into(), message_template: "TEX/REX require (An,Ax,Ay*Dm) and a D0-D31 pixel register, with A0-A15 addresses and D0-D7 width".into() },
+        DiagnosticDescriptor { code: DIAG_FIXED_VMOVE.into(), message_template: "VMOVE8/16 require Vn, (An), (An)+ or -(An), with d16(An) and abs.L also allowed as sources".into() },
         DiagnosticDescriptor { code: DIAG_RETIRED_FSAVE.into(), message_template: "FSAVE is not supported on the current m68080 target".into() },
         DiagnosticDescriptor {
             code: DIAG_ADDIW_IMMEDIATE_RANGE.to_string(),

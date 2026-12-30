@@ -1,6 +1,8 @@
 .module main
 ; Diagnostic, not a qualification pass. Read-only TEX matrix with bounded
 ; register decoys; raw results go to output.bin.
+; Reserved WIDTH bits are literal diagnostic controls only. Do not run
+; these on a new core without first confirming their behavior and safety.
         .cpu 68080
         .fpu 68080
         .region ram, $0000, $ffff
@@ -71,7 +73,7 @@ start:
         DATALDM (A0)+,D26,#1
         MOVEA.L #$00038000,A3
         MOVEA.L #$00024000,A4
-        TEX (A2,A3,A4*D10),D1
+        .word $fe32,$a13e,$4003  ; raw WIDTH field 10
         LEA result_middle_stride,A0
         MOVE.L D1,(A0)+
         MOVE.L D3,(A0)+
@@ -89,7 +91,7 @@ start:
         DATALDM (A0)+,D26,#1
         MOVEA.L #$00038000,A3
         MOVEA.L #$00024000,A4
-        TEX (A2,A3,A4*D18),D1
+        .word $feb2,$213e,$4003  ; raw WIDTH field 18
         LEA result_high_stride,A0
         MOVE.L D1,(A0)+
         MOVE.L D3,(A0)+
@@ -143,7 +145,7 @@ start:
         DATALDM (A0)+,D26,#1
         MOVEA.L #$00038000,A3
         MOVEA.L #$00024000,A4
-        TEX (A2,A3,A4*D18),D19
+        .word $fef2,$233e,$4003  ; raw WIDTH field 18
         LEA result_both_high,A0
         MOVE.L D1,(A0)+
         MOVE.L D3,(A0)+
@@ -161,7 +163,7 @@ start:
         DATALDM (A0)+,D26,#1
         MOVEA.L #$00038000,A3
         MOVEA.L #$00024000,A4
-        TEX (A2,A3,A4*D26),D27
+        .word $fef2,$ab3e,$4003  ; raw WIDTH field 26
         LEA result_both_top,A0
         MOVE.L D1,(A0)+
         MOVE.L D3,(A0)+
@@ -197,7 +199,7 @@ start:
         DATALDM (A0)+,D26,#1
         MOVEA.L #$00038000,A3
         MOVEA.L #$00024000,A4
-        TEX (A10,A3,A4*D18),D19
+        .word $fff2,$233e,$4003  ; raw WIDTH field 18
         LEA result_upper_all_high,A0
         MOVE.L D1,(A0)+
         MOVE.L D3,(A0)+

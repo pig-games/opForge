@@ -18,10 +18,9 @@ the labels in the respective source.
 * `texture_diagnostic`: 10 rows of 5 words (200 bytes), D1, D3, D11,
   D19, D27. Source texture bytes are $40 + offset (lower base) and
   $80 + offset (upper base). The read-only TEX matrix varies integer/fractional
-  coordinates, stride and destination banks, and upper address base. All
-  candidate stride registers D2/D10/D18/D26 contain small safe values; the
-  coordinate decoys distinguish address and data register selection.
-  Run the read-only controls before considering REX writes.
+  coordinates, WIDTH bits, destination banks and the upper address base.
+  Only D2 is a supported WIDTH here. Keep the D10/D18/D26 bit patterns
+  as literal historical controls outside the current execution set.
 * `mac_diagnostic`: 12 rows of 4 words (192 bytes), first and second
   reads of ACC0, first and second reads of ACC1. Each row initializes both
   accumulators independently. The product patterns and equivalent shifts
@@ -30,7 +29,8 @@ the labels in the respective source.
 * `vmove_diagnostic`: 7 rows of 9 words (252 bytes), CCR, source pointer
   delta, destination pointer delta, leading canary, four payload longs,
   trailing canary. The cases cover zero count, saturation, upper count register,
-  byte/word transparency, independent store mask, and scaled indexed source.
+  byte/word transparency, independent store mask and scaled LEA followed
+  by an indirect copy. The older indexed VMOVE16 was outside the source list.
   Record observed bytes, including values inconsistent with expectations.
 
 These fixtures must not replace the independently checked qualification probes
@@ -85,11 +85,13 @@ did not initialize A12. Keep them for evidence only.
 `texture_diagnostic` and `stride_controls` also save and restore D9, D17
 and D25. They seed these registers with $192A3B4C, $40516273 and
 $748596A7 so the high 24 bits of D1 can reveal the stride bank. The
-instruction words, result layouts and self-check expectations are unchanged.
-The revised inputs can change the captured bytes.
+seed values can change the captured bytes. The buffer layouts and
+self-check expectations also apply to the [new coordinate words](#tex-and-rex-coordinate-bits).
 
-Use the read-only field controls first. Check register seeds, addresses
-and bounds before a matching write. For example, the last A10 case in
+The five older diagnostics include raw tests of reserved WIDTH bits.
+Keep them out of current qualification. Start with the
+[coordinate controls](#tex-and-rex-coordinate-bits) instead. For comparison,
+the last A10 case in
 `raw_tex` has X=6.5, A4=2.25, A12=1.25 and D5=6. Using A4 predicts
 offset 18 ($92) and using A12 predicts offset 12 ($8C). The corresponding
 `raw_rex` writes $34. Compare the entire payload and both guards. A new
@@ -107,7 +109,7 @@ matrices for the observations on each configuration.
 
 | Fixture | Bytes | Contents in order |
 | --- | ---: | --- |
-| bank_controls | 144 | MOVEX D17/D20/D9 and D1, independent D17/D20/D9 and D4, four MAC results, then six 16-byte blocks for D20 count, ordinary V17 store, STOREMASK, W index, L index and displacement |
+| bank_controls | 144 | MOVEX D17/D20/D9 and D1, independent D17/D20/D9 and D4, four MAC results, then six 16-byte blocks for D20 count, ordinary V17 store, STOREMASK, W and L indexed LEA with indirect VMOVE16, and displacement |
 | address_controls | 104 | A0/A1/A8/A9 relative to v_lower after VMOVE then FPU, lower and upper vector blocks with trailing guards, lower and upper doubles with trailing guards, FP17 double |
 | stride_controls | 64 | D13/D21/D29/D5, then twelve TEX results varying stride, base and coordinates |
 | rex_controls | 272 | Lower then upper 128-byte payloads, each between four A5 and four 5A bytes. Run only after verifying the TEX bounds. |
@@ -123,8 +125,8 @@ matrices for the observations on each configuration.
 | raw_vmove_sweep | 440 | Eleven rows of 10 longs. CCR, D3, A0 relative to source, A1 relative to its row target, guard, 16-byte target, guard. |
 
 The two VMOVE16 controls use literal words. See the [row order and results](../core13020.md#indexed-vmove16).
-Mode 110 returned data outside the expected source pattern. Keep these cases
-isolated and avoid relying on an indexed source for production copies.
+Mode 110 returned data outside the expected source pattern and is outside
+the supported source list. Keep these raw programs for offline comparison.
 
 ## MOVE3Q memory destinations
 
@@ -447,13 +449,76 @@ result. Preserve the high bits of a partial register destination or
 the remaining bytes of a partial memory destination. The unselected
 registers, A8 slot, A8 offset and all guards must stay intact.
 
+## TEX and REX coordinate bits
+
+Apollo's [decoder workbook](http://www.apollo-core.com/ALPHA/decoder_cpu.ods)
+retrieved on 30 December 2026 has SHA-256
+`5e9fef2686b2e7c65cf0578bb6505c5a6e031c7af2f9c3a50da116b646904c68`.
+AMMX rows 69/70 use mode `110`. The [earlier workbook](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/b4b1a26af43cd9579454e152975d126acd87c3f1/sources/official/cpu-decoder/decoder_cpu.ods)
+has mode `101`. The December workbook shows zeros at bits 15 and 3 of
+the final word, while the [draft page](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/main/core/cpu-68080/prm/ammx/tex.md)
+sets both bits. The developer clarification and separate V4 report
+resolve these fields as the high bits of Y and X. Each coordinate
+selects A0–A15 independently. WIDTH uses D0–D7 only. The pixel
+register retains its five bits.
+
+Use `FE30 453F 3001` for `REX D5,(A0,A1,A3*D4)` and `FE30 453E 3001`
+for its TEX counterpart. The V4 retest passed with `3001`. The
+earlier `B009` encoded A9 and A11. It did not test A1 and A3.
+
+The [historical captures](../core13062.md#texture-measurements) used
+`C00B`, `B00C` and `B00D`. The corresponding lower pairs A3/A4, A4/A3
+and A5/A3 now assemble as `4003`, `3004` and `3005`. Keep the old
+sources and hashes with those receipts. Reassemble for a fresh run.
+
+Build [raw_tex_xy](raw_tex_xy.asm) and [raw_rex_xy](raw_rex_xy.asm)
+with [texture_xy.i](texture_xy.i) and [capture.i](capture.i). **Read first.**
+Check the TEX job, exact Hunk, log, registers, offsets and guards on the
+confirmed target. Hold REX on any discrepancy. Each trial has two fresh
+guarded 256-byte buffers. The possible X and Y integer parts in A1/A9,
+A3/A11 and the corresponding data registers are at most 15. D4, D12,
+D20 and D28 hold 16, 13, 11 and 9. Even the independent bound
+`15 + 15 × 16 = 255` lies inside the buffer. The largest offset over
+the actual choices at any one point is 253.
+
+For each point take one input snapshot, then four D5 trials using the
+columns below in order. Only the final word changes. The columns
+select A1/A3, A9/A3, A1/A11 and A9/A11. A9 = 9 and A11 = 11
+in 16.16 format. Expected offsets are decimal.
+
+| A1, A3 integer parts | `3001` | `3009` | `B001` | `B009` |
+| --- | ---: | ---: | ---: | ---: |
+| 0, 0 | 0 | 9 | 176 | 185 |
+| 5, 2 | 37 | 41 | 181 | 185 |
+| 15, 7 | 127 | 121 | 191 | 185 |
+| 3, 15 | 243 | 249 | 179 | 185 |
+
+Two final trials per point isolate D1 and D17 at `3001`. For TEX compare
+`FE30 413E 3001` with `FE70 413E 3001`. REX uses `413F` instead.
+With D1 = $0008007A and D17 = $000D007C, expect REX to store $7A
+and $7C respectively. Check the full destination long on TEX.
+
+Each 17,704-byte file has a $A5 guard long, 28 rows of 632 bytes and
+a $5A guard long. Each row has two guarded buffers (A0 at +4 and
+A8 at +268), D1–D5 and the three corresponding upper groups at +528,
+A1/A3/A9/A11 at +608 and the two base offsets at +624. TEX uses byte
+indices in A0 and indices plus 128 modulo 256 in A8. REX starts with
+$CC and $DD. The [offline checker](../check_texture_xy.py) prints
+prediction digests with no arguments. Supply a saved read capture first,
+then both captures from the same target once both are available.
+
+```sh
+python3 scripts/hardware/68080/check_texture_xy.py --tex read/output.bin
+python3 scripts/hardware/68080/check_texture_xy.py --tex read/output.bin --rex write/output.bin
+```
+
 ## TEX and REX field controls
 
 All three programs use `texture_fields.i` and `capture.i`. The two
-`_axes` programs also use `texture_axes.i`. Run the two read controls
-first. Inspect their full receipts, inputs, changed registers, offsets
-and guards before considering the store control. Each tested address
-interpretation must stay within its own 128-byte buffer.
+`_axes` programs also use `texture_axes.i`. These historical matrices
+exercise reserved WIDTH bits. D13/D21/D29 below identify the original
+experimental fields. They are invalid as WIDTH operands. Preserve the
+raw comparisons for assembly checks only.
 
 Every result array begins and ends with $A5 and $5A guard longs. Each
 register snapshot holds 24 big-endian longs. Read D1/D3/D4/D5, then the
@@ -483,8 +548,7 @@ For the [local FS-UAE comparison](../../../../agents/rules/fs-uae.md#guest-stack
 set `OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536` when running
 `native_m68080_texture_probes_fs_uae`. With the inherited guest stack,
 the AmigaOS assembler rejected the multi-file `raw_tex_fields` during
-preparation. With 65,536 bytes it reproduced all three full Hunks and
-the 96-instruction mnemonic control. This checks assembly only.
+preparation. This checks assembly only.
 
 ## Register-list controls
 
@@ -557,7 +621,11 @@ for A6 and 21, 15 and 64 for A14. TEX writes the encoded register and
 merges high bits from the register selected by the stride bank and three
 low data bits. REX takes its byte from D6 or D2.
 
-These are the predictions for seed 0. Offsets are decimal.
+These are the original predictions for seed 0, with offsets in decimal.
+The words in this table and the hardware observations below belong to
+the earlier `B00D` trials. The current controls emit `3005`. The expected
+direct result for A5/A3 is unchanged. Check the [coordinate bits](#tex-and-rex-coordinate-bits)
+first on a new core.
 
 | Words | Direct | Model from the earlier captures |
 | --- | --- | --- |
@@ -569,15 +637,14 @@ These are the predictions for seed 0. Offsets are decimal.
 The models differ on 117 of the 120 operation rows in each program.
 Across the three seeds, 216 combinations of X, Y and stride plus six
 X-only alternatives have distinct offset triples. The largest offset
-is 105. Verify the TEX receipt, input snapshots, bounds, guard bytes
-and selected addresses before running the REX control. Check every
-unchanged register and byte and require exactly one byte per REX.
+is 105. The D12/D20/D28 width fields are outside the current contract.
+Keep both programs for offline comparison only.
 
 On [Core 13035](../core13035.md#new-texture-registers-and-coordinates)
 both captures matched the model from the earlier tests in full. Three
 operations per program matched both predictions. REX wrote one byte at
-each corresponding TEX address. This measures the tested combinations
-on this build. The architectural questions remain open.
+each corresponding TEX address. The measurements belong to this build
+and these raw words. The remaining texture question concerns pixel data.
 
 SHA-256 of each complete prediction, including the input snapshots and guards.
 
@@ -586,8 +653,11 @@ SHA-256 of each complete prediction, including the input snapshots and guards.
 | raw_tex_check | `8530e84ca33466df9a546e2edd3285ecc1ed7c923dc7d866c249322f2a75a1d0` | `a5b705a0310767e5e5ebeb9db5fb592f07c6821da87f71f941751e87b8d2aee3` |
 | raw_rex_check | `caa8d30ebf5d25c27eb5b50078e291facd00899b02d84aed156a4e0349bea41a` | `1de063ae0a6bd559dd56adfa71c6968fee9cd15cd2106b953c726e5035f26bf1` |
 
-The AmigaOS comparison `native_m68080_texture_probes_fs_uae` now
-checks five complete executables and 176 mnemonic instructions.
+The AmigaOS comparison `native_m68080_texture_probes_fs_uae` checks
+seven complete diagnostics and a separate Hunk with 314 mnemonic
+instructions. Of those, 58 match supported WIDTH fields in the raw
+matrices. The other 256 cross both base banks, four coordinate pairs,
+four legal widths and four pixel registers in both directions.
 
 ## Paired arithmetic and flags
 

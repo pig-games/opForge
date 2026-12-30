@@ -107,8 +107,16 @@ fn m68080_tex_paths_lower_and_serialize_both_product_children() {
             vec![1, 0, 0, 0, 3, 2, 0, 0, 9, 0, 0, 0, 4, 0, 0, 0],
         ),
         (
-            vec![Indirect, TupleChild(2), BinaryRight, Register(12)],
-            vec![1, 0, 0, 0, 3, 2, 0, 0, 9, 0, 0, 0, 4, 0, 0, 12],
+            vec![Indirect, TupleChild(0), Register(11)],
+            vec![1, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 11],
+        ),
+        (
+            vec![Indirect, TupleChild(1), Register(11)],
+            vec![1, 0, 0, 0, 3, 1, 0, 0, 4, 0, 0, 11],
+        ),
+        (
+            vec![Indirect, TupleChild(2), BinaryLeft, Register(11)],
+            vec![1, 0, 0, 0, 3, 2, 0, 0, 8, 0, 0, 0, 4, 0, 0, 11],
         ),
     ];
     for (operations, expected) in cases {
@@ -131,6 +139,19 @@ fn m68080_tex_paths_lower_and_serialize_both_product_children() {
         let offset = *offset as usize;
         assert_eq!(bytes, &expected);
         assert_eq!(&wire[offset..offset + expected.len()], expected);
+    }
+
+    // The width multiplier accepts only D0-D7, including in the native package.
+    for (mnemonic, operand) in [("tex", 0), ("rex", 1)] {
+        let upper_width = Projection::ExpressionPath {
+            operand,
+            operations: vec![Indirect, TupleChild(2), BinaryRight, Register(12)],
+        };
+        assert!(!numeric.candidates.iter().any(|candidate| {
+            numeric.names[usize::from(candidate.mnemonic)] == mnemonic
+                && matches!(&candidate.recipe, CandidateRecipe::SemanticSequence { stages }
+                    if stages.iter().any(|stage| stage.inputs.contains(&upper_width)))
+        }));
     }
 
     let invalid_name = Projection::ExpressionPath {

@@ -2210,18 +2210,25 @@ fn native_m68080_tex_expression_paths_fs_uae() {
         (
             "tex",
             "TEX (A0,A2,A1*D3),D4",
-            Some(&[0xfe, 0x30, 0x34, 0x3e, 0x90, 0x0a]),
+            Some(&[0xfe, 0x30, 0x34, 0x3e, 0x10, 0x02]),
         ),
         (
             "rex",
             "REX D4,(A0,A2,A1*D3)",
-            Some(&[0xfe, 0x30, 0x34, 0x3f, 0x90, 0x0a]),
+            Some(&[0xfe, 0x30, 0x34, 0x3f, 0x10, 0x02]),
+        ),
+        (
+            "tex-rex-coordinates",
+            "TEX (A0,A1,A3*D4),D5\n REX D5,(A0,A1,A3*D4)",
+            Some(&[
+                0xfe, 0x30, 0x45, 0x3e, 0x30, 0x01, 0xfe, 0x30, 0x45, 0x3f, 0x30, 0x01,
+            ]),
         ),
         (
             "apollo-off-texture-banks",
-            ".apollo off\n TEX (A2,A3,A4*D21),D1\n REX D17,(A2,A3,A4*D5)",
+            ".apollo off\n TEX (A2,A11,A12*D5),D1\n REX D17,(A2,A3,A4*D5)",
             Some(&[
-                0xfe, 0xb2, 0x51, 0x3e, 0xc0, 0x0b, 0xfe, 0x72, 0x51, 0x3f, 0xc0, 0x0b,
+                0xfe, 0x32, 0x51, 0x3e, 0xc0, 0x0b, 0xfe, 0x72, 0x51, 0x3f, 0x40, 0x03,
             ]),
         ),
         (
@@ -2237,24 +2244,37 @@ fn native_m68080_tex_expression_paths_fs_uae() {
         (
             "tex-field-upper-base",
             "TEX (A14,A5,A3*D4),D6",
-            Some(&[0xff, 0x36, 0x46, 0x3e, 0xb0, 0x0d]),
+            Some(&[0xff, 0x36, 0x46, 0x3e, 0x30, 0x05]),
         ),
         (
             "tex-field-aliases",
             "tex (b6,a5,a3*d4),d6\n rex e14,(a6,a5,a3*d4)",
             Some(&[
-                0xff, 0x36, 0x46, 0x3e, 0xb0, 0x0d, 0xfe, 0x76, 0x46, 0x3f, 0xb0, 0x0d,
+                0xff, 0x36, 0x46, 0x3e, 0x30, 0x05, 0xfe, 0x76, 0x46, 0x3f, 0x30, 0x05,
             ]),
         ),
         (
             "tex-field-limit",
-            "REX E23,(B7,SP,SP*E23)",
-            Some(&[0xff, 0xf7, 0xff, 0x3f, 0xf0, 0x0f]),
+            "REX E23,(B7,B7,B7*D7)",
+            Some(&[0xff, 0x77, 0x7f, 0x3f, 0xf0, 0x0f]),
+        ),
+        (
+            "tex-independent-coordinates",
+            "TEX (A0,A9,A3*D4),D17\n REX D17,(A0,A1,A11*D4)\n TEX (A0,SP,B3*D4),D5",
+            Some(&[
+                0xfe, 0x70, 0x41, 0x3e, 0x30, 0x09, 0xfe, 0x70, 0x41, 0x3f, 0xb0, 0x01, 0xfe, 0x30,
+                0x45, 0x3e, 0xb0, 0x07,
+            ]),
         ),
         ("tex-field-base", "TEX (A16,A5,A3*D4),D6", None),
-        ("tex-field-x", "TEX (A14,A13,A3*D4),D6", None),
-        ("tex-field-y", "REX D22,(A6,A5,A11*D4)", None),
-        ("tex-field-b-y", "REX D22,(A6,A5,B3*D4)", None),
+        ("tex-field-x", "TEX (A14,A16,A3*D4),D6", None),
+        ("tex-field-y", "REX D22,(A6,A5,A16*D4)", None),
+        ("tex-field-b-y", "REX D22,(A6,A5,B8*D4)", None),
+        ("tex-width-8", "TEX (A0,A1,A3*D8),D17", None),
+        ("rex-width-13", "REX D17,(A0,A1,A3*D13)", None),
+        ("tex-width-21", ".apollo off\n TEX (A2,A3,A4*D21),D1", None),
+        ("rex-width-29", "REX D5,(A0,A1,A3*D29)", None),
+        ("rex-width-e0", "REX D5,(A0,A1,A3*E0)", None),
         ("tex-field-stride", "TEX (A14,A5,A3*D32),D6", None),
         ("tex-field-e-stride", "REX D22,(A6,A5,A3*E24)", None),
         ("tex-field-nondata", "TEX (A14,A5,A3*A4),D6", None),
@@ -2884,6 +2904,27 @@ fn native_m68080_current_mac_directions_fs_uae() {
 #[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh scaled 68080 EA proof"]
 fn native_m68080_current_scaled_eas_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
+        (
+            "fixed-vmove-addresses",
+            "VMOVE8 16(A10),V17\n VMOVE16 $1234.L,V17\n VMOVE16 16(A2),(A9)+",
+            Some(&[
+                0x0e, 0xea, 0x45, 0x81, 0, 16, 0x0e, 0xf9, 0x54, 0x81, 0, 0, 0x12, 0x34, 0x0e,
+                0xea, 0x54, 0x59, 0, 16,
+            ]),
+        ),
+        (
+            "scaled-lea-then-vmove",
+            "LEA 0(A0,D3.W*4),A2\n VMOVE16 (A2),(A1)",
+            Some(&[0x45, 0xf0, 0x34, 0, 0x0e, 0xd2, 0x54, 0x11]),
+        ),
+        ("vmove-indexed", "VMOVE16 (A0,D3.W*4),(A1)", None),
+        ("vmove-absolute-short", "VMOVE16 $1234.W,V17", None),
+        ("vmove-full", "VMOVE16 6.L(A0,D1.W*4),V31", None),
+        ("vmove-pc", "VMOVE16 4(PC),V1", None),
+        ("vmove-pc-indexed", "VMOVE16 (PC,D1.W),V1", None),
+        ("vmove8-indexed", "VMOVE8 (A0,D1.W*4),V1", None),
+        ("vmove-masked-indexed", "VMOVE16.WM 4(A0,D1.W*4),V1", None),
+        ("vmove-destination", "VMOVE16 V1,4(A0)", None),
         (
             "base",
             "VMOVE16C (A0),V31,D16",

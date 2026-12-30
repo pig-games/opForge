@@ -13,8 +13,7 @@ start:
         MOVEX.L D18,D5
         MOVEX.L D19,D6
         LEA (A10),A5
-        ; A10 can select upper coordinates. Keep the fixture standalone
-        ; and use the same bounded A11/A12 decoys as texture_limits.i.
+        ; Bound both upper coordinate decoys on earlier cores too.
         LEA (A11),A0
         LEA (A12),A1
         MOVEM.L A0-A1,-(SP)
@@ -23,20 +22,19 @@ start:
         MOVEA.L #$00014000,A0
         LEA 0(A0),A12
         ; Address coordinates are 3.5 and 2.25, data-register decoys
-        ; are 5 and 3. All eight coordinates/stride combinations are distinct,
-        ; and stay within a guarded 64-byte texture. Expected offset = 17;
-        ; a D/A selector or stride-bank error accesses a different byte.
-        MOVEQ #16,D2
+        ; are 5 and 3. D2 is WIDTH, D18 is a decoy. All combinations
+        ; stay within a guarded 64-byte texture. Expected offset = 17.
+        MOVEQ #7,D2
         MOVE.L #$00050000,D3
         MOVE.L #$00030000,D4
-        LEA stride,A0
+        LEA width_decoy,A0
         DATALDM (A0),D18,#0
         LEA initial_data,A0
         DATALDM (A0),D19,#0
         LEA texture,A2
         MOVEA.L #$00038000,A3
         MOVEA.L #$00024000,A4
-        TEX (A2,A3,A4*D18),D19
+        TEX (A2,A3,A4*D2),D19
         LEA sampled,A0
         DATASTM D19,#0,(A0)
         MOVE.L (A0),D0
@@ -49,7 +47,7 @@ start:
         BNE failed
         LEA store_value,A0
         DATALDM (A0),D19,#0
-        REX D19,(A2,A3,A4*D18)
+        REX D19,(A2,A3,A4*D2)
         LEA texture,A0
         CMPI.B #$11,16(A0)
         BNE failed
@@ -75,7 +73,7 @@ start:
         ; bank must select the second texture, not the lower one.
         LEA texture_upper,A0
         LEA 0(A0),A10
-        TEX (A10,A3,A4*D18),D19
+        TEX (A10,A3,A4*D2),D19
         LEA sampled,A0
         DATASTM D19,#0,(A0)
         MOVE.L (A0),D0
@@ -88,7 +86,7 @@ start:
         BNE failed
         LEA upper_store_value,A0
         DATALDM (A0),D19,#0
-        REX D19,(A10,A3,A4*D18)
+        REX D19,(A10,A3,A4*D2)
         LEA texture_upper,A0
         CMPI.B #$c6,17(A0)
         BNE failed
@@ -164,8 +162,8 @@ pass_msg:
 fail_msg:
         .byte "FAIL texture_banked",10,0
         .align 4
-stride:
-        .long 7
+width_decoy:
+        .long 16
 initial_data:
         .long $aabbccdd
 store_value:

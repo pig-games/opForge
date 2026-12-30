@@ -13,7 +13,6 @@ use crate::families::m68k::{
 use crate::m68020::M68020CpuHandler;
 use crate::m68040::M68040CpuHandler;
 use opcore::parser::{BinaryOp, Expr};
-use opcore::tokenizer::Span;
 use registry::family::{AssemblerContext, CpuHandler, EncodeResult};
 
 use crate::families::m68k::Operand;
@@ -21,8 +20,7 @@ use crate::families::m68k::Operand;
 use super::{
     development_move16_form, DevelopmentMove16, DIRECT_FPU_OPCODES, DIRECT_FPU_SIZES,
     INDIRECT_EA_MODE, MOVE16_COUNT_SHIFT, MOVE2_EXTENSION_OPCODE, MOVE2_STORE_BIT,
-    MOVEH_EXTENSION_OPCODE, TEXTURE_COORDINATE_WORD, TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD,
-    TEXTURE_STORE_OPCODE,
+    MOVEH_EXTENSION_OPCODE, TEXTURE_LOAD_OPCODE, TEXTURE_OPCODE_WORD, TEXTURE_STORE_OPCODE,
 };
 
 #[derive(Clone, Copy)]
@@ -1853,15 +1851,20 @@ impl M68080CpuHandler {
                 });
             }
             if !destination {
-                return self.current_memory_ea(operand, false, ctx);
+                let source = self.current_memory_ea(operand, false, ctx)?;
+                if !form.accepts_source_ea(source.ea_bits) {
+                    return Err(EncodeResult::error_with_span(
+                        "VMOVE source must be Vn, (An), (An)+, -(An), d16(An) or abs.L",
+                        operand.span(),
+                    ));
+                }
+                return Ok(source);
             }
             if !matches!(operand,Operand::AddressIndirect{register,..}|Operand::AddressPostincrement{register,..}|Operand::AddressPredecrement{register,..} if Self::ammx_address_register_number(register).is_some())
             {
-                return Err(EncodeResult::error(if destination {
-                    "VMOVE destination currently requires Vn or ordinary indirect memory"
-                } else {
-                    "VMOVE source currently requires Vn or ordinary indirect memory"
-                }));
+                return Err(EncodeResult::error(
+                    "VMOVE destination must be Vn, (An), (An)+ or -(An)",
+                ));
             }
             self.encode_ammx_vea(operand, "VMOVE EA", ctx)
         };
@@ -2086,7 +2089,7 @@ impl M68080CpuHandler {
         } else {
             (left, right, TEXTURE_LOAD_OPCODE)
         };
-        let [base, x, y, stride] = match Self::variable_texture_address(address) {
+        let [base, x, y, width] = match Self::variable_texture_address(address) {
             Ok(fields) => fields.map(u16::from),
             Err(err) => return err,
         };
@@ -2105,17 +2108,10 @@ impl M68080CpuHandler {
         let mut bytes = Vec::new();
         Self::emit_word(
             &mut bytes,
-            TEXTURE_OPCODE_WORD
-                | ((base >> 3) << 8)
-                | ((stride >> 4) << 7)
-                | ((data >> 4) << 6)
-                | (base & 7),
+            TEXTURE_OPCODE_WORD | ((base >> 3) << 8) | ((data >> 4) << 6) | (base & 7),
         );
-        Self::emit_word(
-            &mut bytes,
-            ((stride & 15) << 12) | ((data & 15) << 8) | opcode,
-        );
-        Self::emit_word(&mut bytes, TEXTURE_COORDINATE_WORD | (y << 12) | x);
+        Self::emit_word(&mut bytes, (width << 12) | ((data & 15) << 8) | opcode);
+        Self::emit_word(&mut bytes, (y << 12) | x);
         EncodeResult::ok(bytes)
     }
 
@@ -2147,24 +2143,20 @@ impl M68080CpuHandler {
         };
         // The texture tuple retains its original expressions. Normalize
         // its nested registers just as for stand-alone operands.
-        let (base, _) =
-            M68KFamilyHandler::parse_address_register(base).ok_or_else(invalid_shape)?;
-        let (bank, low) = Self::ammx_address_register_number(&base).ok_or_else(invalid_shape)?;
-        let (stride, _) =
-            M68KFamilyHandler::parse_data_register(stride).ok_or_else(invalid_shape)?;
+        let address_number = |expr: &Expr| {
+            M68KFamilyHandler::parse_address_register(expr)
+                .and_then(|(name, _)| Self::ammx_address_register_number(&name))
+                .map(|(bank, low)| (bank as u8) * 8 + low)
+                .ok_or_else(invalid_shape)
+        };
+        let width = M68KFamilyHandler::parse_data_register(stride)
+            .and_then(|(name, _)| M68KFamilyHandler::data_register_number(&name))
+            .ok_or_else(|| EncodeResult::error_with_span("Texture width must be D0-D7", *span))?;
         Ok([
-            (bank * 8 + u16::from(low)) as u8,
-            Self::plain_address_register_number_expr(
-                x,
-                "Texture X coordinate must be A0-A7 or SP",
-                *span,
-            )?,
-            Self::plain_address_register_number_expr(
-                y,
-                "Texture Y coordinate must be A0-A7 or SP",
-                *span,
-            )?,
-            Self::ammx_data_register_name_code(&stride).ok_or_else(invalid_shape)?,
+            address_number(base)?,
+            address_number(x)?,
+            address_number(y)?,
+            width,
         ])
     }
 
@@ -2214,16 +2206,6 @@ impl M68080CpuHandler {
         }
 
         Some(8 + value)
-    }
-
-    fn plain_address_register_number_expr(
-        expr: &Expr,
-        message: &str,
-        span: Span,
-    ) -> Result<u8, EncodeResult<Vec<u8>>> {
-        M68KFamilyHandler::parse_address_register(expr)
-            .and_then(|(name, _)| M68KFamilyHandler::address_register_number(&name))
-            .ok_or_else(|| EncodeResult::error_with_span(message, span))
     }
 
     fn movex_size_bits(

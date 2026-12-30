@@ -15,8 +15,16 @@ check the opcodes, alignment and reader context. All 200
 [MOVE3Q memory writes](core13062.md#move3q-memory-destinations)
 and short branches over MOVIW.L produced the expected results.
 The [count probes](core13062.md#vmove16c-count) distinguish the unsigned
-VMOVE16C byte limit from signed and narrower interpretations. The upper
-address and texture questions remain open. Nine programs stayed out.
+VMOVE16C byte limit from signed and narrower interpretations. Nine
+programs stayed out. See the [three outstanding issues](core13062.md#follow-up-on-core-13073)
+for the upper address, pixel and rounding results on a separate V4.
+The A6000 totals exclude those reports.
+
+The [fixed VMOVE source modes](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/main/core/cpu-68080/prm/integer/move16.md)
+are V0–V31, indirect, postincrement, predecrement, d16(An) and abs.L.
+The fixed transfers in `vmove_masks`, `vmove_diagnostic` and `bank_controls`
+now compute scaled addresses with LEA before the indirect transfer.
+The raw indexed controls remain historical experiments outside these modes.
 
 For a native CLI exception, use the [Line-A capture checklist and offline
 mapper](line_a/README.md). It checks a saved alert against the original
@@ -32,7 +40,8 @@ Two [further controls](core13035.md#new-texture-registers-and-coordinates)
 reproduced that selection with different registers and coordinates.
 All 120 TEX and 120 REX operations matched the model from the earlier
 captures. Only six matched a direct reading of the written operands.
-The assembler keeps the full decoder fields pending clarification.
+Those comparisons used the older coordinate words and included raw
+WIDTH fields beyond D7. The pixel register still has five bits.
 Six [register-list controls](core13035.md#data-and-vector-register-lists)
 matched all 30 cases, including the high repeat bit, wraparound and
 the order of predecrement stores.
@@ -65,25 +74,30 @@ result, launch, or timeout as a hardware pass.
 | `long_arithmetic_single` | Banked single-register MULU/MULS and DIVU/DIVS, independent positive/negative 32-bit results and low-bank canaries |
 | `long_arithmetic_pairs` | Banked signed and unsigned 64-bit multiplication, signed/unsigned 64/32 and 32/32 division; separate remainder and quotient, nonzero remainder-register input discriminates widths |
 | `move2_banked` | D17 and D27 load/store, low D1/D3 canaries, +8 updates, scaled source with omitted zero displacement and displacement store without pointer updates |
-| `texture_banked` | Independent stride/data/base banks, A-versus-D coordinate discrimination, guarded texture buffers and expected offset 17 |
+| `texture_banked` | A2/A10 bases, D19 pixel, D2 width of 7, D18 decoy of 16, guarded texture buffers and expected offset 17 |
 | `clear_blocks` | Unaligned CLR8/CLR16, 8/16-byte postincrement, preserved CCR and surrounding canaries |
 | `mac_accumulators` | MAAC/MAAAC and MSAC/MSSAC equal-target equivalence, MASAC independent targets and read-clears; left/right shifts match independently scaled inputs |
-| `vmove_masks` | COUNT=0 and saturation at 16, distinct low/high count register selectors, unaligned accesses, full postincrement, preserved CCR, byte/word transparency, ordinary V17 store and independent MSB-first store mask, scaled source with omitted zero displacement and canaries |
+| `vmove_masks` | COUNT=0 and saturation at 16, distinct low/high count register selectors, unaligned accesses, full postincrement, preserved CCR, byte/word transparency, ordinary V17 store and independent MSB-first store mask, scaled LEA then indirect copy with canaries |
 | `vector_pair_lanes` | MERGEB/W/L interleave B before EA, V30:V31 output, UNPACKBUSW unsigned widening, PACKUSWB signed-word saturation and D-before-B byte order |
 | `fp_data_banks` | Diagnostic raw-word probe: distinguish D1, D9, D17 and D25 inputs to FLOAD.L and a banked FMUL.L; five independent IEEE-754 results |
 | `fp_pc_base` | Diagnostic raw-word probe: paired brief/full FLOAD.L PC-indexed instructions, format-word-relative base, guard values and single-word LEA control |
 | `upper_address_ea` | Separate low and upper address operands point at valid guarded buffers; VMOVE16 and FLOAD/FSTORE roundtrip, pointer updates, upper-bank restoration |
 
-TEX/REX use the hardware-confirmed mode 110 and address-coordinate bits 15 and 3 set in the final word; the former mode-101 decoder sheet entry is not used.
+TEX/REX use mode 110. The base, X and Y each select A0–A15. The final
+word is `yyyy 0000 0000 xxxx`. WIDTH is D0–D7 and the pixel is D0–D31.
+The [coordinate controls](diagnostics/README.md#tex-and-rex-coordinate-bits)
+isolate bits 15 and 3, then D1 and D17. Historical captures through Core
+13062 had both coordinate bits set. The earlier raw WIDTH experiments
+use reserved fields and stay out of current qualification.
 
-**Before another texture run**, rebuild `texture_banked` and the
-[five older diagnostics](diagnostics/README.md#bounded-upper-coordinates).
-Their original Hunks left A12 unspecified. On Core 13035 an A10 base
-can select A12 for Y, so an old REX could write outside the buffer.
-Keep the historical receipts with their original binaries. Verify
-the read-only TEX controls on the new target before any REX writes.
-The rebuilt fixture keeps the same expected offset and data checks,
-with A11 and A12 saved, bounded and restored on both result paths.
+**Before another texture run**, rebuild `texture_banked` and the new
+coordinate controls. Verify the read-only TEX controls on the new
+target before any REX writes. The rebuilt fixture keeps the expected
+offset and data checks, with A11 and A12 saved, bounded and restored
+on both result paths. The original fixture and the
+[five older diagnostics](diagnostics/README.md#bounded-upper-coordinates)
+left A12 unspecified. Keep those binaries with their receipts. An old
+REX could write outside the buffer.
 
 The `vmove_masks` probe deliberately uses distinct D3/D6, D16/D1 and D20/D9
 counts. CoreTester verified D2 with extension word $2419, demonstrating
@@ -142,7 +156,7 @@ Run it separately from the original manifest.
 
 ### Comparing the Mac and AmigaOS assemblers
 
-The host check builds all 18 fixtures and 73 diagnostics. It redirects each
+The host check builds all 18 fixtures and 75 diagnostics. It redirects each
 program's output to `out.bin` in a fresh directory and keeps the original
 instructions, data and includes.
 
@@ -164,7 +178,7 @@ OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536 cargo test --locked -p asm --lib -- \
   native_m68080_remaining_probe_hunks_fs_uae
 ```
 
-The six focused groups check 22 diagnostics and their instruction controls.
+The six focused groups check 24 diagnostics and their instruction controls.
 The MOVE3Q group compares the full mnemonic and raw Hunks, tests address
 widths separately and requires rejection of invalid operand combinations.
 The VMOVE16C group checks both addressing modes and all 12 combinations

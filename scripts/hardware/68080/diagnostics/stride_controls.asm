@@ -1,5 +1,7 @@
 .module main
 ; Core 13020 diagnostic. Return observations without asserting a CPU pass.
+; Reserved WIDTH bits are literal diagnostic controls only. Do not run
+; these on a new core without first confirming their behavior and safety.
         .cpu 68080
         .fpu 68080
         .region ram, $0000, $ffff
@@ -41,18 +43,18 @@ start:
         MOVE.L D1,(A1)+
         TEX (A2,A3,A4*D5),D1
         MOVE.L D1,(A1)+
-        TEX (A2,A3,A4*D13),D1
+        .word $fe32,$d13e,$4003  ; raw WIDTH field 13
         MOVE.L D1,(A1)+
-        TEX (A2,A3,A4*D21),D1
+        .word $feb2,$513e,$4003  ; raw WIDTH field 21
         MOVE.L D1,(A1)+
-        TEX (A2,A3,A4*D29),D1
+        .word $feb2,$d13e,$4003  ; raw WIDTH field 29
         MOVE.L D1,(A1)+
         TEX (A10,A3,A4*D5),D1
         MOVE.L D1,(A1)+
-        TEX (A10,A3,A4*D21),D1
+        .word $ffb2,$513e,$4003  ; raw WIDTH field 21
         MOVE.L D1,(A1)+
         MOVEQ #4,D5
-        TEX (A2,A3,A4*D21),D1
+        .word $feb2,$513e,$4003  ; raw WIDTH field 21
         MOVE.L D1,(A1)+
         MOVEA.L #$00010000,A4
         TEX (A2,A3,A4*D5),D1

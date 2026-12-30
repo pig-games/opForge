@@ -336,13 +336,25 @@ processor lockstep report has its own free function.
 For a host assembler that owns section layout, use the
 [single-instruction API](libopforge-c-api.md#single-68080-instructions).
 The [68k family](../crates/opforge-families/src/m68k/fragment.rs) recognizes
-fixed operands, one symbolic address or immediate source, and implicit PC
-dependencies. The package validates and encodes the instruction. The
-[fragment facade](../crates/opforge-asm/src/fragment.rs) binds a symbol
-as an external and verifies the VM's relocation evidence. For an absolute
-reference it requires one matching field, checks the offset, width, byte
-order, external name and encoded addend, then zeroes just that field.
-Any unrepresented relocation vetoes emission.
+fixed operands, one symbolic operand and implicit PC dependencies. All
+three entry points share this analysis. The package validates and encodes
+the instruction. The [fragment facade](../crates/opforge-asm/src/fragment.rs)
+rejects unrepresented relocations or unexpected VM fixups.
+
+- For an absolute address or immediate, bind the external symbol and
+  require one matching VM field. Check the offset, width, byte order,
+  external name and encoded addend before zeroing just that field.
+- For a symbolic `d16(PC)` operand, keep the target and addend separate
+  and ask the package for a literal zero displacement. This requires
+  neither an origin nor a synthetic symbol. The family checks mode 7.2
+  and the complete extension layout. A register mask precedes the field.
+  A destination displacement follows it, even when its value is zero.
+  The reported byte offset also gives the architectural PC base for this
+  addressing mode. The host decides whether to widen it.
+
+Standalone `MOVEM` uses the existing package fixup with PC adjustment 4.
+The Rust family encoder also measures from the word after the mask before
+checking the displacement. A numeric displacement remains literal.
 
 Keep addressing rules and extension alignment in the family. The host
 uses the instruction-relative offset and signed addend to record the

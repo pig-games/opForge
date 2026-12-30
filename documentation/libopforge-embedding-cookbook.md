@@ -103,8 +103,14 @@ when optimizing. Declare the memory read or write separately with `"m"`
 or `"=m"` so GCC can track the effect.
 
 For `lea _Table+4(pc),a0`, use the [PC-relative template API](libopforge-c-api.md#pc-relative-templates)
-and defer the displacement until section layout is known. A host without
-relaxation must reject a displacement outside the signed 16-bit range.
+and defer the displacement until section layout is known. Add the reported
+byte offset to the instruction address to find the PC base. For example,
+at `0x1000` with `_Table` at `0x1010`, `movem.l _Table(pc),d0-d3` uses
+`0x1004` and becomes `4C FA 00 0F 00 0C`. At the same instruction address,
+`move.l _Table(pc),-12(a1)` uses `0x1002` and becomes `23 7A 00 0E FF F4`.
+Both templates occupy six bytes. A host without relaxation must reject a
+displacement outside the signed 16-bit range. Apollo GAS can grow either
+instruction to ten bytes and recheck the final displacement.
 
 [Build and run the complete C example](libopforge-c-api.md#build-and-package)
 to create a Hunk object directly from Motorola source. It uses the same

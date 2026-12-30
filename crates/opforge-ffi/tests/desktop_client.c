@@ -73,22 +73,27 @@ static int check_fixup(const char *source, uint16_t opcode, uint32_t addend) {
     return check_absolute(source, bytes, sizeof bytes, 2, addend);
 }
 
-static int check_pc_fragment(void) {
-    char text[] = "lea _Table-4(pc),a0";
-    opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, sizeof text - 1);
+static int check_pc_fragment(const char *source, const void *expected, size_t size,
+                             uint32_t offset, uint32_t addend) {
+    char text[257];
+    size_t len = strlen(source);
+    if (len >= sizeof text || !check_rejected(source, len, OPFORGE_FRAGMENT_NEEDS_LAYOUT))
+        return 0;
+    memcpy(text, source, len);
+    opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, len);
     int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
         && !opforge_asm_report_fragment(r).data
         && opforge_asm_report_fragment_fixup(r).kind == OPFORGE_FIXUP_NONE;
     opforge_asm_report_free(r);
-    r = opforge_asm_encode_68080_relaxable_fragment(text, sizeof text - 1);
+    r = opforge_asm_encode_68080_relaxable_fragment(text, len);
     memset(text, 0, sizeof text);
     opforge_fragment_view view = opforge_asm_report_fragment(r);
     opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
     ok = ok && r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
-        && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == 4
-        && view.data && !memcmp(view.data, "\x41\xfa\0\0", 4)
-        && field.kind == OPFORGE_FIXUP_PC16_BE && field.offset == 2
-        && field.addend == 0xfffffffcU && field.symbol && !strcmp(field.symbol, "_Table");
+        && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == size
+        && view.data && !memcmp(view.data, expected, size)
+        && field.kind == OPFORGE_FIXUP_PC16_BE && field.offset == offset
+        && field.addend == addend && field.symbol && !strcmp(field.symbol, "_Table");
     opforge_asm_report_free(r);
     return ok;
 }
@@ -104,7 +109,11 @@ static int check_invalid_absolute(const char *invalid) {
 }
 
 static int check_symbolic_fragment(void) {
-    return check_pc_fragment()
+    return check_pc_fragment("lea _Table-4(pc),a0", "\x41\xfa\0\0", 4, 2, 0xfffffffcU)
+        && check_pc_fragment("jsr _Table(pc)", "\x4e\xba\0\0", 4, 2, 0)
+        && check_pc_fragment("movem.l 4+_Table(pc),d0-d3", "\x4c\xfa\0\x0f\0\0", 6, 4, 4)
+        && check_pc_fragment("move.l _Table-8(pc),-12(a1)", "\x23\x7a\0\0\xff\xf4", 6, 2, 0xfffffff8U)
+        && check_pc_fragment("move.w _Table(pc),0(a3)", "\x37\x7a\0\0\0\0", 6, 2, 0)
         && check_invalid_absolute("move.l #_External+2147483648,d0")
         && check_invalid_absolute("move.l #_External,_Other")
         && check_invalid_absolute("move.l _External,_External")

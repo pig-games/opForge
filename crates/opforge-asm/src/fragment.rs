@@ -2,9 +2,7 @@
 //! Origin-free encoding of one instruction. No module, directives, I/O or layout.
 
 use super::*;
-use families::m68k::fragment::{
-    absolute_mnemonic, analyze, is_extension_aligned, is_pc_word_template, pc_reference, Rejection,
-};
+use families::m68k::fragment::{analyze, is_extension_aligned, Mode, Reference, Rejection};
 use vm::fixup_vm::{PortableOutputFixup, PortableOutputFixupKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,17 +58,11 @@ pub fn encode_68080_fragment(source: &str) -> Result<InstructionFragment, Fragme
     encode_fragment(source, Mode::Absolute)
 }
 
-/// Also allow a symbolic PC-relative source in MOVE.L, MOVEA.L and LEA.
-/// The host must provide layout and handle the PC-relative fixup.
+/// Also allow one symbolic d16(PC) effective address. The host owns
+/// layout, range checks and relaxation. Preserve any fixed extension
+/// words before and after the reported field when widening it.
 pub fn encode_68080_relaxable_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
     encode_fragment(source, Mode::Relaxable)
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
-    Fixed,
-    Absolute,
-    Relaxable,
 }
 
 fn encode_fragment(source: &str, mode: Mode) -> Result<InstructionFragment, FragmentError> {
@@ -175,41 +167,23 @@ fn encode(
         .as_deref()
         .filter(|_| stmt.label.is_none())
         .ok_or_else(|| error(Need::None, "expected an instruction without a label", None))?;
-    let bad_addend = |span| {
-        error(
+    let plan = analyze(mnemonic, &stmt.operands, mode).map_err(|(reason, span)| match reason {
+        Rejection::Symbol => error(
+            Need::UnresolvedSymbol,
+            "unresolved symbol in instruction fragment",
+            span,
+        ),
+        Rejection::Layout => error(Need::Layout, "instruction requires section layout", span),
+        Rejection::Addend => error(
             Need::None,
             "expected a signed 32-bit relocation addend",
             span,
-        )
-    };
-    let pc = if mode == Mode::Relaxable {
-        pc_reference(mnemonic, &stmt.operands).map_err(|at| bad_addend(Some(at)))?
-    } else {
-        None
-    };
-    let external = if pc.is_none() {
-        analyze(mnemonic, &stmt.operands, mode != Mode::Fixed).map_err(|(reason, span)| {
-            match reason {
-                Rejection::Symbol => error(
-                    Need::UnresolvedSymbol,
-                    "unresolved symbol in instruction fragment",
-                    span,
-                ),
-                Rejection::Layout => {
-                    error(Need::Layout, "instruction requires section layout", span)
-                }
-                Rejection::Addend => bad_addend(span),
-                Rejection::Unsupported => {
-                    error(Need::None, "unsupported instruction or operand form", span)
-                }
-            }
-        })?
-    } else {
-        None
-    };
-    let mnemonic = if let Some(target) = &pc {
-        target.mnemonic
-    } else if let Some(operand) = external {
+        ),
+        Rejection::Unsupported => {
+            error(Need::None, "unsupported instruction or operand form", span)
+        }
+    })?;
+    if let Reference::Absolute(operand) = plan.reference {
         // Use the same external binding as XREF, so the package and VM
         // supply the bytes, field location and symbol provenance together.
         line.bind_external_symbol(operand.name.to_owned(), operand.name, operand.span)
@@ -220,10 +194,7 @@ fn encode(
                     Some(operand.span),
                 )
             })?;
-        absolute_mnemonic(mnemonic, &stmt.operands)
-    } else {
-        mnemonic
-    };
+    }
     let model = line
         .current_runtime_model()
         .ok_or_else(|| error(Need::None, "instruction package unavailable", None))?;
@@ -231,9 +202,8 @@ fn encode(
         .encode_source_instruction_from_exprs_with_effects(
             line.cpu.as_str(),
             None,
-            mnemonic,
-            pc.as_ref()
-                .map_or(stmt.operands.as_slice(), |p| &p.operands),
+            plan.mnemonic,
+            &plan.operands,
             line,
         )
         .map_err(|err| match err {
@@ -257,25 +227,21 @@ fn encode(
     if effects.unrepresented_relocation {
         return Err(unsupported());
     }
-    if let Some(target) = pc {
-        if !effects.output_fixups.is_empty() || !is_pc_word_template(&bytes) {
-            return Err(unsupported());
+    let fixup = match (plan.reference, effects.output_fixups.as_slice()) {
+        (Reference::Fixed, []) => None,
+        (Reference::PcRelative(target, layout), []) => Some(FragmentFixup::PcRelative16Be {
+            offset: layout.pc_word_offset(&bytes).ok_or_else(unsupported)?,
+            symbol: target.name.to_owned(),
+            addend: target.addend,
+        }),
+        (Reference::Absolute(operand), [field])
+            if is_extension_aligned(field.offset, bytes.len()) =>
+        {
+            Some(
+                absolute32_be(&mut bytes, field, operand.name, operand.addend)
+                    .ok_or_else(unsupported)?,
+            )
         }
-        return Ok(InstructionFragment {
-            bytes,
-            fixup: Some(FragmentFixup::PcRelative16Be {
-                offset: 2,
-                symbol: target.symbol,
-                addend: target.addend,
-            }),
-        });
-    }
-    let fixup = match (external, effects.output_fixups.as_slice()) {
-        (None, []) => None,
-        (Some(operand), [field]) if is_extension_aligned(field.offset, bytes.len()) => Some(
-            absolute32_be(&mut bytes, field, operand.name, operand.addend)
-                .ok_or_else(unsupported)?,
-        ),
         _ => return Err(unsupported()),
     };
     Ok(InstructionFragment { bytes, fixup })

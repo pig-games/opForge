@@ -184,29 +184,44 @@ or Rust's `libopforge::asm::encode_68080_relaxable_fragment`. These also
 accept the fixed and ABS32 forms above. The existing instruction and
 absolute fragment calls continue to reject PC-relative operands.
 
-Use `lea X(pc),An` for the address, `move.l X(pc),Dn` for data or
-`movea.l X(pc),An` for a stored pointer. The aliases and single signed
-byte addend rules above apply. A PC-relative result is `RELOCATABLE`
-with `OPFORGE_FIXUP_PC16_BE` (Rust `FragmentFixup::PcRelative16Be`).
-For example, `lea _Table+4(pc),a0` yields `41 FA 00 00`, symbol `_Table`,
-offset 2 and addend 4. Copy the template and symbol before freeing the
-report. The four-byte length is provisional.
+Write one symbolic `X(pc)` as the first or only operand. The same
+case-sensitive symbol, alias and signed byte addend rules apply. The
+package selects the encoding. Other operands must be fixed. Supported
+examples include data and address loads, register masks, arithmetic,
+comparisons, unary operations, `pea`, `jmp` and `jsr`.
 
-1. Keep the signed addend separate. In C the field contains its 32-bit
-   two's-complement representation.
-2. Compute `symbol_address + signed_addend - (instruction_address + 2)`
-   using wide arithmetic after layout. The PC base is the address of the
-   extension word.
-3. If the result fits −32768 through 32767, write the signed big-endian
-   word at offset 2. Otherwise reject the instruction or widen it and
-   repeat layout. Never truncate a displacement.
+A PC-relative result is `RELOCATABLE` with `OPFORGE_FIXUP_PC16_BE` (Rust
+`FragmentFixup::PcRelative16Be`). Copy the template and symbol before
+freeing the report. Both the field offset and provisional length matter.
 
-The family validates the symbolic source and asks the existing package
-encoder for the literal zero-displacement form. The host resolves the
-symbol. Apollo GAS accepts only targets defined in the same section and
-can widen the template to eight bytes. The long displacement starts at
-offset 4 and still uses PC base 2. Branches, indexed forms and forced
-widths remain outside this interface.
+| Example | Template bytes | PC16 byte offset | Signed addend |
+|---|---|---:|---:|
+| `lea _Table+4(pc),a0` | `41 FA 00 00` | 2 | 4 |
+| `add.l _Table(pc),d2` | `D4 BA 00 00` | 2 | 0 |
+| `jsr _Table(pc)` | `4E BA 00 00` | 2 | 0 |
+| `movem.l _Table(pc),d1` | `4C FA 00 02 00 00` | 4 | 0 |
+| `movem.l _Table-8(pc),d0-d3` | `4C FA 00 0F 00 00` | 4 | −8 |
+| `move.l 4+_Table(pc),-12(a1)` | `23 7A 00 00 FF F4` | 2 | 4 |
+| `move.w _Table(pc),0(a3)` | `37 7A 00 00 00 00` | 2 | 0 |
+
+1. Check `len >= 2` and `offset <= len - 2` before accessing the two
+   placeholder bytes. Preserve the register mask before the field or the
+   destination displacement after it. Zero bytes alone cannot identify it.
+2. Interpret the C addend as a signed 32-bit two's-complement value.
+   After layout, compute `symbol_address + signed_addend - (instruction_address + offset)`
+   using wide arithmetic. The PC base is the start of the effective
+   address extension, after any register mask.
+3. For −32768 through 32767 write the signed big-endian word at `offset`.
+   Otherwise reject the instruction or widen it and repeat layout. Never
+   truncate a displacement.
+
+Apollo GAS requires a non-weak target defined in the same section. Its
+`PCREL1632` relaxation can change mode 7.2 to 7.3, replacing the word with
+`01 70` and a signed 32-bit displacement. This adds four bytes. Move any
+trailing word with the rest of the instruction. The long displacement
+begins at `offset + 2` and the PC base stays at `instruction_address + offset`.
+GAS checks the final range after relaxation. Branches, indexed forms,
+a second symbolic operand and forced displacement widths remain excluded.
 
 ### Apollo A6000 hardware check
 
@@ -267,6 +282,14 @@ physical A6000 with a 68080 caller and link. All four runs returned zero
 and wrote `11 22 33 44 55 66 77 88`. See “PC-relative results” in
 `gas/README.opforge` for the AmigaCtl job IDs.
 
+On 2026-12-30 the companion `pcext.c` and `pcext-main.c` probes checked
+near and distant `movem.l` register masks and `move.l` destination words,
+plus a PC-relative `add.l`. Debug objects and executables matched stock
+Apollo GAS at `-O0` and `-O2`. Both FS-UAE (68040 caller and link) and the
+physical A6000 (68080 caller and link) returned zero and the same 28 bytes,
+ending in `61 82 A3 C4`. See “PC-relative extension results” in
+`gas/README.opforge` for the hardware scope and AmigaCtl job IDs.
+
 ### Fixed addressing verification
 
 On 2026-12-29 the Apollo GCC probes `fixed.c` and `fixed-main.c` in the
@@ -300,7 +323,7 @@ while Rust retains ownership of assembler semantics.
 
 | Host operation | Baseline C | Desktop C v1 |
 |---|---|---|
-| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including fixed forms, one package-proven ABS32 field at a variable offset and opt-in PC-relative templates for MOVE.L, MOVEA.L or LEA |
+| Single 68080 instruction | Missing | Full for the bounded Rust fragment API, including fixed forms, one package-proven ABS32 field or an opt-in d16(PC) template with fixed extension words |
 | One-shot assembly, checks, reusable sessions | Full | Full, one grouped request |
 | CPU, package path, VM/Rust/lockstep, iteration and macro limits, debug and tabs | Full | Full |
 | Defines, include/module roots, output base | Full | Full |

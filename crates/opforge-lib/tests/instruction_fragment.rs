@@ -303,10 +303,6 @@ fn absolute_fields_preserve_extension_words_before_and_after_the_field() {
 
 #[test]
 fn applying_the_absolute_fixups_matches_a_resolved_standalone_assembly() {
-    use libopforge::asm::{Assembler, BinOutputSpec};
-    use libopforge::io::{MemoryOutputSink, MemorySourceProvider};
-    use std::path::Path;
-
     let mut source = String::from(".module main\n.cpu 68080\nTable = $123456\n");
     let mut resolved = Vec::new();
     for line in [
@@ -332,6 +328,48 @@ fn applying_the_absolute_fixups_matches_a_resolved_standalone_assembly() {
             .copy_from_slice(&0x123456_u32.wrapping_add(addend).to_be_bytes());
         resolved.extend(fragment.bytes);
     }
+    check_standalone(source, resolved);
+}
+
+#[test]
+fn applying_pc_fields_matches_standalone_assembly_at_each_extension_address() {
+    let mut source = String::from(".module main\n.cpu 68080\n.org $1000\nTable:\n");
+    let mut resolved = Vec::new();
+    for line in [
+        "movem.l Table+8(pc),d0-d3",
+        "move.w Table(pc),0(a3)",
+        "move.l Table-4(pc),-12(a1)",
+        "movem.w Table(pc),a1-a2",
+        "add.l Table(pc),d2",
+        "pea Table(pc)",
+        "jsr Table+2(pc)",
+        "jmp Table(pc)",
+    ] {
+        source.push_str(&format!(" {line}\n"));
+        let mut fragment = encode_68080_relaxable_fragment(line).unwrap();
+        let Some(FragmentFixup::PcRelative16Be {
+            offset,
+            symbol,
+            addend,
+        }) = fragment.fixup
+        else {
+            panic!("expected a PC-relative field for {line}");
+        };
+        assert_eq!(symbol, "Table");
+        let at = offset as usize;
+        let pc = 0x1000 + (resolved.len() + at) as i32;
+        let disp = i16::try_from(0x1000 + addend - pc).unwrap();
+        fragment.bytes[at..at + 2].copy_from_slice(&disp.to_be_bytes());
+        resolved.extend(fragment.bytes);
+    }
+    check_standalone(source, resolved);
+}
+
+fn check_standalone(mut source: String, resolved: Vec<u8>) {
+    use libopforge::asm::{Assembler, BinOutputSpec};
+    use libopforge::io::{MemoryOutputSink, MemorySourceProvider};
+    use std::path::Path;
+
     source.push_str(".endmodule\n");
     let input = MemorySourceProvider::new().with_file("/virtual/main.asm", source);
     let output = MemoryOutputSink::new();
@@ -359,6 +397,24 @@ fn pc_relative_templates_require_an_opt_in_host_and_preserve_signed_addends() {
         ("lea.l -4+_Table(pc),a3", [0x47, 0xfa], -4),
         ("lea _Table+2147483647(pc),a0", [0x41, 0xfa], i32::MAX),
         ("lea _Table-2147483648(pc),a0", [0x41, 0xfa], i32::MIN),
+        ("pea _Table(pc)", [0x48, 0x7a], 0),
+        ("jsr _Table+4(pc)", [0x4e, 0xba], 4),
+        ("jmp -2+_Table(pc)", [0x4e, 0xfa], -2),
+        ("move.b _Table(pc),(a3)+", [0x16, 0xfa], 0),
+        ("move.w _Table(pc),d2", [0x34, 0x3a], 0),
+        ("movea.w _Table(pc),a1", [0x32, 0x7a], 0),
+        ("move.l _Table(pc),-(a4)", [0x29, 0x3a], 0),
+        ("add.l _Table(pc),d2", [0xd4, 0xba], 0),
+        ("sub.b _Table(pc),d3", [0x96, 0x3a], 0),
+        ("cmpa.w _Table(pc),a0", [0xb0, 0xfa], 0),
+        ("and.w _Table(pc),d0", [0xc0, 0x7a], 0),
+        ("or.b _Table(pc),d3", [0x86, 0x3a], 0),
+        ("muls.w _Table(pc),d1", [0xc3, 0xfa], 0),
+        ("divu.w _Table(pc),d7", [0x8e, 0xfa], 0),
+        ("tst.l _Table(pc)", [0x4a, 0xba], 0),
+        ("not.w _Table(pc)", [0x46, 0x7a], 0),
+        ("clr.b _Table(pc)", [0x42, 0x3a], 0),
+        ("chk.w _Table(pc),d1", [0x43, 0xba], 0),
     ] {
         assert!(encode_68080_instruction(source).is_err());
         assert!(encode_68080_fragment(source).is_err());
@@ -381,7 +437,23 @@ fn pc_relative_templates_require_an_opt_in_host_and_preserve_signed_addends() {
         "move.l d0,_x(pc)",
         "move.l #_x(pc),d0",
         "lea _x(a0),a0",
-        "move.w _x(pc),d0",
+        "move.w _x(pc),_y",
+        "move.l _x(pc),_x(pc)",
+        "move.l _x(pc),_y(a0)",
+        "move.l _x(pc),4(pc)",
+        "move.l _x(pc),$(a0)",
+        "move.l _x(pc),32768(a0)",
+        "move.l _x(pc),-32769(a1)",
+        "move.l _x(pc),4(a0,d0)",
+        "move.l _x(pc),#1",
+        "movem.l _x(pc),d2-d0",
+        "movem.l _x(pc),d2-_y",
+        "movem.l d0-d2,_x(pc)",
+        "jsr _x+4+4(pc)",
+        "jmp _x.l(pc)",
+        "pea _x(pc,d1)",
+        "bra _x(pc)",
+        "dbne d0,_x(pc)",
         "bra _x",
         "lea _x+_y(pc),a0",
         "lea _x+2147483648(pc),a0",
@@ -396,6 +468,39 @@ fn pc_relative_templates_require_an_opt_in_host_and_preserve_signed_addends() {
         assert_eq!(
             encode_68080_relaxable_fragment(source).unwrap(),
             encode_68080_fragment(source).unwrap()
+        );
+    }
+}
+
+#[test]
+fn pc_templates_preserve_fixed_words_before_or_after_the_field() {
+    for (source, words, offset, addend) in [
+        ("movem.w MiXeD(pc),a1-a2", [0x4cba_u16, 0x0600, 0], 4, 0),
+        ("movem.l MiXeD(pc),d1", [0x4cfa, 0x0002, 0], 4, 0),
+        ("movem.l MiXeD-8(pc),d0-d3", [0x4cfa, 0x000f, 0], 4, -8),
+        ("move.w MiXeD(pc),0(a3)", [0x377a, 0, 0], 2, 0),
+        ("move.l MiXeD(pc),-32768(a5)", [0x2b7a, 0, 0x8000], 2, 0),
+        ("move.b 4+MiXeD(pc),32767(a1)", [0x137a, 0, 0x7fff], 2, 4),
+    ] {
+        assert!(encode_68080_instruction(source).is_err(), "{source}");
+        assert!(encode_68080_fragment(source).is_err(), "{source}");
+        let fragment = encode_68080_relaxable_fragment(source).unwrap();
+        assert_eq!(
+            fragment.bytes,
+            words
+                .into_iter()
+                .flat_map(u16::to_be_bytes)
+                .collect::<Vec<_>>(),
+            "{source}"
+        );
+        assert_eq!(
+            fragment.fixup,
+            Some(FragmentFixup::PcRelative16Be {
+                offset,
+                symbol: "MiXeD".into(),
+                addend,
+            }),
+            "{source}"
         );
     }
 }

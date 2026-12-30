@@ -350,10 +350,13 @@ typedef struct opforge_fragment_view {
  * On success inspect the fragment state before using its bytes. */
 opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t len);
 
-/* Same input and lifetime rules as above. Also accepts LEA X(PC),An,
- * MOVE.L X(PC),Dn and MOVEA.L X(PC),An (including the aliases above).
- * A PC16_BE result is a four-byte template. Its final size depends on
- * host layout. Use only if the host can validate or widen the operand. */
+/* Same input and lifetime rules as above. Also accepts one symbolic
+ * d16(PC) effective address X(PC) as the first or sole operand with
+ * package-supported encodings such as LEA X(PC),An, PEA X(PC),
+ * MOVEM.L X(PC),D0-D3 and MOVE.L X(PC),4(A0). Other operands must
+ * be fixed. Excludes branches, indexing and forced displacement widths.
+ * A PC16_BE result is a provisional template. Use only if the host
+ * owns layout and can range-check or widen the operand. */
 opforge_asm_report *opforge_asm_encode_68080_relaxable_fragment(const char *source, size_t len);
 
 /* COMPLETE supplies exactly len final bytes. RELOCATABLE supplies len
@@ -375,10 +378,13 @@ typedef struct opforge_fragment_fixup_view {
  * plus addend modulo 2^32, big endian, with no PC adjustment. Use offset
  * and len from the report. Other extension words may precede or follow
  * this field. Preserve every byte outside [offset, offset + 4).
- * For PC16_BE the two zero bytes at offset 2 represent a signed big-endian
- * displacement from the address of that word (instruction start + 2).
- * Compute symbol + signed addend - PC after layout. If outside [-32768,
- * 32767], relax and recheck layout or reject. Never truncate. The addend
+ * For PC16_BE the two zero bytes at the reported offset represent a
+ * signed big-endian displacement. After layout compute symbol + signed
+ * addend - (instruction start + offset) in wide arithmetic. A mask may
+ * precede the field and a destination word may follow it. If outside
+ * [-32768, 32767], relax and recheck layout or reject. When widening,
+ * keep the same PC base and move any trailing bytes past the new field.
+ * Never infer the offset from len or truncate the displacement. The addend
  * contains the two's-complement bits of the offset (-4 is 0xfffffffc).
  * A host recording a relocation passes this offset exactly once. The
  * case-sensitive ASCII symbol is NUL-terminated and borrowed until report

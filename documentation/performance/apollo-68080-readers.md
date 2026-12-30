@@ -556,6 +556,14 @@ reaches its own depth limit before Rust exhausts the step budget. These
 are separate from the eight success cases, whose expected postfix comes
 from the live Rust expression parser.
 
+## Disposition of the host trials
+
+The package work uses the EXVM implementation from
+`43ae3d679beed988d3857d052208fd3bf3a768dd`. The last eight-byte trial
+did not establish a repeatable advantage in complete builds. Its measurements
+remain below for comparison. No trial code or run-time selection is needed
+to use the [new package layout](apollo-68080-package-growth.md).
+
 ## Isolating the recursion check
 
 The shared 68020 trial at `132ff3c8ad15ac3c07853628659265c9520fb511`
@@ -645,3 +653,6 @@ timing. The trial did not run on the Motorola input.
 The pre-launch marker precedes the input/output handle check and
 `SystemTagList`. It cannot establish that the assembler gained control.
 Do not attribute all incidents to one executable or to one hardware cause.
+
+The operator restarted the machine after a software update before the
+epoch 72 status check. Exclude that transition from the fault count.

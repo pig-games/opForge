@@ -335,10 +335,6 @@ call
 	bhs.w depthBad
 	move.l d3, d4
 	lsl.l #2, d4
-	; Only the 18th active call to a single target exceeds the depth limit.
-	; A shorter stack cannot contain enough matches, even with no returns.
-	cmpi.w #MAX_DEPTH+1, d3
-	blo.w recursionReady
 	moveq #0, d5
 	moveq #0, d0
 countRecursion

@@ -652,6 +652,8 @@ timing. The trial did not run on the Motorola input.
 | Epoch 72 to 73 | The disk copy finished. The service became unavailable before game submission. No witnessed reset. |
 | Epoch 73 to 74 | The pinned disk run returned zero. Its separate verifier had reread 80 MiB when progress stopped. The operator saw an automatic restart without an alert and could not distinguish a desktop restart from a full reboot. The recovered file matched every section of the Rust output. Exclude the interrupted job from timing statistics. |
 | Epoch 74 to 75 | The historical Motorola assembly had exited. The fifth readback job `0000004a000003d5` returned success, an 84-byte log and a 115-byte result. The host verified both before losing contact. The next epoch reported that same ID and fixture as abandoned with zero log bytes. No sixth job had been submitted. |
+| Epoch 75 to 76 | The indexed game completed. Readback job 17, `0000004b000002ba`, had been accepted. After the crash the daemon no longer knew that job and reported the verified job 16 as abandoned. Only that exact stale marker was released. All 18 sections passed in epoch 76. |
+| Epoch 76 to 77 | A read-only check of the assets and saved files finished in `0000004c0000029b`. The next identity request failed before staging. Epoch 77 retained that successful terminal job. The earlier [one-bit output difference](apollo-68080-package-growth.md#excluded-game-output) persisted. |
 
 The pre-launch marker precedes the input/output handle check and
 `SystemTagList`. It cannot establish that the assembler gained control.

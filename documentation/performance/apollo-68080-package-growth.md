@@ -241,6 +241,82 @@ Rust output. An earlier instrumented Motorola case stalled before completion.
 Only the successful fresh retry contributed its counts. Timings from
 instrumented runs are excluded from release comparisons.
 
+### First disk pairs with the same packages
+
+The embedded 68020, 68080 and 6502 packages were byte-identical across
+these two releases. Both used the same updated sources on Development
+with the same 330 assets. The unindexed build was
+`26d02458a8e88ac557adfd0ae4d6922276c9487a`. The indexed build was
+`311376a301961aeee1310cf8e9e615c85e9b80cc`.
+
+| Game and build | A6000 job | Prepare, s | Link, s | Finished, s |
+|---|---|---:|---:|---:|
+| Converted, unindexed | `0000004c000001ea` | 45.14 | 26.48 | 75.72 |
+| Converted, indexed | `0000004b000001b7` | 18.78 | 26.46 | 49.72 |
+| Motorola, unindexed | `0000004c00000219` | 58.28 | 33.54 | 98.76 |
+| Motorola, indexed | `0000004c000001bc` | 30.26 | 32.86 | 69.80 |
+
+These are single observations. The first pairs save 26.00 and 28.96 s,
+almost entirely in preparation. A separate readback of the indexed
+converted output was interrupted after the assembler had exited. The
+next epoch verified all 18 sections against the current Rust Hunk. Separate
+comparison jobs checked the three other outputs through EOF against that
+file. The assembler clock excludes staging and all four verifications.
+
+### Repeated scalar syntax checks
+
+Checkpoint `645e806566fb23aaafb9b30b8068fc25c663e2bc` keeps the start,
+end and syntax status of the most recent scalar trial in the current
+line's binding frame. A repeated trial over the same immutable bytes
+can use that status. New lines, nested bindings and other spans still
+get their own checks. The extra frame storage is 12 bytes. No compiled
+expression, value, resolved role or error location survives the trial.
+
+| Updated game | Scalar checks | Reused verdicts | Calls to compileUnfolded before → after |
+|---|---:|---:|---:|
+| Converted | 29,809 | 17,673 | 40,625 → 22,952 |
+| Motorola | 34,106 | 23,210 | 47,823 → 24,613 |
+
+The private counters ran in the same 68020 guest configuration. Both
+outputs matched Rust and each run performed the same row projection
+trials as the indexed build. The number of calls includes other callers
+of the expression compiler. The release executable grew by 36 bytes.
+
+### Operand parity during the comparison
+
+The scalar regression tests exposed a pre-existing rejection of
+`move.l (10,a0),(12,a1)`. The pinned decoder build, compact build and
+both lookup trials agreed with each other and differed from Rust. A
+package rule requiring another register class could block a later valid
+candidate. The old proof recognized `10(a0)` and missed the equivalent
+tuple `(10,a0)`.
+
+Checkpoint `b670d68956af7c0078fd411085094b3e6bda8213` checks the same
+class requirement on both complete scalar-first forms. A mismatch needs
+a known register and no row of the required class for that name. Unknown
+or incomplete forms retain the ordered candidate checks. Both spellings
+above now give `23 68 00 0a 00 0c`. The 82 Motorola operand cases passed
+on the 68020 guest. A separate bounded test compared 19,840 class results
+with both register orders and both indexed and linear searches, including
+truncated capsules and name collisions.
+
+### Excluded game output
+
+Job `0000004c0000024a` with the scalar syntax trial exited successfully
+in 51.64 s. The separate comparison failed. Two reads of the suspect
+256 KiB block returned the same differing bit. The corresponding blocks
+from both earlier releases matched Rust. After the subsequent crash
+between jobs, `0000004d00000033` compared both closed files through EOF.
+It found exactly one differing byte in 147,704,096 bytes. At zero-based
+offset 9,672,800 the file contains `1e` where Rust produced `3e`.
+That is offset 381 in `gfx/city/07-Quebec.data16.nv`.
+
+Jobs `0000004c0000029b` and `0000004d00000026` verified the affected
+source assets, sources, executable, assembly log and ownership markers
+before and after the crash. These observations cannot localize the bit
+change to assembly, memory, or the storage path. Exclude this output from
+performance statistics and retain the independent verification step.
+
 ## All targets
 
 The first implementation is `75dea956d34dc87fecb83393342117a24e24f284`,
@@ -317,6 +393,16 @@ counts are unchanged at 332 for the CLI, 6,523 for the library and
 6,722 for the standalone 68020 build. The host switch still adds
 60 bytes and one relocation in either package format. The two BS55 host
 profiles produced byte-identical libraries and package trees.
+
+The table isolates the package format. With the lookup, scalar syntax
+reuse and operand correction at `b670d689`, the generic CLI still has
+31,228 bytes. The library has 507,596 bytes, the external standalone
+519,664 and the three-target standalone 1,476,900. The CLI, library and
+CPU files total 2,606,484 bytes. Compared with BS54 the three-target
+Hunk adds 1,304 code bytes, removes 1,538,840 data bytes, adds 40 BSS
+bytes and has one fewer relocation. The ordinary and Apollo builds
+still differ by 60 bytes and one relocation. Their libraries and
+package files are identical.
 
 ### Reproducing the size comparison
 

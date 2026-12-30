@@ -185,6 +185,12 @@ impl M68080CpuHandler {
                 M68080MnemonicKind::Move2 => {
                     return self.encode_move2(parsed.size, operands, ctx);
                 }
+                M68080MnemonicKind::Move3q => {
+                    if parsed.size.is_some() || parsed.has_unknown_size_suffix {
+                        return EncodeResult::error("MOVE3Q takes no size suffix");
+                    }
+                    return self.encode_move3q(operands, ctx);
+                }
                 M68080MnemonicKind::Movex => {
                     return self.encode_movex(parsed.size, operands, ctx);
                 }
@@ -1555,6 +1561,43 @@ impl M68080CpuHandler {
         Self::emit_word(&mut bytes, 0x4E00 | (dst_ea.bits & 0x3F));
         Self::emit_word(&mut bytes, imm16);
         bytes.extend_from_slice(&dst_ea.extension);
+        EncodeResult::ok(bytes)
+    }
+
+    fn encode_move3q(
+        &self,
+        operands: &[Operand],
+        ctx: &dyn AssemblerContext,
+    ) -> EncodeResult<Vec<u8>> {
+        let [src @ Operand::Immediate { expr, .. }, dst] = operands else {
+            return EncodeResult::error("MOVE3Q expects #<value>,<memory>");
+        };
+        let field = match M68KFamilyHandler::eval_expr(expr, ctx) {
+            Ok(-1 | 0xffff_ffff) => 0,
+            Ok(value @ 1..=7) => value as u16,
+            Ok(_) => {
+                return EncodeResult::error_with_span("MOVE3Q requires -1 or 1..7", src.span())
+            }
+            Err(error) => return EncodeResult::error_with_span(error, src.span()),
+        };
+        let ea =
+            match self
+                .base
+                .family()
+                .encode_effective_address(dst, Some(OperationSize::Long), ctx)
+            {
+                Ok(ea) if Self::integer_memory_destination(ea.kind) => ea,
+                Ok(_) => {
+                    return EncodeResult::error_with_span(
+                        "MOVE3Q requires writable memory",
+                        dst.span(),
+                    )
+                }
+                Err(error) => return error,
+            };
+        let mut bytes = Vec::new();
+        Self::emit_word(&mut bytes, 0x1040 | (field << 9) | ea.bits);
+        bytes.extend(ea.extension);
         EncodeResult::ok(bytes)
     }
 

@@ -1,11 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Current nEA/Reg-B two-word scalar transfers.
+//! Current integer instructions, including nEA/Reg-B scalar transfers.
 use super::*;
+use crate::families::m68k::package_programs::{
+    FIXUP_ABSOLUTE_LONG, VALUE_ABSOLUTE_LONG, VALUE_ABSOLUTE_WORD,
+};
 
 const TRANSFER: &str = "enc.m68080.current-scalar-transfer";
 
 const LONG_PAIR: &str = "enc.m68080.current-long-pair";
 const MOVEC_BANKED: &str = "enc.m68080.movec-banked";
+const MOVE3Q: &str = "value.m68080.move3q";
+pub(super) const MOVE3Q_RANGE: &str = "encoding.move3q.range";
+
+pub(super) fn move3q_value(owner: &ScopedOwner) -> Result<ValueProgramDescriptor, OpcpuCodecError> {
+    // INT 101 encodes -1 as field zero. For -1 the next three bits are
+    // all set, so subtracting them maps -1 to 8 modulo 16. Inputs 0..7
+    // stay unchanged. The packed-count operation rejects 0 and packs 8.
+    Ok(ValueProgramDescriptor {
+        owner: owner.clone(),
+        id: MOVE3Q.into(),
+        opcode_version: VALUE_VM_OPCODE_VERSION_V1,
+        program: compile_value_program(
+            ValueProgramSource::Input(0),
+            &[
+                ValueConstraint::NormalizeTwosComplement(32),
+                ValueConstraint::InclusiveRange { min: -1, max: 7 },
+                ValueConstraint::SubtractInputField(package::ValueInputField {
+                    input: 0,
+                    source_lsb: 3,
+                    field_width: 3,
+                    destination_lsb: 0,
+                    wrap_width: 4,
+                }),
+                ValueConstraint::EncodeUpperBoundAsZero(3),
+            ],
+        )?,
+    })
+}
 
 pub(super) fn programs(
     owner: &ScopedOwner,
@@ -68,6 +99,58 @@ pub(super) fn programs(
     Ok(programs)
 }
 
+fn move3q_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
+    let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
+    let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
+    let seq = MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX;
+    let value = MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX;
+    let diag = MODE_SELECTOR_PLAN_DIAGNOSTIC_SEPARATOR;
+    let mut selectors = Vec::new();
+    let mut add = |prefix: String, mode: u16, low: &str, extension: &str, priority| {
+        let first = 0x1040 | mode;
+        selectors.push(ModeSelectorDescriptor {
+            owner: owner.clone(),
+            mnemonic: "MOVE3Q".into(),
+            shape_key: "immediate_direct".into(),
+            mode_key: "semantic".into(),
+            operand_plan: format!(
+                "{prefix}{PARAM_FIELDS_9_0}{sep}{literal}{first},{value}{MOVE3Q}:expr0,{low}{extension}{diag}{MOVE3Q_RANGE}"
+            ),
+            priority,
+            unstable_widen: false,
+            width_rank: 0,
+        });
+    };
+    // INT 101 has the ordinary low six EA bits, without a bank bit.
+    for ea in current_vector::memory_forms(1, true) {
+        add(ea.prefix(), ea.mode, &ea.low, &ea.extension, 0);
+    }
+    // Bare symbols require a relocatable long. Only absolute constants
+    // may use a shorter sign-extended word. scalar_expr1 excludes a
+    // second immediate even though it has shape immediate_direct.
+    add(
+        format!("{seq}match:_{sep}scalar_expr1,target:expr1;encode:"),
+        0x38,
+        "literal:1",
+        &format!(";fixup:{FIXUP_ABSOLUTE_LONG}{sep}target:expr1"),
+        1,
+    );
+    for (low, range, scalar, priority) in [
+        ("literal:0", VALUE_ABSOLUTE_WORD, PARAM_SCALAR_WORD, 2),
+        ("literal:1", VALUE_ABSOLUTE_LONG, PARAM_SCALAR_LONG, 3),
+    ] {
+        let address = format!("{MODE_SELECTOR_PLAN_VALUE_PROGRAM_PREFIX}{range}:scalar_expr1");
+        add(
+            format!("{seq}match:_{sep}{address};encode:"),
+            0x38,
+            low,
+            &format!(";encode:{scalar}{sep}{address}"),
+            priority,
+        );
+    }
+    selectors
+}
+
 pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let literal = MODE_SELECTOR_PLAN_LITERAL_PREFIX;
     let sep = MODE_SELECTOR_PLAN_INPUT_SEPARATOR;
@@ -75,7 +158,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
     let seq = MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX;
     let shift = MODE_SELECTOR_PLAN_REGISTER_INDEX_SHIFT_SUFFIX;
     let mask = MODE_SELECTOR_PLAN_REGISTER_INDEX_MASK_SUFFIX;
-    let mut selectors = Vec::new();
+    let mut selectors = move3q_selectors(owner);
     // Current MOVEC: LL extends the three-bit general register number;
     // all permitted CR identifiers use zero in bits 10:8.
     for (control_slot, general_slot, opcode) in [(0, 1, 0x4e7a), (1, 0, 0x4e7b)] {
@@ -126,10 +209,11 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                            ea_low: &str,
                            ea_bank: &str,
                            extension: &str| {
+                let prefix = current_vector::encoding_prefix(ea_match, extension);
                 selectors.push(ModeSelectorDescriptor {
                         owner: owner.clone(), mnemonic: mnemonic.into(),
                         shape_key: shape.into(), mode_key: "semantic".into(),
-                        operand_plan: format!("{seq}match:_{sep}{ea_match},{reg};encode:{TRANSFER}{sep}{literal}{},{ea_low},{literal}{second},{reg_low},{reg_bank},{ea_bank}{extension}", first | mode),
+                        operand_plan: format!("{prefix}{TRANSFER}{sep}{literal}{},{ea_low},{literal}{second},{reg_low},{reg_bank},{ea_bank}{extension}", first | mode),
                         priority: 0, unstable_widen: false, width_rank: 0,
                     });
             };
@@ -212,11 +296,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                        ea_low: &str,
                        ea_bank: &str,
                        extension: &str| {
-            let prefix = if extension.is_empty() {
-                MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX.to_string()
-            } else {
-                format!("{seq}match:_{sep}{ea_match};encode:")
-            };
+            let prefix = current_vector::encoding_prefix(ea_match, extension);
             selectors.push(ModeSelectorDescriptor {
                 owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: shape.into(), mode_key: "semantic".into(),
                 operand_plan: format!("{prefix}{TRANSFER}{sep}{literal}{},{ea_low},{literal}{second},{reg_low},{reg_bank},{ea_bank}{extension}", first|mode),

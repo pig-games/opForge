@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Portable encoders for current 128-bit vector operations.
 use super::*;
-use crate::families::m68k::package_programs::FIXUP_PC_WORD_BASE4;
+use crate::families::m68k::package_programs::{
+    FIXUP_ABSOLUTE_LONG, FIXUP_PC_WORD_BASE4, VALUE_ABSOLUTE_WORD,
+};
 use crate::m68080::{CURRENT_VECTOR_CLASS, CURRENT_VECTOR_THREE_OPCODES};
 pub(super) const SPLAT_BYTE_VALUE: &str = "value.m68080.splat-byte";
 pub(super) fn splat_byte_value(
@@ -212,18 +214,23 @@ pub(super) struct MemoryForm {
     pub(super) low: String,
     pub(super) extension: String,
 }
-/// A single emit already establishes every register projection it consumes.
-/// Keep a separate structural match only when the EA needs additional shape
-/// information (e.g. tuple arity before evaluating a displacement).
 impl MemoryForm {
     pub(super) fn prefix(&self) -> String {
-        if self.matches == self.low && self.extension.is_empty() {
-            MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX.into()
-        } else {
-            format!("{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{};encode:", self.matches)
-        }
+        encoding_prefix(&self.matches, &self.extension)
     }
 }
+
+/// Register-only projections include their own type checks, even when
+/// extracting low bits from a banked register. Keep the structural match
+/// for extensions, where tuple shape and relocation identity matter.
+pub(super) fn encoding_prefix(matches: &str, extension: &str) -> String {
+    if extension.is_empty() {
+        MODE_SELECTOR_PLAN_SEMANTIC_INPUTS_PREFIX.into()
+    } else {
+        format!("{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{MODE_SELECTOR_PLAN_INPUT_SEPARATOR}{matches};encode:")
+    }
+}
+
 pub(super) fn memory_forms(ea: u8, store: bool) -> Vec<MemoryForm> {
     let mut forms = ordinary_memory_forms(
         ea,
@@ -276,18 +283,32 @@ fn ordinary_memory_forms(ea: u8, store: bool, pc_byte: &str, pc_word: &str) -> V
             extension: String::new(),
         });
     }
-    for (width, mode, scalar) in [
-        ("W", 0x38, PARAM_SCALAR_WORD),
-        ("L", 0x39, PARAM_SCALAR_LONG),
-    ] {
+    for (width, mode) in [("W", 0x38), ("L", 0x39)] {
         let binding=format!("{MODE_SELECTOR_PLAN_MEMBER_SHAPE_PREFIX}{ea}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{width}");
         let value=format!("{MODE_SELECTOR_PLAN_MEMBER_PREFIX}{ea}{MODE_SELECTOR_PLAN_MEMBER_FIELD_SEPARATOR}{width}");
+        // A symbolic absolute long is an address. Preserve its section for
+        // HUNK_RELOC32 even when the offset is already known at assembly.
+        let extension = if width == "L" {
+            format!(";fixup:{FIXUP_ABSOLUTE_LONG}{sep}target:{value}")
+        } else {
+            // A section-relative address cannot be packed as an absolute
+            // short in a relocatable Hunk. Keep the relocation proof for
+            // labels, but normalize 32-bit literal patterns before narrowing.
+            forms.push(MemoryForm {
+                matches: format!("{binding},target:expr{ea}"),
+                mode: 0x38,
+                banked: false,
+                low: format!("{literal}0"),
+                extension: format!(";fixup:{FIXUP_FULL_WORD}{sep}target:{value}"),
+            });
+            format!(";encode:{PARAM_SCALAR_WORD}{sep}{MODE_SELECTOR_PLAN_REQUIRED_VALUE_PROGRAM_PREFIX}{VALUE_ABSOLUTE_WORD}:{value}")
+        };
         forms.push(MemoryForm {
             matches: binding,
             mode: mode & !7,
             banked: false,
             low: format!("{literal}{}", mode & 7),
-            extension: format!(";encode:{scalar}{sep}{value}"),
+            extension,
         });
     }
     let displacement = format!("{MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX}{ea}{item}0");

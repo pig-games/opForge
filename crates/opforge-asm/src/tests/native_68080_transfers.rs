@@ -50,6 +50,32 @@ fn m68080_native_triple_shapes_follow_the_immediate_position() {
         }
         assert!(found, "missing executable sequence for {mnemonic}");
     }
+    // Arithmetic has other register and memory triples too. Only the
+    // immediate form needs an explicit proof of all three slots.
+    for mnemonic in ["fadd", "fsub", "fmul", "fdiv"] {
+        let mut qualifiers = std::collections::BTreeSet::new();
+        for row in rows {
+            let name = u16::from_be_bytes([row[0], row[1]]) as usize;
+            if package.names[name] != mnemonic || row[5] != 9 || row[3] != 11 {
+                continue;
+            }
+            let stage = u32::from_be_bytes(row[12..16].try_into().unwrap()) as usize;
+            let inputs =
+                u32::from_be_bytes(bytes[stage + 8..stage + 12].try_into().unwrap()) as usize;
+            let count = u16::from_be_bytes(bytes[stage + 4..stage + 6].try_into().unwrap());
+            // The match must check the leading hash on operand 0.
+            if bytes[stage] == 0
+                && bytes[inputs..inputs + usize::from(count) * 12]
+                    .as_chunks::<12>()
+                    .0
+                    .iter()
+                    .any(|projection| projection[..2] == [25, 0])
+            {
+                qualifiers.insert(row[2]);
+            }
+        }
+        assert_eq!(qualifiers.len(), 3, "{mnemonic} .L/.S/.D");
+    }
 }
 
 #[test]
@@ -302,6 +328,39 @@ fn m68080_vmove_counts_preserve_register_and_address_fields() {
 fn native_m68080_vmove_count_probes_fs_uae() {
     let (root, image) = guest_image_for(&["68080"]);
     run_declared(&root, &image, &probes::vmove_count_probe_cases());
+}
+
+#[test]
+fn m68080_move3q_matches_the_guarded_raw_hunk() {
+    probes::move3q_probe_cases();
+}
+
+#[test]
+#[ignore = "requires FS-UAE and fresh full Hunk output for MOVE3Q"]
+fn native_m68080_move3q_memory_fs_uae() {
+    let (root, image) = guest_image_for(&["68080"]);
+    let mut cases = probes::move3q_probe_cases();
+    for (name, instruction) in [
+        ("zero", "MOVE3Q #0,(A0)"),
+        ("low", "MOVE3Q #-2,(A0)"),
+        ("high", "MOVE3Q #8,(A0)"),
+        ("data", "MOVE3Q #1,D0"),
+        ("address", "MOVE3Q #1,A0"),
+        ("immediate", "MOVE3Q #1,#2"),
+        ("pc", "MOVE3Q #1,4(PC)"),
+        ("bank", "MOVE3Q #1,(A8)"),
+        ("word", "MOVE3Q #1,($8000).W"),
+        ("symbol-word", "MOVE3Q #1,Cell.W\nCell: .long 0"),
+        ("line-a", "MOV3Q #-1,(A0)"),
+    ] {
+        cases.push(Case {
+            name: format!("move3q-reject-{name}"),
+            cpu: "68080".into(),
+            files: vec![("entry.asm", format!(".module main\n.cpu 68080\n.section code, kind=code\n {instruction}\n.endsection\n.output \"out.bin\",format=hunk,sections=code\n.endmodule\n"))],
+            expected: None,
+        });
+    }
+    run_declared(&root, &image, &cases);
 }
 
 #[test]

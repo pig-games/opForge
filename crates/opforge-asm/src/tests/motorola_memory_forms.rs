@@ -1,6 +1,133 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Legal baseline Motorola effective addresses and section pointer relocation.
+//! Motorola effective addresses and section pointer relocation.
 use super::*;
+
+#[test]
+fn m68080_move3q_uses_the_line_one_memory_field() {
+    let source = [
+        ".cpu 68080",
+        "    MOVE3Q #-1,(A0)+",
+        "    move3q #1,(A1)",
+        "    MOVE3Q #2,-(A2)",
+        "    MOVE3Q #3,12(A3)",
+        "    MOVE3Q #4,-8(A4,D2.L*4)",
+        "    MOVE3Q #5,$1234.W",
+        "    MOVE3Q #6,$12345678.L",
+        "    MOVE3Q #3+4,(A7)+",
+        "    MOVE3Q #$ffffffff,($FFFF8000).W",
+        "    MOVE3Q #1,$7fff",
+        "    MOVE3Q #2,$8000",
+        "    MOVE3Q #3,(16.W,A4,D2.L*4)",
+        "    MOVE3Q #4,8.L(A0,D3.L*8)",
+    ];
+    let expected = [
+        0x1058_u16, 0x1251, 0x1462, 0x166b, 0x000c, 0x1874, 0x2cf8, 0x1a78, 0x1234, 0x1c79, 0x1234,
+        0x5678, 0x1e5f, 0x1078, 0x8000, 0x1278, 0x7fff, 0x1479, 0, 0x8000, 0x1674, 0x2d20, 0x0010,
+        0x1870, 0x3f30, 0, 8,
+    ];
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let bytes: Vec<_> = entries.iter().map(|(_, byte)| *byte).collect();
+        assert_eq!(bytes, expected.map(u16::to_be_bytes).concat());
+    }
+}
+
+#[test]
+fn m68080_move3q_requires_a_writable_memory_destination_and_a_nonzero_value() {
+    let rejected = [
+        "    MOVE3Q #0,(A0)",
+        "    MOVE3Q #-2,(A0)",
+        "    MOVE3Q #8,(A0)",
+        "    MOVE3Q #1,D0",
+        "    MOVE3Q #1,A0",
+        "    MOVE3Q #1,(A8)",
+        "    MOVE3Q #1,4(PC)",
+        "    MOVE3Q #1,4(PC,D2.L)",
+        "    MOVE3Q #1,$8000.W",
+        "    MOVE3Q #1,4(A1,D9.L)",
+        "    MOVE3Q #1,4(A1,D2.L*3)",
+        "    MOVE3Q #1,#2",
+        "    MOVE3Q D1,(A0)",
+        "    MOVE3Q.B #1,(A0)",
+        "    MOVE3Q.W #1,(A0)",
+        "    MOVE3Q.L #1,(A0)",
+        "    MOV3Q #1,(A0)",
+    ];
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(rejected);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(entries.is_empty(), "{entries:?}");
+        for (i, line) in rejected.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", i + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
+        let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+            &[".cpu 68020", "    MOVE3Q #1,(A0)"],
+            lockstep,
+        )
+        .unwrap();
+        assert!(entries.is_empty() && !diagnostics.is_empty(), "{entries:?}");
+    }
+}
+
+#[test]
+fn m68080_move3q_hunk_cannot_use_an_unrelocated_section_offset_as_absolute_short() {
+    let assembler = run_passes(&[
+        ".module main",
+        ".cpu 68080",
+        ".section entry, kind=code",
+        " MOVE3Q #1,Cell.W",
+        " RTS",
+        "Cell: .long 0",
+        ".endsection",
+        ".output \"forms.hunk\",format=hunk,sections=entry",
+        ".endmodule",
+    ]);
+    let output = assembler.root_metadata.linker_outputs.first().unwrap();
+    assert!(build_linker_output_payload(output, assembler.sections()).is_err());
+}
+
+#[test]
+fn m68080_move3q_and_long_memory_operands_relocate_after_the_opcode_words() {
+    let assembler = run_passes(&[
+        ".module main",
+        ".cpu 68080",
+        ".section entry, kind=code",
+        " MOVE3Q #-1,Cell.L",
+        " MOVE3Q #7,Cell",
+        " MOVE3Q #1,$2000.W",
+        " MOVE3Q #2,$12345678.L",
+        " MOVEX.L D1,Cell.L",
+        " FSTORE.D FP2,Cell.L",
+        " VAND Cell.L,V1,V2",
+        " RTS",
+        ".endsection",
+        ".section bss, kind=bss",
+        "Cell .res long,1",
+        ".endsection",
+        ".output \"forms.hunk\",format=hunk,sections=entry,bss",
+        ".endmodule",
+    ]);
+    let entry = &assembler.sections()["entry"];
+    let expected = [
+        0x1079_u16, 0, 0, 0x1e79, 0, 0, 0x1278, 0x2000, 0x1479, 0x1234, 0x5678, 0x0eb9, 0x1810, 0,
+        0, 0xfc39, 0x2042, 0, 0, 0xfe39, 0x1208, 0, 0, 0x4e75,
+    ];
+    assert_eq!(entry.bytes, expected.map(u16::to_be_bytes).concat());
+    assert_eq!(entry.output_fixups.len(), 5);
+    for (fixup, offset) in entry.output_fixups.iter().zip([2, 8, 26, 34, 42]) {
+        assert_eq!(fixup.offset, offset);
+        assert_eq!(fixup.target_section_name(), Some("bss"));
+    }
+}
 
 #[test]
 fn motorola_memory_numeric_absolute_destination_is_legal() {

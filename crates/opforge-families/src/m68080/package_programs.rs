@@ -741,6 +741,7 @@ pub fn instruction_form_mnemonics() -> Vec<String> {
         "ADDIW.L",
         "CMPIW.L",
         "MOVIW.L",
+        "MOVE3Q",
         "MOVEX.W",
         "MOVEX.L",
         "MOVEH",
@@ -1408,6 +1409,7 @@ pub fn value_programs() -> Result<Vec<ValueProgramDescriptor>, OpcpuCodecError> 
     programs.push(current_vector::address_bank_value(&owner)?);
     programs.push(current_mac::distinct_value(&owner)?);
     programs.push(current_mac::direction_value(&owner)?);
+    programs.push(current_integer::move3q_value(&owner)?);
     programs.extend([
         branches::alignment(&owner)?,
         ValueProgramDescriptor {
@@ -2224,6 +2226,10 @@ pub fn diagnostics() -> Vec<DiagnosticDescriptor> {
             message_template:
                 "CMPIW immediate {value} out of range for 16-bit word pattern (-32768..65535)"
                     .to_string(),
+        },
+        DiagnosticDescriptor {
+            code: current_integer::MOVE3Q_RANGE.into(),
+            message_template: "MOVE3Q requires -1 or 1..7".into(),
         },
         DiagnosticDescriptor {
             code: DIAG_MOVIW_IMMEDIATE_RANGE.to_string(),

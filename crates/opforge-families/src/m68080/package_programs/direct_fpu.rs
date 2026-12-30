@@ -327,13 +327,14 @@ fn transfer_selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
                     } else {
                         (PARAM_DIRECT_FPU_FIRST, input.to_string())
                     };
+                    let prefix = super::current_vector::encoding_prefix(matches, extension);
                     selectors.push(ModeSelectorDescriptor {
                         owner: owner.clone(),
                         mnemonic: mnemonic.clone(),
                         shape_key: shape.to_string(),
                         mode_key: "semantic".to_string(),
                         operand_plan: format!(
-                            "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{MODE_SELECTOR_PLAN_SEMANTIC_SEQUENCE_PREFIX}match:_{sep}{matches}{register_match};encode:{program}{sep}{literal}{},{field_b_high},{field_d_high},{inputs},{literal}{second},{field_b_low},{field_d_low}{extension}",
+                            "{MODE_SELECTOR_PLAN_STATE_REQUIRE_PREFIX}m68k.fpu_target=4?encoding.fpu-disabled.m68080;{prefix}{program}{sep}{literal}{},{field_b_high},{field_d_high},{inputs},{literal}{second},{field_b_low},{field_d_low}{extension}",
                             DIRECT_FPU_FIRST_WORD | mode
                         ),
                         priority: 300 + class,

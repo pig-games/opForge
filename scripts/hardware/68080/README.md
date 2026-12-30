@@ -4,10 +4,11 @@ These are **execution tests**, not opcode or emulator qualification. The expecte
 values are independently chosen integer, vector, or IEEE-754 bit patterns, not
 results from an assembler, an emulator, or the new CPU instructions themselves.
 
-The [Core 13062 matrix](core13062.md) covers 83 jobs on EXP48.28 and
+The [Core 13062 matrix](core13062.md) covers 84 jobs on EXP48.28 and
 ApolloOS 9.9.21b. Of 15 self-checks, 13 passed and two failed. The
-other 68 returned raw observations. SPLATL immediate, MOVE3Q through
-`(A0)+` and short branches over MOVIW.L produced the expected results.
+other 69 returned raw observations. SPLATL immediate, all 96 guarded
+[MOVE3Q memory writes](core13062.md#move3q-memory-destinations)
+and short branches over MOVIW.L produced the expected results.
 The [count probes](core13062.md#vmove16c-count) distinguish the unsigned
 VMOVE16C byte limit from signed and narrower interpretations. The upper
 address and texture questions remain open. Nine programs stayed out.
@@ -132,7 +133,7 @@ Run it separately from the original manifest.
 
 ### Comparing the Mac and AmigaOS assemblers
 
-The host check builds all 18 fixtures and 72 diagnostics. It redirects each
+The host check builds all 18 fixtures and 73 diagnostics. It redirects each
 program's output to `out.bin` in a fresh directory and keeps the original
 instructions, data and includes.
 
@@ -150,18 +151,20 @@ OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536 cargo test --locked -p asm --lib -- \
   --ignored --nocapture --test-threads=1 \
   native_m68080_bank_probe_hunks_fs_uae native_m68080_texture_probes_fs_uae \
   native_m68080_repeat_probes_fs_uae native_m68080_arithmetic_probes_fs_uae \
-  native_m68080_vmove_count_probes_fs_uae \
+  native_m68080_vmove_count_probes_fs_uae native_m68080_move3q_memory_fs_uae \
   native_m68080_remaining_probe_hunks_fs_uae
 ```
 
-The five focused groups check 21 diagnostics and their instruction controls.
+The six focused groups check 22 diagnostics and their instruction controls.
+The MOVE3Q group compares the full mnemonic and raw Hunks, tests address
+widths separately and requires rejection of invalid operand combinations.
 The VMOVE16C group checks both addressing modes and all 12 combinations
 of mode, count register and transparency in a separate mnemonic program.
 The arithmetic group also verifies short and word branches around
 `MOVIW.L`, including the immediate sign, a second skipped instruction
 and a memory destination. The words check the branch span only.
 The remaining group discovers the other 69 programs in both directories.
-Each program requires fresh guest completion, exit code zero and a complete
+Each positive case requires fresh guest completion, exit code zero and a complete
 Hunk matching the Rust assembler byte for byte. FS-UAE runs the assembler
 only. Keep the A6000 execution receipts separate.
 

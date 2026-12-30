@@ -114,6 +114,7 @@ matrices for the observations on each configuration.
 | mulu_controls | 80 | Seven high/low pairs, D0/D2, banked high/low, D1/D3 |
 | address_multiple | 80 | Two guarded pairs, both store deltas, then two sets of loaded A pair, D decoys and load delta |
 | move3q_controls | 76 | Pointer delta, leading guard, 64-byte target, trailing guard |
+| raw_m3mem | 11528 | Outer guard, 96 guarded memory writes with pointer deltas, CCR and D2, outer guard |
 | raw_address | 544 | Eight rows of 17 longs. Initial A8−A0 and A9−A1, increments for A0/A1/A8/A9, guard, lower block, guard, upper block, guard. Each block contains 16 bytes. |
 | raw_tex | 48 | D1/D17/D5/D21 seeds, four samples at X=3, one at X=4, D1 and D17 at X=5, then one at X=6 |
 | raw_rex | 288 | Same four seed longs, followed by two guarded buffers as in rex_controls. Verify raw_tex and bounds first. |
@@ -124,6 +125,26 @@ matrices for the observations on each configuration.
 The two VMOVE16 controls use literal words. See the [row order and results](../core13020.md#indexed-vmove16).
 Mode 110 returned data outside the expected source pattern. Keep these cases
 isolated and avoid relying on an indexed source for production copies.
+
+## MOVE3Q memory destinations
+
+[raw_m3mem.asm](raw_m3mem.asm) uses INT 101 words and `capture.i`.
+See the [Core 13062 table](../core13062.md#move3q-memory-destinations)
+for the 12 destinations in capture order. Within each group the value
+is −1, then 1 through 7. A leading $A5A5A5A5 and trailing $5A5A5A5A
+surround 96 rows of 120 bytes each.
+
+| Row offset | Bytes | Contents |
+| ---: | ---: | --- |
+| 0 | 4 | $A5 guard |
+| 4 | 96 | Initial $CC bytes with one long overwritten |
+| 100 | 4 | $5A guard |
+| 104 | 16 | Four big-endian longs holding signed ΔA0, signed ΔA4, CCR and D2 |
+
+A0 and A4 start at row offsets 52 and 36. A2 starts at 2, D2 at 4
+and CCR at $15. Absolute-long slots point to offset 64 in their own
+rows. Verify the relocation entry after each `$xx79` opcode before
+running. Absolute-short numeric examples are for assembly checks only.
 
 ## Direct FPU operand controls
 

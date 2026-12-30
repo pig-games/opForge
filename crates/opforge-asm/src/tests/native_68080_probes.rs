@@ -57,12 +57,13 @@ pub(super) fn remaining_probe_cases() -> Vec<Case> {
         .chain(texture_probe_cases())
         .chain(repeat_probe_cases())
         .chain(vmove_count_probe_cases())
+        .chain(move3q_probe_cases())
         .chain(arithmetic_probe_cases())
         .map(|case| case.name)
         .collect::<BTreeSet<_>>();
     let mut cases = Vec::new();
     let mut names = BTreeSet::new();
-    for (folder, minimum) in [("fixtures", 18), ("diagnostics", 72)] {
+    for (folder, minimum) in [("fixtures", 18), ("diagnostics", 73)] {
         let dir = probe_dir(folder);
         let mut paths = fs::read_dir(&dir)
             .unwrap()
@@ -404,6 +405,78 @@ pub(super) fn vmove_count_probe_cases() -> Vec<Case> {
     }
     cases.push(mnemonic_hunk("vmove-count-words", &source, &expected));
     cases
+}
+
+pub(super) fn move3q_probe_cases() -> Vec<Case> {
+    // INT 101. Compare whole executables so an omitted HUNK_RELOC32
+    // cannot hide behind otherwise identical absolute-long code bytes.
+    let raw = diagnostic_hunk("raw_m3mem", &[], 17_096);
+    let hunk = raw.expected.as_ref().unwrap();
+    let mut files = raw.files.clone();
+    let (head, rest) = files[0].1.split_once("Simple .macro").unwrap();
+    let (_, tail) = rest
+        .split_once("        .endfor\n        LEA saved,A1")
+        .unwrap();
+    let mut source = head.to_string();
+    let mut offset = 32 + 48 + 22;
+    for (name, bits, extra) in [
+        ("(A0)", 0x10, 0),
+        ("(A0)+", 0x18, 0),
+        ("-(A0)", 0x20, 0),
+        ("(A4)+", 0x1c, 0),
+        ("12(A0)", 0x28, 2),
+        ("-12(A0)", 0x28, 2),
+        ("8(A0,D2.W)", 0x30, 2),
+        ("4(A0,D2.L*2)", 0x30, 2),
+        ("-4(A0,D2.L*4)", 0x30, 2),
+        ("-20(A0,D2.L*8)", 0x30, 2),
+        ("8(A0,A2.L*2)", 0x30, 2),
+        ("absolute", 0x39, 4),
+    ] {
+        for field in 0..8 {
+            let imm = if field == 0 { -1 } else { field };
+            let destination = if bits == 0x39 {
+                format!("(observed+{}).L", (88 + field) * 120 + 64)
+            } else {
+                name.to_string()
+            };
+            writeln!(source, " .Prime\n MOVE3Q #{imm},{destination}\n .Record").unwrap();
+            let word = 0x1040_u16 | (field as u16) << 9 | bits;
+            assert_eq!(&hunk[offset..offset + 2], word.to_be_bytes());
+            offset += 52 + extra;
+        }
+    }
+    write!(source, "        LEA saved,A1{tail}").unwrap();
+    let dir = scratch();
+    fs::write(dir.0.join("capture.i"), &files[1].1).unwrap();
+    let assembled = artifact_oracle(&dir.0, &source, &[], &[], None).unwrap();
+    assert_eq!(&assembled, hunk);
+    files[0].1 = source;
+    let named = Case {
+        name: "move3q-memory".into(),
+        cpu: "68080".into(),
+        files,
+        expected: Some(assembled),
+    };
+    // These absolute addresses and full extensions are assembly checks
+    // only. Never run this program on a machine.
+    let absolute = mnemonic_hunk(
+        "move3q-widths",
+        " MOVE3Q #$ffffffff,($FFFF8000).W
+ MOVE3Q #1,$7fff
+ MOVE3Q #2,$8000
+ MOVE3Q #3,$12345678.L
+ MOVE3Q #4,(16.W,A4,D2.L*4)
+ MOVE3Q #5,8.L(A0,D3.L*8)
+ RTS",
+        &[
+            0x1078_u16, 0x8000, 0x1278, 0x7fff, 0x1479, 0, 0x8000, 0x1679, 0x1234, 0x5678, 0x1874,
+            0x2d20, 0x10, 0x1a70, 0x3f30, 0, 8, 0x4e75,
+        ]
+        .map(u16::to_be_bytes)
+        .concat(),
+    );
+    vec![raw, named, absolute]
 }
 
 fn moviw_branch_words() -> Case {

@@ -4,9 +4,11 @@ These are **execution tests**, not opcode or emulator qualification. The expecte
 values are independently chosen integer, vector, or IEEE-754 bit patterns, not
 results from an assembler, an emulator, or the new CPU instructions themselves.
 
-The [Core 13062 matrix](core13062.md) covers 84 jobs on EXP48.28 and
-ApolloOS 9.9.21b. Of 15 self-checks, 13 passed and two failed. The
-other 69 returned raw observations. SPLATL immediate, all 96 guarded
+The [Core 13062 matrix](core13062.md) covers 4,374 cases in 87 jobs on
+EXP48.28 and ApolloOS 9.9.21b. Of 15 self-checks, 13 passed and two
+failed. The other 72 jobs returned raw observations. All 200 new
+[register bank cases](core13062.md#register-banks) matched, including
+144 integer, 24 AMMX and 32 FPU results. SPLATL immediate, all 96 guarded
 [MOVE3Q memory writes](core13062.md#move3q-memory-destinations)
 and short branches over MOVIW.L produced the expected results.
 The [count probes](core13062.md#vmove16c-count) distinguish the unsigned

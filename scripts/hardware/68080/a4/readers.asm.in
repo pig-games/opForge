@@ -1,0 +1,46 @@
+; The three bounded readers from 001fff91, readers.i and readers_68080.asm.
+; Only complete inputs are supplied. Keep the short paths to preserve layout.
+CheckWidth .macro width,target
+        CMPA.L #.width,A5
+        BLO.S .target
+        SUBQ.L #.width,A5
+        CMPA.L A5,A4
+        ADDQ.L #.width,A5
+        BHI.S .target
+.endmacro
+
+readByte .block
+        CMPA.L A5,A4
+        BHS.S bad
+        @BYTE@
+        MOVEQ #0,D0
+        RTS
+bad:
+        MOVEQ #1,D0
+        RTS
+        .bend  ; readByte
+
+readWord .block
+        .CheckWidth 2,shortRead
+        MOVEQ #0,D1
+        @WORD@
+        SUB.L D0,D0
+        RTS
+shortRead:
+        BSR.S readByte
+        MOVEQ #1,D0
+        RTS
+        .bend  ; readWord
+
+readLong .block
+        .CheckWidth 4,shortRead
+        @LONG@
+        SUB.L D0,D0
+        RTS
+shortRead:
+        BSR.S readWord
+        BNE.S done
+        BRA.S readWord
+done:
+        RTS
+        .bend  ; readLong

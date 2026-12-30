@@ -1,0 +1,99 @@
+.module main
+; Standalone A6000 observation. The source window is private to this Hunk.
+        .cpu 68080
+        .region ram, $0000, $ffff
+        .section code, kind=code
+SysBase = 4
+OpenLibrary = -552
+CloseLibrary = -414
+PutStr = -948
+recordBytes = 40
+start:
+        MOVEM.L D2-D7/A2-A6,-(SP)
+        LEA observed,A1
+@CALLS@
+@CAPTURE@
+observed_msg:
+        .byte "OBS @NAME@",10,0
+        .align 4
+
+; Align after relocation. The rounded address is scratch+16 through +31.
+; A3 walks the requested residues. Every access from A4-2 to A4+5 fits.
+; Each 12-byte input holds a CCR seed, two guards and four payload bytes.
+Prime .macro width
+        MOVEA.L A3,A2
+        MOVEA.L A3,A4
+        LEA .width(A4),A5
+        MOVE.L (A0)+,D6
+        MOVE.B (A0)+,-2(A4)
+        MOVE.B (A0)+,-1(A4)
+        MOVE.B (A0)+,(A4)
+        MOVE.B (A0)+,1(A4)
+        MOVE.B (A0)+,2(A4)
+        MOVE.B (A0)+,3(A4)
+        MOVE.B (A0)+,4(A4)
+        MOVE.B (A0)+,5(A4)
+        MOVE.L #$13579BDF,D0
+        MOVE.L #$A55A6BC3,D1
+        MOVE.L #$2468ACE0,D2
+        MOVE D6,CCR
+.endmacro
+
+; Sample flags immediately. Use only the saved cursor for memory readback.
+Record .macro
+        MOVE CCR,D5
+        ANDI.L #$1F,D5
+        MOVE.L D1,(A1)+
+        MOVE.L D5,(A1)+
+        MOVE.L A2,D5
+        ANDI.L #15,D5
+        MOVE.L D5,(A1)+
+        SUBA.L A2,A4
+        MOVE.L A4,(A1)+
+        SUBA.L A2,A5
+        MOVE.L A5,(A1)+
+        MOVE.L D0,(A1)+
+        MOVE.L D2,(A1)+
+        MOVE.L D6,(A1)+
+        MOVE.B -2(A2),(A1)+
+        MOVE.B -1(A2),(A1)+
+        MOVE.B (A2),(A1)+
+        MOVE.B 1(A2),(A1)+
+        MOVE.B 2(A2),(A1)+
+        MOVE.B 3(A2),(A1)+
+        MOVE.B 4(A2),(A1)+
+        MOVE.B 5(A2),(A1)+
+.endmacro
+
+@BLOCKS@
+@READERS@
+; The two CCR seeds vary X and set V/C before the load.
+Pair .macro payload
+        .long $0000000B
+        .word $E76D
+        .long .payload
+        .word $39B4
+        .long $00000017
+        .word $E76D
+        .long .payload
+        .word $39B4
+.endmacro
+        .align 4
+patterns:
+@PATTERNS@
+scratch:
+        .for 16
+        .long $DADADADA
+        .endfor
+results:
+        .long $A5A5A5A5
+observed:
+        .for @COUNT@ * recordBytes / 4
+        .long $CCCCCCCC
+        .endfor
+        .long $5A5A5A5A
+results_end:
+        .endsection
+        .place code in ram
+        .output "build/@NAME@.hunk", format=hunk, sections=code
+.endmodule

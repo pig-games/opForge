@@ -18,6 +18,10 @@ The [count probes](core13062.md#vmove16c-count) distinguish the unsigned
 VMOVE16C byte limit from signed and narrower interpretations. The upper
 address and texture questions remain open. Nine programs stayed out.
 
+For a native CLI exception, use the [Line-A capture checklist and offline
+mapper](line_a/README.md). It checks a saved alert against the original
+executable and listing. Its simulations are separate from hardware results.
+
 The [Core 13035 matrix](core13035.md) covers the A6000 with EXP48.28 and
 ApolloOS 9.9.21b. All 720 banked arithmetic and logic records matched the
 independent predictions. Seven additional controls reproduced the earlier

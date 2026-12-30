@@ -84,7 +84,8 @@ gameplay or arithmetic equivalence. Neither game is run. With a 68080 target
 the Motorola `vasm-speed` and converted opForge sources both assemble under
 Rust to the same 147,704,096-byte Hunk with SHA-256
 `c4f90899b53cbe079c548702122aae9808bee081d028deab9d0b0a2f909e83d0`.
-A6000 timings for these workloads remain open.
+The [first A6000 game baseline](#real-game-inputs-and-interrupted-job)
+uses these same two assembly workloads.
 
 ## First scalar candidate, Core 13062
 
@@ -360,3 +361,87 @@ The 68080 profile grows by the same amount to 3,014,804 bytes
 (`b061af4bf1d124733ffa10cf093e98c2683839c845b9b3423e6c00b4d6d46336`).
 The only profile difference remains the original startup code. All 20
 external packages match the pinned build in both configurations.
+
+## Shared EXVM release trial
+
+The measured implementation is `17fc76e68cf1dda7a6b6f2ef9f24496c63ba195e`.
+The [extra call-limit tests](../../crates/opforge-asm/src/tests/native_exvm_calls.rs)
+in `4c5254f6c254c9d312cff26ec9900db15afc4e9e` leave the executables unchanged.
+Both arms here use the 68020 profile. The candidate adds 304 bytes of
+code, increasing the loaded allocation from 3,085,224 to 3,085,528 bytes.
+Both have 6,722 relocations, 2,505,044 data bytes and 97,828 BSS bytes.
+
+### Single A6000 observations
+
+| Workload | Epoch | Pinned, s | Trial, s |
+| --- | ---: | ---: | ---: |
+| Fixed cold self-build | 62 | 265.42 | 265.96 |
+| Same objects, fresh warm output | 62 | 7.98 | 8.02 |
+| Instructions | 63 | 11.86 | 12.32 |
+| Data | 63 | 8.84 | 9.04 |
+| Macro bodies | 63 | 6.24 | 6.32 |
+| Instruction forms | 63 | 17.12 | 17.58 |
+| Local symbols | 63 | 6.54 | 6.54 |
+| Imports | 63 | 4.40 | 4.30 |
+| Small 6502 guard | 63 | 0.48 | 0.46 |
+| Small 68020 guard | 63 | 0.52 | 0.52 |
+
+Jobs `0000003e00000083` and `0000003e000000ab` returned four exact
+514,204-byte Rust Hunks, each cold run rebuilding all 240 modules and
+each warm run reusing all 240. A subsequent transfer was interrupted.
+After a fresh preflight and Core 13062 check (`0000003f00000018`),
+jobs `0000003f00000075` and `0000003f00000088` returned eight exact
+control files each, totalling 152,088 bytes per host. The summed CLI
+times were 56.00 and 57.08 seconds. These single pairs do not establish
+an end-to-end benefit. The epochs measure different workloads and
+must remain separate.
+
+### Real game inputs and interrupted job
+
+After a second interruption during transfer (`0000003f00000185`, no
+assembler launch), local recovery and the AmigaCtl 11 update, two fresh
+8 KiB files passed two readbacks each before and after the Core 13062
+check (`0000004200000019`). Exec still reported 51.3. The server reported
+epoch 66. A read-only survey found all 330 assets on the card. Job
+`0000004200000076` checked each file against the host size and BLAKE2s
+during the card read and again from its private RAM copy.
+
+Pinned job `00000042000000b2` took 85.70 seconds for Motorola and
+65.48 seconds for the converted source. Both reported exit zero and
+fresh completion. A separate verifier read every byte of each Hunk on
+the A6000. Both lengths and BLAKE2s digests matched the entire Rust
+oracle, including 1,732 relocations. The digest was
+`e425a692a7089f1321678034621cdf72729a9a448ff04fef2e2dcf59f1439bf1`.
+The CLI times exclude this reread.
+
+The connection dropped during trial job `00000042000000f5`. On epoch
+67 the server reported the same job ID and fixture digest with no
+worker. The 57-byte log contained only the startup line. No phase was
+verified. The first assembly and its subsequent file check cannot be
+distinguished from that evidence. Releasing the stale marker by exact
+ID preserved the log and returned `released`, code −1. Latest status
+was then idle. Exclude the whole trial. The cause remains unknown.
+This host contains neither the earlier ExprVM trial nor Apollo-only
+instructions. Keep this interruption separate from the Line-A alert.
+
+### Ordinary 68020 guest
+
+In the 8 MiB profile all 14 phases returned fresh start, completion and
+exit records and exact Rust output. Release and instrumented hosts
+assembled the fixed 240-module input cold, after one edit and warm.
+The 518,364-byte Hunks and timing-normalized logs matched within each
+pair. The edit rebuilt two modules. The last run reused all 240. All
+four stores agreed on the normalized module records, including 1,400
+dependency references and 616 source records. A separate cold and warm
+build of the trial sources matched the 518,668-byte candidate oracle.
+
+| Fixed input | Peak owned bytes in both arms | Total allocated bytes in each |
+| --- | ---: | ---: |
+| Cold | 5,463,104 | 271,439,792 |
+| One edit | 5,429,312 | 43,666,568 |
+| Warm | 2,428,008 | 29,707,160 |
+
+The instrumented builds freed all owned bytes. The two game assemblies
+also passed byte-for-byte comparison in a 74 MiB 68020 guest with
+`cpu_speed = max`. The two earlier default-speed timeouts supply no
+results. These emulator runs support 68020 correctness only.

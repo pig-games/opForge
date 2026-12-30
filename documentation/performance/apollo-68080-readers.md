@@ -649,6 +649,9 @@ timing. The trial did not run on the Motorola input.
 | Epoch 66 game trial | Startup only. Neither assembly nor the subsequent file check has a completion record. |
 | Epochs 67 to 68 and 68 to 69 | Service epoch changes observed between jobs. No witnessed reset in either interval. |
 | Epoch 69 self-build trial and epoch 70 pinned game | Both logs end before the Shell return marker. Startup, assembly and the assembler's own I/O remain indistinguishable. Neither log establishes that the separate output reread began. |
+| Epoch 72 to 73 | The disk copy finished. The service became unavailable before game submission. No witnessed reset. |
+| Epoch 73 to 74 | The pinned disk run returned zero. Its separate verifier had reread 80 MiB when progress stopped. The operator saw an automatic restart without an alert and could not distinguish a desktop restart from a full reboot. The recovered file matched every section of the Rust output. Exclude the interrupted job from timing statistics. |
+| Epoch 74 to 75 | The historical Motorola assembly had exited. The fifth readback job `0000004a000003d5` returned success, an 84-byte log and a 115-byte result. The host verified both before losing contact. The next epoch reported that same ID and fixture as abandoned with zero log bytes. No sixth job had been submitted. |
 
 The pre-launch marker precedes the input/output handle check and
 `SystemTagList`. It cannot establish that the assembler gained control.

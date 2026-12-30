@@ -205,7 +205,20 @@ diagnostics and cleanup.
 ## Instruction candidate selection
 
 The [candidate index](../../native/motorola68000/amigaos/packages/candidate_ranges.asm)
-belongs to one immutable package lease. Each of its 128 slots records the
+checks that owner numbers never decrease and that each owner's rows
+are ordered by numeric mnemonic and qualifier. It records an exclusive
+end for each owner. Missing or unordered indexes preserve the full scan.
+
+During preparation each frontend owns its own 514-byte index in scratch.
+Configuration rebuilds it on every package assignment. The
+[operand binder](../../native/motorola68000/amigaos/assembler/prepare/operand_binding.asm)
+keeps the next owner in its own call frame. It visits all matching ranges
+in package order, including every shape and diagnostic row. A different
+shape can still establish that a mnemonic exists. The unindexed entry
+points keep the same results by scanning the checked table.
+
+Layout owns a separate index and cursor for one immutable package lease.
+Each of its 128 slots records the
 starting owner, numeric mnemonic, qualifier and operand shape. A hit returns
 the first possible row, the remaining span and the next owner. Shapes can be
 interleaved. The search stops skipping rows as soon as it sees the requested

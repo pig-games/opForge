@@ -146,8 +146,93 @@ The inputs required edits to replace retired instructions. The system,
 storage path and executable also changed. A full table walk now visits
 3.27 times as many candidate rows. Reducing stored bytes alone does not
 change that count. Neither the timing difference nor the interruptions
-establishes a causal effect from package size. Use a matched disk run
-to isolate the combined effect of storage and reader changes.
+establishes a causal effect from package size. The following disk and
+work-count comparisons separate those questions.
+
+## Disk observations on the A6000
+
+On 30 December 2026 the board reported Core 13062 and Exec 51.3. The
+operator confirmed EXP48.28 and ApolloOS 9.9.21b. The release executable,
+inputs, 330 assets, scratch and output lived on the Development volume.
+All opForge rows below use a 68020 host and a 68080 assembly target.
+Time comes from the assembler's own phase messages. It excludes the
+separate output verification. Each row is a single observation.
+
+| Game and build | Job | Prepare, s | Link, s | Finished, s | Evidence |
+|---|---|---:|---:|---:|---|
+| Converted, historical three-target build | `0000004a00000262` | 18.72 | 25.78 | 48.34 | Complete, 18 sections verified |
+| Motorola, historical three-target build | `0000004a00000383` | 30.84 | 32.06 | 69.16 | Assembly complete, verification interrupted |
+| Converted, current source, BS54 external | `0000004900000074` | 61.30 | 26.18 | 91.72 | Recovered log and file, excluded from statistics |
+| Converted, current source, BS55 external | `000000490000005c` | 42.36 | 26.62 | 72.82 | Complete, entire file verified |
+
+The original executable at `4426f54ec95d61e9241086471ec0b7a190b5e297`
+reproduced the historical binary byte for byte. Its SHA-256 is
+`fca8c8b22737b406e0f67e10ead63cceb2181d2e08a8d5f3934b3fc26a869cd4`.
+It used the original ISA spellings and its own Rust reference.
+The historical medians were 49.86 s converted and 66.08 s Motorola.
+The separate AmigaDOS clock pair around the fresh commands measured
+48.46 and 69.30 s respectively.
+
+The external packages used the same updated source and the pinned
+and first BS55 builds described below. Both files matched the new
+147,704,096-byte Rust Hunk, including all 1,732 relocations. Its SHA-256
+is `c4f90899b53cbe079c548702122aae9808bee081d028deab9d0b0a2f909e83d0`.
+The historical Hunk has the same length and a different digest. The
+[interruptions](apollo-68080-readers.md#what-the-interruptions-establish)
+and the changed source and delivery profile limit direct comparisons.
+The 24.48 s gap between the converted BS55 and historical observations
+includes 23.64 s in preparation.
+
+As a separate control, stock AmigaOS vasm 2.0g assembled the original
+Motorola game in 2,115 ticks at 50 Hz (42.30 s) in job
+`0000004a00000141`. All 18 sections matched a fresh run of the same
+assembler on FS-UAE. That file has 147,697,824 bytes and 1,041 relocations.
+The different output and implementation limit what the control can say
+about integer execution speed.
+
+## Why preparation changed
+
+The historical binder usually skipped candidate trials when there was no
+register candidate or other role to resolve. A package with diagnostic
+templates also needs to recognize an unknown mnemonic and try applicable
+refusals when no ordinary row succeeds. This put many more lines through
+the binder. The unindexed binder walked every row on each such line,
+independently of the size of the stored records.
+
+For a controlled observation, replace the 151 incompatible or ambiguous
+instruction lines in each game form with the current instruction bytes
+using the source dialect's data directive. Both Rust versions then produce
+the same Hunk as the updated game. On this common converted source the
+historical binder walked 5,619 rows 235 times (1,320,465 rows). Both
+the pinned decoder and BS55 walked 18,378 rows 8,412 times (154,595,736
+rows). The number of role projection trials rose from 4,977 to 125,497.
+These counts isolate the work independently of the disk.
+
+### Looking up the matching rows
+
+Checkpoint `311376a301961aeee1310cf8e9e615c85e9b80cc` shares the
+[ordered lookup](../architecture/native-runtime-boundary-contract-v0_1.md#instruction-candidate-selection)
+with preparation. Its standalone and library files each grow by 232 bytes
+from the first BS55 build. The frontend adds 514 bytes of index storage
+before alignment. The 17 embedded package blobs and 20 external files
+remain byte-identical to BS55.
+
+The following counts use the actual updated game, with the instruction
+lines restored. Each diagnostic build added counters to a private copy
+of the native sources. With telemetry off, every copy rebuilt the exact
+release executable. A counter adds each ordinary span length on entry
+and another counts calls to the complete row projection check. The
+ordinary pass consumes the whole span on these successful assemblies.
+
+| Game | BS55 ordinary rows | Indexed ordinary rows | Projection trials in both |
+|---|---:|---:|---:|
+| Converted | 157,370,814 | 509,367 | 134,078 |
+| Motorola | 157,370,814 | 344,275 | 69,195 |
+
+Each counted case completed in a 68020 FS-UAE guest and matched the live
+Rust output. An earlier instrumented Motorola case stalled before completion.
+Only the successful fresh retry contributed its counts. Timings from
+instrumented runs are excluded from release comparisons.
 
 ## All targets
 

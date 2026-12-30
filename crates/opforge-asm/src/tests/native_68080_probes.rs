@@ -56,12 +56,13 @@ pub(super) fn remaining_probe_cases() -> Vec<Case> {
         .into_iter()
         .chain(texture_probe_cases())
         .chain(repeat_probe_cases())
+        .chain(vmove_count_probe_cases())
         .chain(arithmetic_probe_cases())
         .map(|case| case.name)
         .collect::<BTreeSet<_>>();
     let mut cases = Vec::new();
     let mut names = BTreeSet::new();
-    for (folder, minimum) in [("fixtures", 18), ("diagnostics", 70)] {
+    for (folder, minimum) in [("fixtures", 18), ("diagnostics", 72)] {
         let dir = probe_dir(folder);
         let mut paths = fs::read_dir(&dir)
             .unwrap()
@@ -362,6 +363,46 @@ pub(super) fn repeat_probe_cases() -> Vec<Case> {
     }
     assert_eq!(expected.len(), 30 * 4);
     cases.push(mnemonic_hunk("repeat-words", &source, &expected));
+    cases
+}
+
+// INT 31, 50 and 58. Both modes use identical inputs. Distinguish D20
+// from D4 by setting W2 bit 11 independently of the high nibble.
+pub(super) fn vmove_count_probe_cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    let mut source = String::new();
+    let mut expected = Vec::new();
+    for (name, ea, mode) in [
+        ("raw_vstat", "(A0),(A1)", 0x10),
+        ("raw_vsign", "(A0)+,(A1)+", 0x18),
+    ] {
+        let case = diagnostic_hunk(name, &["vmove_sign.i"], 45_016);
+        let hunk = case.expected.as_ref().unwrap();
+        let mut row = 0;
+        for (suffix, op, pairs) in [
+            ("", 0x04c0_u16, 107),
+            (".BM", 0x0ac0, 48),
+            (".WM", 0x0cc0, 48),
+        ] {
+            for i in 0..pairs {
+                for d in [3_u16, 20] {
+                    let ext = ((d & 15) << 12) | ((d >> 4) << 11) | 0x0400 | mode | 1;
+                    let words = [op | mode, ext].map(u16::to_be_bytes).concat();
+                    // The Hunk header is 32 bytes. Each trial spans 54 code bytes.
+                    let at = 32 + 52 + 54 * row;
+                    assert_eq!(&hunk[at..at + 4], words, "{name} row {row}");
+                    row += 1;
+                    if i == 0 {
+                        writeln!(source, " VMOVE16C{suffix} {ea},D{d}").unwrap();
+                        expected.extend(words);
+                    }
+                }
+            }
+        }
+        assert_eq!(row, 406);
+        cases.push(case);
+    }
+    cases.push(mnemonic_hunk("vmove-count-words", &source, &expected));
     cases
 }
 

@@ -101,7 +101,8 @@ Keep `capture.i` beside these sources when assembling. For `vector_math`
 and `vector_logic` include `vector_sources.i` in the same directory.
 For `bank_integer` and `bank_eor` also keep `bank_pairs.i`. The shared writer
 produces the same bytes as the standalone versions used for checkpoint 53.
-See the [Core 13020](../core13020.md) and [Core 13035](../core13035.md)
+See the [Core 13020](../core13020.md), [Core 13035](../core13035.md)
+and [Core 13062](../core13062.md)
 matrices for the observations on each configuration.
 
 | Fixture | Bytes | Contents in order |
@@ -175,6 +176,18 @@ data addresses and output capacity before running a newly assembled Hunk.
   guarded 1024-byte payload. Two sets of 32 consecutive 16-byte targets
   start filled with $CC. For Dn the input counts are n and 31−n.
   Each result should start with the first min(count,16) bytes of $01–$10.
+* `raw_vstat` and `raw_vsign` (19,520 bytes each) test the
+  [count width and sign](../core13062.md#vmove16c-count) with plain indirect
+  and postincrement addressing respectively. Keep `vmove_sign.i` and
+  `capture.i` alongside the sources. A leading $A5A5A5A5 precedes
+  406 rows of 48 bytes each. Each row has a guard long, 16 target bytes
+  initially $CC, a guard long, then six longs holding CCR, A0 advance,
+  A1 advance, D3, D4 and D20. A $5A5A5A5A follows the last row, then
+  the guarded 16-byte source. In each pair the first test uses D3 and
+  the second D20. The plain copy uses 107 pairs, then `.BM` and `.WM`
+  use 48 pairs each. Compare the untouched bytes as well as the copied
+  bytes. Byte transparency excludes offsets 1 and 7, word transparency
+  excludes 4 and 5. All offsets are zero-based.
 
 ## PC-relative AMMX controls
 

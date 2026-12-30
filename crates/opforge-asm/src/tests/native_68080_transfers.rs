@@ -293,6 +293,18 @@ fn native_m68080_repeat_probes_fs_uae() {
 }
 
 #[test]
+fn m68080_vmove_counts_preserve_register_and_address_fields() {
+    probes::vmove_count_probe_cases();
+}
+
+#[test]
+#[ignore = "requires FS-UAE and fresh full Hunk output for VMOVE16C counts"]
+fn native_m68080_vmove_count_probes_fs_uae() {
+    let (root, image) = guest_image_for(&["68080"]);
+    run_declared(&root, &image, &probes::vmove_count_probe_cases());
+}
+
+#[test]
 fn m68080_arithmetic_probes_preserve_the_tested_instruction_words() {
     arithmetic_probe_cases();
 }

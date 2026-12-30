@@ -4,6 +4,14 @@ These are **execution tests**, not opcode or emulator qualification. The expecte
 values are independently chosen integer, vector, or IEEE-754 bit patterns, not
 results from an assembler, an emulator, or the new CPU instructions themselves.
 
+The [Core 13062 matrix](core13062.md) covers 83 jobs on EXP48.28 and
+ApolloOS 9.9.21b. Of 15 self-checks, 13 passed and two failed. The
+other 68 returned raw observations. SPLATL immediate, MOVE3Q through
+`(A0)+` and short branches over MOVIW.L produced the expected results.
+The [count probes](core13062.md#vmove16c-count) distinguish the unsigned
+VMOVE16C byte limit from signed and narrower interpretations. The upper
+address and texture questions remain open. Nine programs stayed out.
+
 The [Core 13035 matrix](core13035.md) covers the A6000 with EXP48.28 and
 ApolloOS 9.9.21b. All 720 banked arithmetic and logic records matched the
 independent predictions. Seven additional controls reproduced the earlier
@@ -67,7 +75,7 @@ the read-only TEX controls on the new target before any REX writes.
 The rebuilt fixture keeps the same expected offset and data checks,
 with A11 and A12 saved, bounded and restored on both result paths.
 
-The VMOVE16C probe deliberately uses distinct D3/D6, D16/D1 and D20/D9
+The `vmove_masks` probe deliberately uses distinct D3/D6, D16/D1 and D20/D9
 counts. CoreTester verified D2 with extension word $2419, demonstrating
 the split count-register field (low nibble in bits 15:12, high bit in bit
 11), rather than a contiguous five-bit index. The test additionally checks
@@ -124,7 +132,7 @@ Run it separately from the original manifest.
 
 ### Comparing the Mac and AmigaOS assemblers
 
-The host check builds all 18 fixtures and 70 diagnostics. It redirects each
+The host check builds all 18 fixtures and 72 diagnostics. It redirects each
 program's output to `out.bin` in a fresh directory and keeps the original
 instructions, data and includes.
 
@@ -142,10 +150,13 @@ OPFORGE_FS_UAE_GUEST_STACK_BYTES=65536 cargo test --locked -p asm --lib -- \
   --ignored --nocapture --test-threads=1 \
   native_m68080_bank_probe_hunks_fs_uae native_m68080_texture_probes_fs_uae \
   native_m68080_repeat_probes_fs_uae native_m68080_arithmetic_probes_fs_uae \
+  native_m68080_vmove_count_probes_fs_uae \
   native_m68080_remaining_probe_hunks_fs_uae
 ```
 
-The four focused groups check 19 diagnostics and their instruction controls.
+The five focused groups check 21 diagnostics and their instruction controls.
+The VMOVE16C group checks both addressing modes and all 12 combinations
+of mode, count register and transparency in a separate mnemonic program.
 The arithmetic group also verifies short and word branches around
 `MOVIW.L`, including the immediate sign, a second skipped instruction
 and a memory destination. The words check the branch span only.

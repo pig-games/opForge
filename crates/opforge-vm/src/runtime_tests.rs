@@ -10516,10 +10516,13 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     register_mos6502_family_stack(&mut registry);
     register_motorola68000_family_stack(&mut registry);
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
-    // The current 68080 decoder does not emit MOV3Q, so its two
-    // obsolete immediate-constraint programs must not survive serialization.
-    // The current address-bank projections add two CPU-owned programs.
-    assert_eq!(chunks.value_programs.len(), 41);
+    // MOVE3Q owns one 68080 value program. The two obsolete MOV3Q
+    // constraints must stay absent from the serialized package.
+    assert_eq!(chunks.value_programs.len(), 42);
+    assert!(chunks.value_programs.iter().any(|program| {
+        program.owner == ScopedOwner::Cpu("m68080".to_string())
+            && program.id == "value.m68080.move3q"
+    }));
     assert!(!chunks
         .value_programs
         .iter()
@@ -10538,8 +10541,8 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             .iter()
             .filter(|program| matches!(program.owner, ScopedOwner::Cpu(_)))
             .count(),
-        24,
-        "CPU packages own the 68020+ widths, 68080 branch alignment, current repeat/byte/MAC/address-bank projections, and the 65816 contextual address projections"
+        25,
+        "CPU packages own the 68020+ widths, 68080 branch alignment, MOVE3Q, repeat/byte/MAC/address-bank projections, and the 65816 contextual address projections"
     );
     let package_bytes =
         encode_hierarchy_chunks_from_chunks(&chunks).expect("value package serialization");
@@ -10554,7 +10557,24 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
         .resolve_pipeline("m68020", None)
         .expect("resolve m68020 package hierarchy");
     let apollo = model.resolve_pipeline("m68080", None).unwrap();
+    for (field, input) in [-1, 1, 2, 3, 4, 5, 6, 7].into_iter().enumerate() {
+        assert_eq!(
+            model
+                .execute_value_program(&apollo, "value.m68080.move3q", &[input])
+                .unwrap(),
+            field as i64
+        );
+    }
+    for input in [-2, 0, 8, 0xffff_fffe] {
+        assert!(matches!(
+            model.execute_value_program(&apollo, "value.m68080.move3q", &[input]),
+            Err(RuntimeBridgeError::ValueVm(
+                crate::value_vm::ValueVmError::ConstraintViolation { .. }
+            ))
+        ));
+    }
     for (program, input, expected) in [
+        ("value.m68080.move3q", 0xffff_ffff, 0),
         ("value.m68080.address-index-low", 0, 0),
         ("value.m68080.address-index-low", 7, 7),
         ("value.m68080.address-index-low", 8, 0),

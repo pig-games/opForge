@@ -281,15 +281,6 @@ READ_BYTE	.macro invalid
 	move.b (a2)+, d1
 	.endmacro
 
-; Count each fetch independently, including the opcode after a predicate.
-; The step limit takes precedence over exhaustion of the program buffer.
-READ_OPCODE	.macro exhausted, invalid
-	subq.l #1, d7
-	bcs.w .exhausted
-	.READ_BYTE .invalid
-	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_EXVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_EXPRESSION_FRONTEND
-	.endmacro
-
 ; Start at PC0 with separate output/call barriers. Preserve the outer cursor
 ; across nested execution. The VM call stack holds offsets, never addresses.
 ; A3=program,A4=end,A5=request,A6=scratch. Nested executions share D7,
@@ -300,8 +291,10 @@ execute	.block
 	move.w State.Outputs(a6), -(sp)
 	movea.l a3, a2
 next
-	.READ_OPCODE stepsBad, programBad
-decodeOpcode
+	subq.l #1, d7
+	bcs.w stepsBad
+	.READ_BYTE programBad
+	.TELEMETRY_VM_OPCODE runtime_profile.OPFORGE_RUNTIME_VM_EXVM, runtime_profile.OPFORGE_RUNTIME_PROGRAM_EXPRESSION_FRONTEND
 	cmpi.w #OP_FAIL, d1
 	bhi.w programBad
 	add.w d1, d1
@@ -326,20 +319,6 @@ jump
 	bne.w done
 	lea 0(a3, d2.l), a2
 	bra.w next
-peekKind
-	.READ_BYTE programBad
-	bsr.w kindMatch
-	bra.w peeked
-peekOperator
-	.READ_BYTE programBad
-	bsr.w operatorMatch
-peeked
-	bne.w done
-	; Fall through for a conditional jump after a peek. All other
-	; successors enter the normal decoder with the fetched byte.
-	.READ_OPCODE stepsBad, programBad
-	cmpi.w #OP_JUMP_IF_TRUE, d1
-	bne.w decodeOpcode
 conditional
 	bsr.w target
 	bne.w done
@@ -356,8 +335,8 @@ call
 	bhs.w depthBad
 	move.l d3, d4
 	lsl.l #2, d4
-	; The root plus MAX_DEPTH recursive calls may be active at once.
-	; Below that count no target can already have too many matches.
+	; Only the 18th active call to a single target exceeds the depth limit.
+	; A shorter stack cannot contain enough matches, even with no returns.
 	cmpi.w #MAX_DEPTH+1, d3
 	blo.w recursionReady
 	moveq #0, d5
@@ -386,12 +365,22 @@ returning
 	move.w State.Calls(a6), d3
 	cmp.w 2(sp), d3
 	bls.w programBad
+	subq.w #1, State.Calls(a6)
 	subq.w #1, d3
-	move.w d3, State.Calls(a6)
 	lsl.l #2, d3
 	moveq #0, d1
 	move.w CALLS+2(a6, d3.l), d1
 	lea 0(a3, d1.l), a2
+	bra.w next
+peekKind
+	.READ_BYTE programBad
+	bsr.w kindMatch
+	bne.w done
+	bra.w next
+peekOperator
+	.READ_BYTE programBad
+	bsr.w operatorMatch
+	bne.w done
 	bra.w next
 consumeKind
 	.READ_BYTE programBad
@@ -1113,13 +1102,13 @@ done
 	rts
 	.bend  ; parseMember
 
-; A2=cursor,A4=end. The opcode consumed one byte, so end-1 exists.
-; An incomplete LE16 consumes nothing. An invalid target still consumes
-; both bytes. D2=validated offset, D0/CCR=status. Clobbers A0.
+; A2=cursor,A4=end. Read a bounded little-endian u16, possibly unaligned
+; on the 68020. D2=validated offset, D0/CCR=status. A3-A6 preserved.
 target	.block
-	lea -1(a4), a0
-	cmpa.l a0, a2
-	bhs.w bad
+	move.l a4, d0
+	sub.l a2, d0
+	cmpi.l #2, d0
+	blo.w bad
 	moveq #0, d2
 	move.w (a2)+, d2
 	ror.w #8, d2
@@ -1201,37 +1190,24 @@ bad
 	rts
 	.bend  ; token
 
-; D1=validated selector. A cached predicate needs only the token kind.
-; Save the selector on the stack only while token validates a new cursor.
-; D0/CCR=status, D1=kind and D2.w=selector on success. Clobbers A0.
-matchToken	.block
-	move.l State.Cursor(a6), d0
-	cmp.l State.TokenCursor(a6), d0
-	bne.w miss
-	move.w d1, d2
-	move.w State.TokenKind(a6), d1
-	ext.l d1
-	moveq #STATUS_OK, d0
-	rts
-miss
-	move.w d1, -(sp)
-	bsr.w token
-	move.w (sp)+, d2
-	tst.l d0
-	rts
-	.bend  ; matchToken
-
-; D1=canonical EXVM token kind. Only the name category depends on mode.
-; D0/CCR=status, State.Predicate=match. Preserve D3-D7/A1-A6.
+; D1=canonical EXVM token kind. Map numeric categories, not grammar.
+; D0/CCR=status; State.Predicate=match. Preserve D3-D7/A1-A6.
 kindMatch	.block
+	move.w d1, -(sp)
 	cmpi.w #1, d1
 	blo.w bad
 	cmpi.w #11, d1
 	bhi.w bad
-	bsr.w matchToken
+	bsr.w token
 	bne.w done
 	clr.w State.Predicate(a6)
-	cmpi.w #2, d2
+	cmpi.w #1, (sp)
+	bne.w ordinary
+	cmpi.w #tokens.KIND_NUMBER, d1
+	beq.w matched
+	bra.w good
+ordinary
+	cmpi.w #2, (sp)
 	bne.w table
 	cmpi.l #MODE_SYNTAX, Request.Mode(a5)
 	bne.w boundName
@@ -1243,43 +1219,52 @@ boundName
 	bls.w matched
 	bra.w good
 table
-	lea KindMap, a0
 	moveq #0, d0
-	move.b 0(a0, d2.w), d0
-	cmp.w d0, d1
+	move.w (sp), d0
+	lea KindMap, a0
+	moveq #0, d2
+	move.b 0(a0, d0.w), d2
+	cmp.w d2, d1
 	bne.w good
 matched
 	move.w #1, State.Predicate(a6)
 good
 	moveq #STATUS_OK, d0
-done
-	rts
+	bra.w done
 bad
 	moveq #STATUS_PROGRAM, d0
+done
+	addq.l #2, sp
+	tst.l d0
 	rts
 	.bend  ; kindMatch
 
-; D1=canonical EXVM operator. D0/CCR=status, Predicate=match.
+; D1=canonical EXVM operator; D0/CCR=status, Predicate=match.
 operatorMatch	.block
+	move.w d1, -(sp)
 	cmpi.w #1, d1
 	blo.w bad
 	cmpi.w #24, d1
 	bhi.w bad
-	bsr.w matchToken
+	bsr.w token
 	bne.w done
 	clr.w State.Predicate(a6)
-	lea OperatorMap, a0
 	moveq #0, d0
-	move.b 0(a0, d2.w), d0
-	cmp.w d0, d1
+	move.w (sp), d0
+	lea OperatorMap, a0
+	moveq #0, d2
+	move.b 0(a0, d0.w), d2
+	cmp.w d2, d1
 	bne.w good
 	move.w #1, State.Predicate(a6)
 good
 	moveq #STATUS_OK, d0
-done
-	rts
+	bra.w done
 bad
 	moveq #STATUS_PROGRAM, d0
+done
+	addq.l #2, sp
+	tst.l d0
 	rts
 	.bend  ; operatorMatch
 

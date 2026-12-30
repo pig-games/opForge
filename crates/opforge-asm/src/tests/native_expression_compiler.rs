@@ -10,6 +10,8 @@ use vm::runtime_portable_types::{PortableTokenizeRequest, PortableTokenizerByteS
 
 #[path = "native_exvm_calls.rs"]
 mod calls;
+#[path = "native_exvm_predicates.rs"]
+mod predicates;
 
 const TYPED_MODE: u16 = 9;
 const FIELDS_MODE: u16 = 14;

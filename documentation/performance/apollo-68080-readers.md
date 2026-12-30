@@ -445,3 +445,80 @@ The instrumented builds freed all owned bytes. The two game assemblies
 also passed byte-for-byte comparison in a 74 MiB 68020 guest with
 `cpu_speed = max`. The two earlier default-speed timeouts supply no
 results. These emulator runs support 68020 correctness only.
+
+## Shared predicate and call checks
+
+The replacement at `1686f4de8a2065bc8ea66eb9d7d0415a63caea95` removes
+the dense dispatch table. It retains the bounded LE16 helper. A target
+needs two remaining bytes, so the cursor must be strictly below end − 1.
+The successful opcode read guarantees that end − 1 exists. A peek fetches
+and charges its successor exactly once. A conditional jump uses the usual
+target validation on both outcomes. Other bytes go to the complete opcode
+decoder, including reserved values.
+
+Short call stacks cannot contain 17 prior entries for the same target.
+Check the absolute limit first and count matching entries only when the
+stack can reach that threshold. A repeated predicate at a validated token
+cursor needs only its kind. Only a cache miss spills the selector. A miss
+can now use four more stack bytes for a nested return address.
+
+### Why these checks
+
+The existing hotspot macros counted the following events on a separate
+diagnostic build. A comparison is one test against an active call target.
+The full scan column sums stack lengths. Each measurement had exact output.
+
+| Workload and job | Calls | Full scan | Actual comparisons | Token hits / reads |
+| --- | ---: | ---: | ---: | ---: |
+| Eight controls, `00000043000000bc` | 847,678 | 5,946,422 | 409 | 1,883,562 / 1,997,922 |
+| Fixed cold, `0000004400000085` | 2,158,193 | 15,665,384 | 399,286 | 4,950,971 / 5,255,582 |
+| Fixed warm, same job | 9,085 | 67,103 | 0 | 21,379 / 22,823 |
+
+Core 13062 was read again on epochs 67 and 68 in jobs
+`0000004300000023` and `0000004400000018`. Each probe compared four
+release Hunks in eight balanced rounds. The timed loop used 96 passes
+over 32 expressions. Each invocation also returned the untimed contract
+cases. All output records were compared byte for byte. Times are
+microseconds per expression from the 709,379 Hz EClock. Compare rows
+within a job. Each job has its own layout and untimed inputs.
+
+| Job and checks per invocation | Kernel | Median | Min–max | Median absolute deviation |
+| --- | --- | ---: | ---: | ---: |
+| `0000004300000070`, 567 | Pinned | 105.10 | 105.01–105.85 | 0.07 |
+| Same | Skip impossible scans | 92.04 | 91.98–95.96 | 0.06 |
+| `0000004300000080`, 640 | Same scan guard | 91.79 | 91.66–93.20 | 0.10 |
+| Same | Also reuse cached kind | 87.87 | 87.76–96.27 | 0.09 |
+| Same | Also MOVZ.B and MOVEX.W | 87.84 | 87.70–88.40 | 0.10 |
+| `000000440000004b`, 639 | Scan guard and cached kind | 90.24 | 90.07–102.65 | 0.10 |
+| Same | Also fetch after peek | 81.19 | 81.03–83.49 | 0.08 |
+| Same | Also shorten target and return checks | 80.31 | 80.20–80.79 | 0.10 |
+| `00000044000000b8`, 800 | Shared version | 82.93 | 78.90–91.03 | 4.01 |
+| Same | Only change the host CPU check | 79.54 | 78.91–87.90 | 0.60 |
+| Same | DBNE.L and DBRA.L at conditionals | 81.49 | 78.07–86.84 | 3.38 |
+| Same | Also at jump, call and return | 83.11 | 78.09–87.15 | 3.81 |
+
+Job `000000430000003c` verified 19,584 load and target observations.
+MOVZ.B cleared N for high bytes. A separate raw D7 counter test
+(`0000004400000078`) verified all 3,072 records for DBRA and DBNE,
+both widths, both directions, 12 counter values and all 32 initial CCRs.
+The VM test included budgets spanning 16 and 32 bits. Neither the load
+substitutions nor the long counters provided a reliable additional gain.
+Keep both out of the selected implementation.
+
+### Release measurements
+
+The shared change adds 12 bytes of code. The ordinary executable is
+3,014,452 bytes with 6,722 relocations, 2,505,044 bytes of data and
+97,828 bytes of BSS. Its SHA-256 is
+`87ba5593130b0498525b6c21b6233a5296ccae3ce8904241413b5673c4cbbf2e`.
+The 68080 build is 3,014,512 bytes with SHA-256
+`1a21647e9f98fd703520a2606500c396d7818528c9b5540d03bf05cd94cc576a`.
+The existing startup check accounts for the difference between profiles.
+All 20 external packages matched the pinned build in both profiles.
+
+Jobs `00000044000000d8` and `00000044000000e7` took 55.36 and 54.52 s
+summed across the eight controls. Each output and timing-normalized log
+matched. The next connection failed before a self-build submission.
+The server epoch changed and the previous private RAM stamp was absent.
+Neither the epoch 67 to 68 transition nor this one had a witnessed reset.
+Keep the single pair separate from subsequent runs.

@@ -37,6 +37,40 @@ fn programs() -> Programs<'static> {
 }
 
 #[test]
+fn native_record_limits_preserve_full_tables_and_reject_overwide_inputs() {
+    assert_eq!(table_count(65535).unwrap(), 65535);
+    assert!(table_count(65536).is_err());
+    let names = vec!["instruction".into(), "direct_register".into()];
+    let programs = programs();
+    let mut tables = CandidateTables::default();
+    let full = candidate(vec![Projection::Expression(0); PROJECTION_LIMIT]);
+    let row = write_candidate(&full, &names, &programs, &mut tables).unwrap();
+    assert_eq!((row.recipe, row.input_count, row.role_count), (4, 16, 16));
+    let before = tables.clone();
+    let oversized = candidate(vec![Projection::Expression(1); PROJECTION_LIMIT + 1]);
+    let row = write_candidate(&oversized, &names, &programs, &mut tables).unwrap();
+    assert_eq!((row.recipe, row.input_count, row.role_count), (6, 0, 0));
+    assert_eq!(tables, before);
+}
+
+#[test]
+fn rejected_shape_does_not_publish_an_unreachable_sequence() {
+    let names = vec!["instruction".into(), "unknown_shape".into()];
+    let mut rejected = candidate(vec![]);
+    rejected.recipe = CandidateRecipe::SemanticSequence {
+        stages: vec![SemanticStage {
+            program: Some(7),
+            fixup: false,
+            inputs: vec![Projection::Constant(1)],
+        }],
+    };
+    let mut tables = CandidateTables::default();
+    let row = write_candidate(&rejected, &names, &programs(), &mut tables).unwrap();
+    assert_eq!((row.recipe, row.input_count, row.inputs), (6, 0, 0));
+    assert_eq!(tables, CandidateTables::default());
+}
+
+#[test]
 fn roles_execution_and_sequence_stages_share_finalized_ordered_arrays() {
     let names = vec!["instruction".into(), "direct_register".into()];
     let programs = programs();
@@ -75,6 +109,12 @@ fn roles_execution_and_sequence_stages_share_finalized_ordered_arrays() {
     }
     let wire = inspect::publish(tables, records);
     let rows = inspect::rows(&wire).unwrap();
+    let physical = inspect::candidate_storage(&wire).unwrap();
+    assert_eq!(physical["slot_bytes"], 4 * ROW);
+    assert_eq!(physical["stage_count"], 1);
+    assert_eq!(physical["stage_link_bytes"], 4);
+    assert_eq!(physical["projection_count"], 2);
+    assert_eq!(physical["projection_link_bytes"], 8);
     let inputs = inspect::inputs(&wire, rows[0]).unwrap();
     assert_eq!(wire[rows[0] + 5], 4);
     assert_eq!(wire[rows[1] + 5], 4);

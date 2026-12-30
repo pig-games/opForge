@@ -29,12 +29,15 @@ fn table(
 ) -> Result<(usize, usize), String> {
     let offset = long(bytes, field)?;
     let count = long(bytes, count_field)?;
+    super::table_count(count)?;
     if offset < HEADER || !offset.is_multiple_of(2) {
         return Err("invalid indexed table offset".into());
     }
     let length = count.checked_mul(size).ok_or("table size overflow")?;
     let next = match field {
         16 => 24,
+        24 => 32,
+        32 => DETAILS,
         DETAILS => STAGES,
         STAGES => PROJECTIONS,
         PROJECTIONS => STAGE_LINKS,
@@ -46,6 +49,39 @@ fn table(
     }
     region(bytes, offset, length)?;
     Ok((offset, count))
+}
+
+/// Physical sizes count shared records and ID lists once, independent of how
+/// often candidate selection or operand binding visits their logical contents.
+pub(crate) fn candidate_storage(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    let (_, rows) = table(bytes, 16, 20, ROW)?;
+    table(bytes, 24, 28, 6)?;
+    table(bytes, 32, 36, super::PROGRAM_BYTES)?;
+    let (start, details) = table(bytes, DETAILS, DETAIL_COUNT, DETAIL)?;
+    let (_, stages) = table(bytes, STAGES, STAGE_COUNT, 12)?;
+    let (_, projections) = table(bytes, PROJECTIONS, PROJECTION_COUNT, 12)?;
+    let stage_links = long(bytes, STAGE_LINKS)?;
+    let projection_links = long(bytes, PROJECTION_LINKS)?;
+    let exclusions = long(bytes, EXCLUSIONS)?;
+    let end = long(bytes, EXCLUSION_END)?;
+    let boundaries = [stage_links, projection_links, exclusions, end];
+    if !boundaries.is_sorted()
+        || boundaries.iter().any(|offset| !offset.is_multiple_of(2))
+        || end > long(bytes, 72)?
+        || end > bytes.len()
+    {
+        return Err("invalid candidate storage boundaries".into());
+    }
+    Ok(serde_json::json!({
+        "slot_bytes": rows * ROW,
+        "detail_count": details, "detail_bytes": details * DETAIL,
+        "stage_count": stages, "stage_bytes": stages * 12,
+        "projection_count": projections, "projection_bytes": projections * 12,
+        "stage_link_bytes": projection_links - stage_links,
+        "projection_link_bytes": exclusions - projection_links,
+        "exclusion_bytes": end - exclusions,
+        "total_bytes": rows * ROW + (end - start),
+    }))
 }
 
 pub(crate) fn rows(bytes: &[u8]) -> Result<Vec<usize>, String> {
@@ -269,6 +305,7 @@ mod tests {
             (16, rows),
             (20, 1),
             (24, details),
+            (32, details),
             (DETAILS, details),
             (DETAIL_COUNT, 1),
             (STAGES, stages),
@@ -292,6 +329,30 @@ mod tests {
         // Projections are deliberately linked in reverse physical order.
         bytes[projection_links..projection_links + 2].copy_from_slice(&1u16.to_be_bytes());
         bytes
+    }
+
+    #[test]
+    fn inventory_counts_physical_records_once_and_requires_contiguous_tables() {
+        let bytes = fixture();
+        let sizes = candidate_storage(&bytes).unwrap();
+        assert_eq!(sizes["total_bytes"], bytes.len() - HEADER - 2);
+        assert_eq!(sizes["projection_count"], 2);
+        assert_eq!(sizes["projection_link_bytes"], 4);
+        for field in [
+            24,
+            32,
+            DETAILS,
+            STAGES,
+            PROJECTIONS,
+            STAGE_LINKS,
+            PROJECTION_LINKS,
+            EXCLUSIONS,
+            EXCLUSION_END,
+        ] {
+            let mut bad = bytes.clone();
+            bad[field + 3] ^= 1;
+            assert!(candidate_storage(&bad).is_err(), "offset {field}");
+        }
     }
 
     #[test]

@@ -22,6 +22,12 @@ pub(crate) const PROJECTION_LINKS: usize = STAGE_LINKS + 4;
 pub(crate) const EXCLUSIONS: usize = PROJECTION_LINKS + 4;
 pub(crate) const EXCLUSION_END: usize = EXCLUSIONS + 4;
 
+// Counts occupy long fields, but the native reader multiplies word counts.
+// The link streams have byte offsets instead and can exceed this limit.
+pub(super) fn table_count(count: usize) -> Result<u32, String> {
+    word(count).map(u32::from)
+}
+
 #[derive(Default)]
 pub(super) struct Candidate {
     pub shape: u8,
@@ -176,11 +182,15 @@ impl CandidateTables {
         rows: std::ops::Range<usize>,
     ) -> Result<(), String> {
         let details = append(out, DETAILS, &self.details.bytes)?;
-        set_long(out, DETAIL_COUNT, long(self.details.ids.len())?);
+        set_long(out, DETAIL_COUNT, table_count(self.details.ids.len())?);
         let stages = append(out, STAGES, &self.stages.bytes)?;
-        set_long(out, STAGE_COUNT, long(self.stages.ids.len())?);
+        set_long(out, STAGE_COUNT, table_count(self.stages.ids.len())?);
         let projections = append(out, PROJECTIONS, &self.projections.bytes)?;
-        set_long(out, PROJECTION_COUNT, long(self.projections.ids.len())?);
+        set_long(
+            out,
+            PROJECTION_COUNT,
+            table_count(self.projections.ids.len())?,
+        );
         let stage_links = append(out, STAGE_LINKS, &self.stage_links.bytes)?;
         let projection_links = append(out, PROJECTION_LINKS, &self.projection_links.bytes)?;
         let exclusions = append(out, EXCLUSIONS, &self.exclusions.bytes)?;

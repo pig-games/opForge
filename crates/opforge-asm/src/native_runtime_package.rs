@@ -81,7 +81,7 @@ const PROJECTION_CALL_REGISTER_CHOICE: u8 = 35;
 const PROJECTION_CALL_VALUE: u8 = 36;
 const PROJECTION_TUPLE_MEMBER: u8 = 37;
 const SCALAR_EXACT_SIGNED: u16 = 2;
-const ROLE_LIMIT: usize = 16;
+const PROJECTION_LIMIT: usize = 16;
 const SCALAR_ADDRESS_IDENTITY: u16 = 1;
 
 struct Program<'a> {
@@ -1181,7 +1181,7 @@ fn prepare_numeric_package(
         (184, long(expression_offset)?),
         (188, long(expression_plan.len())?),
         (144, long(member_bindings_offset)?),
-        (148, long(package.member_bindings.len())?),
+        (148, table_count(package.member_bindings.len())?),
         (164, long(declaration_plan_offset)?),
         (168, long(declaration_plan.len())?),
         (152, long(head_policy_offset)?),
@@ -1190,11 +1190,11 @@ fn prepare_numeric_package(
         (DICTIONARY_COUNT, dictionary_count),
         (DICTIONARY_CAPACITY, dictionary_count),
         (16, long(rows_offset)?),
-        (20, long(candidates.len())?),
+        (20, table_count(candidates.len())?),
         (24, long(registers_offset)?),
-        (28, long(registers.len())?),
+        (28, table_count(registers.len())?),
         (32, long(programs_offset)?),
-        (36, long(programs.rows.len())?),
+        (36, table_count(programs.rows.len())?),
         (40, long(tokenizer_offset)?),
         (44, long(tokenizer_length)?),
         (68, properties.max_program_address),
@@ -1502,10 +1502,12 @@ fn write_candidate(
             )
         })
         .collect::<Vec<_>>();
-    if !filtered_tuple_arities_covered(inputs) {
+    if execution_inputs.len() > PROJECTION_LIMIT || !filtered_tuple_arities_covered(inputs) {
         recipe = 6;
     }
-    let sequence_offset = if let CandidateRecipe::SemanticSequence { stages } = &candidate.recipe {
+    let sequence_offset = if recipe == 6 {
+        None
+    } else if let CandidateRecipe::SemanticSequence { stages } = &candidate.recipe {
         let mut bound;
         let stages = if let Some(operand) = value_triple_immediate {
             bound = stages.clone();
@@ -1703,7 +1705,7 @@ fn write_roles(
     programs: &Programs<'_>,
     tables: &mut CandidateTables,
 ) -> Result<(u16, u32), String> {
-    if roles.is_empty() || roles.len() > ROLE_LIMIT {
+    if roles.is_empty() || roles.len() > PROJECTION_LIMIT {
         return Ok((0, 0));
     }
     let mut bytes = Vec::new();
@@ -2226,7 +2228,7 @@ fn write_sequence(
         // Keep those canonical rows as barriers until both executors support matching.
         if !supported
             || stage.inputs.is_empty()
-            || stage.inputs.len() > 16
+            || stage.inputs.len() > PROJECTION_LIMIT
             || (stage.program.is_none()
                 && stage
                     .inputs

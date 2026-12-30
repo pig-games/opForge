@@ -335,7 +335,7 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
             return Err("invalid structural diagnostic row".into());
         }
         let roles = number(detail, 26, 2)?;
-        if roles > super::ROLE_LIMIT || number(detail, 28, 2)? != 0 {
+        if roles > super::PROJECTION_LIMIT || number(detail, 28, 2)? != 0 {
             return Err("invalid operand role table".into());
         }
         inspect::roles(bytes, offset)?;
@@ -423,6 +423,7 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         "semantic_program_count": package.semantic_programs.len(),
         "value_program_count": package.value_programs.len(),
         "candidate_count": rows.len(), "intermediate_candidate_count": package.candidates.len(),
+        "candidate_storage": inspect::candidate_storage(bytes)?,
         "instruction_coverage": if rows.is_empty() { "no_compact_instruction_candidates" } else { "requires_native_qualification" },
         "final_recipe_counts": recipes, "final_unsupported_count": unsupported.len(),
         "declared_rejection_barrier_count": rejection_barriers,
@@ -577,7 +578,11 @@ fn all_preparable_packages_have_ordered_candidate_lookup_keys() {
             .iter()
             .map(|row| (row[4], u16::from_be_bytes([row[0], row[1]]), row[2]));
         assert!(keys.is_sorted(), "{label}: candidate rows are out of order");
-        println!("{label}: {count} ordered rows");
+        let storage = inspect::candidate_storage(&bytes).unwrap();
+        println!(
+            "{label}: {count} ordered rows, {} candidate bytes",
+            storage["total_bytes"]
+        );
     }
 }
 

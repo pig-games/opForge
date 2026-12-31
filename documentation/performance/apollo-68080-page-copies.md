@@ -233,6 +233,65 @@ owned bytes for converted and 34,584,248 for Motorola in the guest.
 Both returned to zero with no allocation failures. Disabling debug
 contracts restored the exact release bytes for each tested host.
 
+## Reproducible build checkpoint
+
+At `e54b26e3a6a8fe3b86229e23da162c311d91d3a9` the build uses a stable
+[copy provider](../../native/motorola68000/amigaos/platform/copy_span.asm)
+for both imports. The caller selects its segment as `copyGroup`.
+For a defined `OPFORGE_NATIVE_68080`, the
+[package builder](../../crates/opforge-asm/examples/build_native_packages.rs)
+assembles [moves.asm](../../native/motorola68000/host/moves.asm) with
+`.cpu 68080`. It compares the resulting 16 bytes, rendered as four
+longwords in two segments, with the
+[bootstrap include](../../native/motorola68000/amigaos/platform/copy_span_68080.i).
+This keeps a foreign CPU transition out of the private object compiler.
+The same include is available to the on-device assembler without Rust.
+If the include is stale, the builder fails and writes a proposed
+replacement in the new output's `build` directory for review. It never
+updates the source tree. No comparison, dispatch, new call, upper
+register or vector state is added at runtime.
+
+The checked include matters. A stable provider with two binary
+`.incbin` payloads instead reproduced the right cold image but failed
+in `frontend.asm` with status 20 on both Apollo repeats. The diagnostic
+showed 127 reused and 36 rebuilt before the failure. The selected
+source include passed all eight phases, including both defined-zero
+commands, with 241 fresh modules on each switch and 241 hits per repeat.
+
+The release builder SHA-256 was
+`60f15c535111f1466624b68cf63a22fa0da651096f6743d1e0cb3502aac806f2`.
+Both complete generic output trees matched the baseline. Both Apollo
+output trees matched `b8c0e3d0` exactly, including packages, binaries
+and manifests. A separate defined-zero standalone build also matched
+the measured Apollo CLI. All 428 self-build inputs from the committed
+source and the embedded catalog matched the guest input set. The host
+check for stale generated code is reproducible with
+
+```sh
+cargo test --locked -p asm --example build_native_packages
+```
+
+Six live Rust builds used `--dependencies` and `-l` on both revisions
+of the sources, once per profile and once with the define set to zero.
+After removing each working directory prefix, the two original profiles
+listed the same 426 files. In the new build the generic profile adds
+only `src/platform/copy_span.asm`. The Apollo profile also adds
+`src/platform/copy_span_68080.i`. Every dependency matched its staged
+digest. For each revision the defined-zero and Apollo listings matched
+exactly, as did their ordered dependencies. Comparing generic builds
+across revisions, listing order and source lines changed. The 133,664
+address and payload entries and all 28,779 ordered symbol rows matched.
+
+Twelve additional serial 68020 guest tests passed, including profile and
+incremental selection, allocation failures, pager behavior, diagnostics,
+binary includes, Hunk and conditional listings, implicit dependencies
+and explicit disk source order. The Make dependency files above come
+from the Rust CLI. The native CLI does not offer `--dependencies`.
+
+The measured games and fixed self-build use the original `b8c0e3d0`
+binary. A live self-host exercise requires the new source set. Keep
+those two input populations separate in comparisons.
+
 ## Comparing the order of game commands
 
 The second build in a session can take longer. In epoch 99 the baseline

@@ -391,7 +391,7 @@ assembly, loading the library from disk, Hunk debug records and linking.
 
 A separate disk kit uses the measured images, the 428-file input set
 and the same two 50 Hz stamps as the hardware runner. Its 68020 host
-assembled the Apollo image twice on a fresh 74 MiB guest. Both Hunks
+assembled the Apollo image twice on a fresh 72 MiB guest. Both Hunks
 matched the 1,477,308-byte Rust reference exactly, first with 241 modules
 rebuilt and then 241 reused. The checker accepted both full captures.
 It rejected a bit change, truncation, an extra byte, wrong cache counts,
@@ -401,9 +401,13 @@ are checks of the kit and its 68020 host only.
 
 ## Self-build copy traffic
 
-A second 74 MiB FS-UAE pass counted complete 32-byte groups in three
-loops. The fixed input is the 414-file comparison above. The current
-input is the 428-file tree at `e54b26e3`, targeting the Apollo host.
+A separate FS-UAE setup counted complete 32-byte groups in three
+loops. Its private configurations request 72 MiB (2 MiB chip, 4 + 2 MiB
+fast and 64 MiB Zorro III). The game and standard cache tests above use
+the 74 MiB profile (2 + 8 + 64). The two configurations were previously
+reported together. The fixed input is the 414-file comparison above.
+The current input is the 428-file tree at `e54b26e3`, targeting the
+Apollo host.
 The executing host in both cases was an instrumented **68020** binary.
 Disabling the counters reproduced the 1,477,264-byte generic release.
 Both phases matched the full Rust outputs. Cache counts were exact.
@@ -450,3 +454,77 @@ These include all source and destination residues modulo 16, lengths
 0–96, repeated cached reads, a retired interval and exact or crossing
 ends. The probe checked D0, Z, D1–D7, A0–A6, SP, copied bytes,
 destination guards and the absence of leaked leases.
+
+## Prepared page controls
+
+The original private disk test expected five published objects from
+a chain of ten files. It failed with ten on both the untouched 68020
+release and an experimental lookup build. Each filler reset the CPU
+and included a file through a macro. Private replay can now publish
+that payload too. Both builds and the separate pager trial agreed on
+all ten object files. The cache validation markers depend on the tool
+image and are checked separately.
+
+The [fixture pair](../../crates/opforge-asm/src/tests/native_module_prepared_pages.rs)
+at `7038c380c049ec0bd3e8792fa1461e6105625b5a` now checks both paths.
+
+- The original chain must publish five 32,768-byte payloads and five
+  four-byte suppliers. Check every payload exactly once.
+- For interleaved eviction, the root orders independent fillers and
+  suppliers. Only the suppliers reset the CPU. Five pages cross the
+  four-page cache, but only the five suppliers publish objects.
+
+Both tests require zero objects with `--reference-modules` and complete
+Rust binary and Hunk parity in both modes. The binary is 163,861 bytes.
+The 163,900-byte Hunk has SHA-256
+`f925965f024949e1514cf5e2d58095a3589649375f102b1849b664fc39105b0d`.
+In the 74 MiB 68020 diagnostic runs, the reference and indexed builds
+each recorded five reads and five shared markers for eviction, ten of
+each for the full chain and none in reference mode. The uninstrumented
+generic release and the scalar pager trial also passed both controls
+in both modes on the maintained 8 MiB FS-UAE profile. These are fixture
+results. They establish neither peak process footprint nor general
+8 MiB self-build fit.
+
+## Indexed dependency lookup
+
+The page counts pointed to another way to reduce reads. Both private
+compilation and cache reuse need the root module's lexical identity.
+The existing helper scans the flag array and then reads candidate
+entries and spellings. A separate trial asks the existing lexical
+index for the ordinary binding at the root, with insertion disabled.
+It checks the one-based index against the scope count and requires
+the module flag. Aliases can point to remapped targets, so using the
+target's identity here would be wrong. The trial leaves the scratch
+layout unchanged and reduces the 68020 executable by 116 bytes.
+
+In an isolated guest check the original and trial helpers used the
+same real scope and publication routines. An independent spelling
+model predicted every identity and scope count for 3,182 operations.
+The check covered 272 module declarations, 521 ordinary bindings,
+1,056 hits and 1,333 misses. In 525 misses a non-module identity was
+present. Names included folded case, forward and reverse prefix order
+and lengths up to 255 bytes. Both implementations preserved D2–D7,
+A0–A6 and SP, and returned the expected status and NZVC. The two
+25,456-byte observations matched the model through EOF.
+
+The following counts are from four successful instrumented self-builds
+of the same 428 files, targeting the Apollo host on the private 72 MiB
+68020 guest. In each phase there were 1,404 requests and 1,404 hits.
+Disabling the counters reproduced the respective release image.
+
+| Operation | Cold reference | Cold indexed | Warm reference | Warm indexed |
+|---|---:|---:|---:|---:|
+| Module flag checks | 142,662 | 1,404 | 142,662 | 1,404 |
+| Lexical entry reads | 5,560,989 | 5,448,391 | 125,041 | 12,443 |
+| Name reads through the pager | 813,164 | 806,081 | 10,995 | 3,912 |
+| Bytes in page reads | 229,002,931 | 224,720,088 | 4,791,208 | 508,365 |
+| Complete 32-byte groups | 6,114,039 | 5,996,603 | 130,050 | 12,614 |
+| Peak owned bytes | 45,213,272 | 45,213,272 | 6,864,248 | 6,864,248 |
+
+The original scan accounted for the difference of 112,598 entry
+reads per phase. These avoided reads overlap with the opportunity
+for a third vector loop. Do not add the two estimates. Both the
+indexed and scalar pager trials also matched the live Rust release
+on both ApolloInvaders inputs in the 74 MiB guest. No A6000 performance
+result exists for either trial.

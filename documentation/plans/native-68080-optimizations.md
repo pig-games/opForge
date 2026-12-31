@@ -3,7 +3,8 @@
 This experiment is independent of 1.0 qualification. It changes how the
 host runs the assembler. The target dialect, generated program, bytecode,
 VM contracts and public ABI stay fixed. See the [pinned baseline and
-fixed inputs](../performance/apollo-68080-readers.md).
+fixed inputs](../performance/apollo-68080-readers.md) and the
+[Core 13083 page copy experiment](../performance/apollo-68080-page-copies.md).
 
 Keep instructions available on the 68020 in shared code, including
 sequences that an Apollo host can fuse. Use conditional `.use` only for

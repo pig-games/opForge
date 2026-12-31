@@ -7,6 +7,14 @@ branch. Its original fetched decoder base remains
 `43ae3d679beed988d3857d052208fd3bf3a768dd`. No later decoder work is
 part of this comparison.
 
+**Experimental status.** The two selected loops won all 32 isolated
+pairs on Core 13083. The [disk commands](#disk-comparison-through-epoch-101)
+gave no repeatable end-to-end win above variation. The last hardware
+submission has no receipt. Keep the candidate isolated while its
+own self-build and more balanced disk pairs are outstanding.
+The [indexed dependency lookup](#indexed-dependency-lookup) is a
+separate 68020 guest experiment with a clearer warm-build result.
+
 ## Baseline on 31 December 2026
 
 Use Rust and Cargo 1.100.1, the locked release builder and three embedded
@@ -426,6 +434,17 @@ zero allocation failures. The two game commands each moved about
 These are logical byte counts. They do not measure physical RAM or
 disk bandwidth on the A6000.
 
+For scale, divide each difference between isolated median loop times
+by 2,097,152 bytes. This gives 2.758 ns per byte for append and
+2.705 ns per byte for replay. Multiplying each rate by its respective
+guest group count and 32 gives about 0.814 s for either game, 0.116 s
+for fixed cold and 0.00042 s for fixed warm. The current source gives
+0.126 s cold and 0.0095 s warm. This calculation assumes the isolated
+copy rates and guest traffic carry over. It ignores per-call costs,
+cache state and storage. These are estimates of scale only. Both warm
+values fall below one 20 ms command clock tick, and the estimated game
+effect is smaller than the observed change with command order.
+
 ### Follow-up trials outside the release
 
 The current cold build made 8,506,406 calls to the pager's `locate`.
@@ -486,6 +505,19 @@ in both modes on the maintained 8 MiB FS-UAE profile. These are fixture
 results. They establish neither peak process footprint nor general
 8 MiB self-build fit.
 
+Another old assertion expected zero objects for a small active include
+with an explicit processor reset. The generic release and lookup trial
+each published one. At `65341b45797127372407a3ba6209dea091443bb4`
+the [same fixture file](../../crates/opforge-asm/src/tests/native_module_prepared_pages.rs)
+retains the original source and adds one case without the provider
+reset. The active include must use the invocation directory, where
+the payload is `7A`, instead of the root copy containing `99`.
+With the reset it publishes exactly one block containing `7A 6B`.
+Without it the test requires zero objects. All twelve private guest
+comparisons produced `7A 6B 00 00 00 00 55` and the same 84-byte Rust
+Hunk. The two instrumented hosts also passed both cases in ordinary
+and reference mode. No admission rule was changed.
+
 ## Indexed dependency lookup
 
 The page counts pointed to another way to reduce reads. Both private
@@ -528,3 +560,103 @@ for a third vector loop. Do not add the two estimates. Both the
 indexed and scalar pager trials also matched the live Rust release
 on both ApolloInvaders inputs in the 74 MiB guest. No A6000 performance
 result exists for either trial.
+
+### Matched 68020 guest builds
+
+Three private guest sessions timed the uninstrumented 68020 hosts on the
+same 428-file input at `e54b26e3`. Each host assembled the Apollo profile
+once cold and six times warm. The hosts had separate caches, renamed
+to the same working path outside the timed command. An earlier setup
+shared the directory between hosts. Switching executables invalidated
+the cache as designed, so it supplied no warm timings. All 42 retained
+commands produced the exact 1,477,308-byte Hunk and matching normalized
+logs. Each had 241 rebuilds or 241 hits.
+
+| Guest trial | Cold reference / trial, s | Warm reference, s | Warm trial, s | Median paired saving, s |
+|---|---:|---:|---:|---:|
+| Indexed, first order | 147.32 / 145.98 | 7.23 (7.04–7.26) | 7.01 (6.88–7.14) | 0.16 |
+| Indexed, reversed | 145.72 / 145.72 | 7.12 (7.10–7.14) | 6.93 (6.90–6.98) | 0.19 |
+| Narrow saves and scalar read group | 145.28 / 144.96 | 7.12 (7.10–7.14) | 7.10 (7.06–7.12) | 0.02 |
+
+Each session had three warm pairs per order. All 12 indexed pairs were
+faster, by 0.10–0.30 s. The median paired saving was 0.18 s (2.53%),
+0.19 s with the reference first and 0.17 s with the trial first.
+The cold results include a tie. The pager difference was one 50 Hz tick
+at the warm median. Neither comparison establishes an A6000 speedup.
+
+An independent count at the macro calls attributed 2,140,534 cold
+reads to `VIEW_READ` and 1,516,702 to `IMPORT_ENTRY`. The two sums
+matched the counters in their respective macro bodies. The import
+proxy search alone issued 664,742 of those calls. These counts do
+not measure time spent exclusively in the search. They explain why
+avoiding the dependency scan matters more on the warm path.
+
+A rebuild from independent patches reproduced all eight trial images
+and both lookup probes. The third-site component harness reproduced
+every byte of the 142-byte scalar procedure and 134-byte Apollo
+procedure, including the branch to `pin`. The 68020 control passed
+74,507 checks. Both Apollo binaries rejected that guest with exit
+status 20 before the tested procedures. The third site needs its own
+execution check on hardware.
+
+### Signed PC fields during module publication
+
+The next existing disk control expected the worker to fall back for
+a branch across alignment or another owner. The unchanged and indexed
+hosts both published it. This expectation came from `e844df7d`,
+before `409655fb` introduced a [signed displacement range proof](../plans/native-fragment-preparation.md).
+The [fixture](../../crates/opforge-asm/src/tests/native_module_cancellation.rs)
+now checks the stored signed field and relocation as well as the final
+instruction. It still requires fallback for an unanchored PC.
+
+A mandatory two-byte dependency moves the worker. For a DBRA before
+eight-byte alignment, the possible displacement is the addend plus
+two through nine. Both test links fit at their actual addresses.
+The compiler can publish the one whose entire interval fits.
+
+| Target | Maximum displacement | Stored | Final | Published objects |
+|---|---:|---|---|---:|
+| Aligned label | 9 | 0006 | 0004 | 2 |
+| Label + 32,758 | 32,767 | 7FFC | 7FFA | 2 |
+| Label + 32,759 | 32,768 | — | 7FFB | 1 |
+
+The one object on fallback belongs to the dependency. Reference mode
+publishes none. An independent guest batch compared seven inputs
+across six paths, including an offset alignment where the displacement
+grew from two to eight. All 42 matched the Rust binary and Hunk.
+The worker objects also agreed byte for byte wherever published.
+An earlier attempt with ambiguous output ordering supplied no results.
+No production module acceptance or linker rule changed.
+
+On the indexed diagnostic image all six maintained cases passed
+with and without private modules. In ordinary mode the four bounded
+cases each read two objects. The two fallback cases each read one.
+Reference mode read none. All twelve runs ended with zero live owned
+bytes and equal allocation and free totals.
+
+### Final guest checks
+
+With tests at `1f6de146b2f6db9cf4c6d588c21b76d9383b2d83`, the full
+[private disk suite](../../crates/opforge-asm/src/tests/native_module_pipeline.rs)
+passed on the 74 MiB 68020 guest using the indexed host, SHA-256
+`0ea877c6e962551e9d904f594a35c2148a8f62357af2fa8692f5d290762db3c7`.
+Each of 91 inputs matched the fresh Rust binary and Hunk in both modes.
+All 182 runs had a complete protocol and exit status zero. Twelve
+had no separate host interval. None was used for timing. Another
+72 MiB session compared 53 of the inputs on the unmodified host,
+the indexed host and reference modules. All 159 outputs matched
+and all 53 pairs of object inventories agreed.
+
+The indexed and scalar pager hosts also passed the eight cache phases
+on their own 428-file input sets. Both switched from generic to Apollo
+to defined-zero to generic. Each profile change rebuilt every module
+and its repeat reused every module. The final Rust, native porting and
+workflow gates passed with the same counts and audit warning as above.
+
+The two measured copy sites remain a branch checkpoint. The narrower
+saves, third vector copy and root lookup patches were kept outside
+the release. Resolve the last submission by its original fixture and
+terminal status before another hardware job. Repeat both game orders
+and the cold and warm commands with the same disk inputs and compare
+the complete outputs. The current-source self-build is a distinct
+check, with 241 modules instead of 240.

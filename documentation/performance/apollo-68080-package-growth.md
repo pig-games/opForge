@@ -692,6 +692,15 @@ instrumented candidate after entering linking. None returned a guest
 completion marker. The successful cases ran separately. Each stall
 remains unclassified and excluded.
 
+The repeated instrumented cases ran from a fresh shell copy with the
+same template and all 2,655 files byte-identical. Their cold, edited and
+warm outputs reproduced all three peak figures in the table for each
+respective build. The deferred-mask image reserved 608,116 linked
+bytes. Its 80 additional bytes were the only change in this accounting
+relative to the corrected release. The normalized objects, interface
+records and 1,400 dependency edges matched for all four fixed-tree
+cases. The separate candidate source tree has 1,402 dependency edges.
+
 ### Three-target self-build on the A6000
 
 The game-test executable has the 68020, 68080 and 6502 packages embedded.
@@ -780,3 +789,35 @@ construction. The file directive recognizer ran between 4,101 and
 and 19,560 times respectively, with 334 matches each. A cheaper
 recognizer is a separate hypothesis. The deferred-mask change cannot
 remove the work observed in these five controls.
+
+### Bounded file directive checks
+
+Two private 68020 variants tried to reduce that cost. The first read
+a full big-endian word only after checking the row or selector span,
+and cleared the staged result only on a successful match. The second
+also narrowed the register save lists and stopped the duplicate check
+at the current row pointer. The three-target executables became 44
+and 60 bytes smaller, respectively.
+
+Each of the three executables for the direct test matched 1,600 cases
+against the live Rust packed-file VM and independent identity checks.
+The 96,000-byte results include all four program and source parity
+combinations, capacity and step limits, 255-row programs, duplicate IDs,
+truncation, return status, record bytes and canaries. The selector and
+executor tests compared N, Z, V and C at return.
+
+The same serial 68020 guest then ran six interleaved release rounds.
+All 36 outputs matched Rust. These are medians with full ranges for the
+internal finished clock in seconds.
+
+| Build | Converted | Motorola |
+|---|---:|---:|
+| `b670d689` | 14.59 (14.42–15.14) | 24.57 (24.46–26.02) |
+| Bounded reads and later clear | 14.62 (14.44–14.88) | 24.80 (24.50–25.10) |
+| Also narrower saves | 14.57 (14.44–14.78) | 24.67 (24.54–25.04) |
+
+The median paired preparation time rose 0.03 s on both games with
+narrower saves. The median paired finished time fell by 0.02 s on
+converted input and rose by 0.06 s on Motorola. Neither variant
+showed a consistent improvement. Both stayed out of production code
+and the hardware schedule.

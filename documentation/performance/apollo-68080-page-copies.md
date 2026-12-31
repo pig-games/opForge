@@ -398,3 +398,55 @@ It rejected a bit change, truncation, an extra byte, wrong cache counts,
 a repeated cache record, an incomplete log, a short timestamp, a
 nonzero exit code and a stale warm log used for the cold phase. These
 are checks of the kit and its 68020 host only.
+
+## Self-build copy traffic
+
+A second 74 MiB FS-UAE pass counted complete 32-byte groups in three
+loops. The fixed input is the 414-file comparison above. The current
+input is the 428-file tree at `e54b26e3`, targeting the Apollo host.
+The executing host in both cases was an instrumented **68020** binary.
+Disabling the counters reproduced the 1,477,264-byte generic release.
+Both phases matched the full Rust outputs. Cache counts were exact.
+
+| Workload | Append and artifact bytes in groups | Other page read bytes in groups | Peak owned bytes |
+|---|---:|---:|---:|
+| Fixed cold | 41,906,848 | 191,244,320 | 44,372,536 |
+| Fixed warm | 152,096 | 4,081,760 | 4,663,512 |
+| Current cold | 45,801,536 | 195,649,248 | 45,213,272 |
+| Current warm | 3,496,832 | 4,161,600 | 6,864,248 |
+
+The four captures reported zero live owned bytes after cleanup and
+zero allocation failures. The two game commands each moved about
+298 MB through the changed loops. The fixed cold command moved only
+42 MB there and over four times as much through `paged_store.copy`.
+These are logical byte counts. They do not measure physical RAM or
+disk bandwidth on the A6000.
+
+### Follow-up trials outside the release
+
+The current cold build made 8,506,406 calls to the pager's `locate`.
+Only 931,658 entered binary search. Of 8,136,156 pins, none needed
+to clip a partially retired row or reload an absent page on this
+guest. A scratch variant saves D5–D7 on search and clipping, and A4
+on clipping and reload. The public calls preserve the same registers.
+The counted path frequencies imply 246,883,200 fewer bytes of register
+saves and restores during that cold build. This estimate excludes
+instruction fetch, cache effects and other stack accesses.
+
+A second change uses the same postincrement A3-to-A1 copy group in
+`paged_store.copy` after the range check. The matched scalar version
+uses the same register allocation and narrower save lists. The two
+generic builds matched byte for byte. The two Apollo builds differed
+by eight bytes in length. Reconstructing the latter from the former
+accounted for every byte, including 12 branch adjustments and all
+6,722 relocations. The checks on Core 13083 covered this instruction
+form at the original sites. The new call context still needs hardware
+qualification.
+
+In a fresh 68020 guest the original pager, narrower saves and combined
+scalar changes each passed the ownership and allocation-failure probes.
+Each also passed 74,507 copy checks across a sealed and an active row.
+These include all source and destination residues modulo 16, lengths
+0–96, repeated cached reads, a retired interval and exact or crossing
+ends. The probe checked D0, Z, D1–D7, A0–A6, SP, copied bytes,
+destination guards and the absence of leaked leases.

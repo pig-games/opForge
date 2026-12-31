@@ -654,11 +654,43 @@ more allocated after alignment. The largest observed increase in peak
 owned memory was 1,024 bytes. These measurements cover the full change
 from the first BS55 build. They exclude memory the operating system owns.
 
+These runs used a disposable shell boot. Kickstart 47.96 reported
+8,161,520 bytes available before launch, with a 65,536-byte stack.
+Reserving the entire stack again alongside the 608,036 linked bytes
+of the instrumented build and the 5,308,216-byte owned peak gives
+5,981,788 bytes. This leaves 833,956 bytes in the 6.5 MiB process
+budget and 2,179,732 bytes against reported available memory. Those
+figures are estimates. They do not measure fragmentation, loader
+allocations or an installed desktop's additional use.
+
 A separate cold and warm run assembled the corrected source tree. Both
 Hunks matched the 519,664-byte standalone executable, SHA-256
 `35699ec62b8dbab5472777af90042be315b95ebded0b3cf517479b770bb395cd`.
 The corresponding [A6000 disk attempt](apollo-68080-readers.md#what-the-interruptions-establish)
 stopped during the cold phase. It supplies no self-build timing.
+
+Two guest series also checked an exact edit of the same progress
+message on the fixed tree. The table shows the internal release clock
+in seconds. The comparator in each row ran in a separate guest.
+
+| Comparison | First BS55 cold, edit, warm | Candidate cold, edit, warm |
+|---|---:|---:|
+| Lookup and tuple correction `b670d689` | 174.06, 22.08, 10.00 | 171.14, 22.20, 10.00 |
+| Deferred operand masks `d6ea7a49` | 174.38, 22.58, 10.26 | 172.52, 22.16, 10.16 |
+
+The fixed cold Hunk matched the Rust image. Each edit and warm
+command reproduced the same edited Hunk across the four runs.
+The deferred-mask release also assembled its own source in 172.28 s
+cold and 9.96 s warm. Both 519,744-byte outputs matched the Rust
+Hunk, SHA-256 `2e9f9641aeb7e2b9ec0329290e229eef6bd8436137625e9d00f01ace5aaeb44d`.
+Single guest observations cannot establish a cold-build speedup.
+
+During the second series three other guests stopped making progress.
+The first BS55 release stopped after 161 assembled modules, its
+instrumented build while processing the symbol scopes, and the
+instrumented candidate after entering linking. None returned a guest
+completion marker. The successful cases ran separately. Each stall
+remains unclassified and excluded.
 
 ### Three-target self-build on the A6000
 

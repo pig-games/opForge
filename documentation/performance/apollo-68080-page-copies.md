@@ -307,3 +307,94 @@ the same input. Report baseline minus candidate seconds for each order
 separately, then give those two means equal weight. Positive time saved
 favors the candidate. A difference between unpaired medians alone is
 insufficient to justify the extra build steps.
+
+## Disk comparison through epoch 101
+
+There were 57 successful A6000 jobs from epoch 94 through the final
+Motorola comparison in epoch 101. Of those, 25 jobs ran 90 timed
+release commands. Each epoch had a two-file preflight and a new
+`ApolloControl CO` reading of 13083. Game sessions also verified the
+shared input pool and full reference before assembly. Each release
+used the same embedded packages, volume and command options. The
+baseline included the Apollo startup check. The candidate changed
+only the two copy loops and consequent addresses.
+
+Values below are elapsed command seconds. Each cell gives the median
+and, where repeated, the full range. The groups have different sample
+counts because interruptions limited the series.
+
+| Workload | Baseline | VMOVE16 | Samples per build, baseline / VMOVE16 |
+|---|---:|---:|---:|
+| ApolloInvaders converted | 46.33 (45.38–50.58) | 46.36 (44.46–48.46) | 4 / 3 |
+| ApolloInvaders Motorola | 66.09 (64.60–66.54) | 65.02 (63.82–66.40) | 4 / 3 |
+| Fixed cold | 283.68 | 286.60 | 1 / 1 |
+| Fixed warm | 9.78 | 9.78 | 1 / 1 |
+| Small 68020 | 0.54 (0.52–0.54) | 0.53 (0.52–0.56) | 5 / 4 |
+| Small 6502 | 0.48 (0.46–0.50) | 0.48 (0.48–0.48) | 5 / 4 |
+| Instructions | 13.16 (13.02–13.44) | 13.06 (12.90–13.28) | 5 / 4 |
+| Data | 9.62 (9.46–9.66) | 9.66 (9.34–9.70) | 5 / 4 |
+| Macros | 6.40 (6.32–6.48) | 6.39 (6.36–6.42) | 5 / 4 |
+| Symbols | 7.08 (6.94–7.14) | 7.18 (7.08–7.30) | 5 / 4 |
+| Imports | 4.54 (4.48–4.64) | 4.57 (4.54–4.68) | 5 / 4 |
+| Operand forms | 19.44 (19.20–19.58) | 19.39 (19.36–19.50) | 5 / 4 |
+
+All 14 game outputs matched the same 147,704,096-byte Rust Hunk through
+EOF. Each of the 72 control outputs and four fixed self-build outputs
+also matched its full Rust reference. Logs agreed by workload after
+removing elapsed times. The user-visible `Finished` median on converted
+input was 46.12 s for baseline and 46.24 s with VMOVE16. The earlier
+[65.62 s regression](apollo-68080-package-growth.md#what-the-game-comparison-can-tell-us)
+preceded the shared lookup and operand changes. The guarded generic
+release already recorded 46.06 s on Core 13062 before this experiment.
+
+| Input | Epoch | First | Baseline job | VMOVE16 job | Total saved, s | Preparation saved, s | Link saved, s |
+|---|---:|---|---|---|---:|---:|---:|
+| Converted | 99 | Baseline | `0000006300000054` | `0000006300000081` | −0.98 | −0.78 | 0.00 |
+| Converted | 100 | VMOVE16 | `00000064000000e4` | `00000064000000b6` | +2.12 | +1.54 | +0.60 |
+| Motorola | 100 | VMOVE16 | `0000006400000083` | `0000006400000054` | +2.08 | +0.90 | +1.34 |
+| Motorola | 101 | Baseline | `0000006500000054` | `0000006500000084` | +0.14 | −1.08 | +1.30 |
+
+Equal weight per order gives +0.57 s on converted and +1.11 s on
+Motorola. These estimates depend on one pair per order. Changing
+order moved the observed difference by 3.10 s and 1.94 s respectively.
+Motorola linking improved in both pairs, but preparation also moved
+by around a second. Treat this as a reason to repeat the comparison.
+The isolated loop gains alone do not establish an end-to-end win.
+
+### Unacknowledged self-build
+
+The final verified comparison was `0000006500000099`. A status read at
+18:35:01 UTC returned that exact successful receipt, still in epoch
+101. At 18:35:17 UTC the host recorded the intent for a cold and warm
+self-build of the 428-file tree at `e54b26e3`. The build request and
+three subsequent information requests timed out. No job ID, return
+code, output or timing was received. The server acknowledges a fixture
+only after starting the worker. Acceptance, execution and any change
+of epoch are unknown. This incident cannot be assigned to opForge,
+the storage path or the instruction under test.
+
+The original 2,344,100-byte transfer contained the three embedded
+packages twice. A smaller offline fixture references each package's
+exact bytes inside the bootstrap during unpacking. The C unpacker
+reconstructed every byte of the same 430 files, including the timer
+and bootstrap, from both payloads. The replacement is 1,935,796
+bytes. It has not been submitted. An earlier 2,342,148-byte transfer
+succeeded on Core 13062, so no size threshold has been established.
+
+### Other checks
+
+The full workspace Rust gate passed with 4,369 tests passed and
+993 ignored. The audit reported one allowed warning for `registry`,
+RUSTSEC-2025-0026. The native porting gate and 159 workflow tests passed.
+A further five serial 68020 guest tests passed, including Exec library
+assembly, loading the library from disk, Hunk debug records and linking.
+
+A separate disk kit uses the measured images, the 428-file input set
+and the same two 50 Hz stamps as the hardware runner. Its 68020 host
+assembled the Apollo image twice on a fresh 74 MiB guest. Both Hunks
+matched the 1,477,308-byte Rust reference exactly, first with 241 modules
+rebuilt and then 241 reused. The checker accepted both full captures.
+It rejected a bit change, truncation, an extra byte, wrong cache counts,
+a repeated cache record, an incomplete log, a short timestamp, a
+nonzero exit code and a stale warm log used for the cold phase. These
+are checks of the kit and its 68020 host only.

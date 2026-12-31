@@ -199,3 +199,52 @@ the normalized logs matched. The first cold command took 286.60 s versus
 283.68 s at baseline. Warm took 9.78 s in both. The sum of the 240
 per-module cold times rose from 226.80 to 229.32 s. The difference on any
 one module was at most 0.20 s. This single pair cannot establish a cause.
+
+## Separating source selection from instruction execution
+
+The [native admission check](../../native/motorola68000/amigaos/assembler/modules/admission.asm)
+accepts exact package CPU resets for private objects. A switch to a
+different package can instead require shared replay. A second issue
+appeared with independent provider modules. After switching back, the
+generic provider could still have a valid cached object, while the
+full-profile test requires a fresh build of every switched module.
+
+A private diagnostic used one module name, explicit conditional imports
+of the appropriate segment under a common alias and no package change
+inside a consumer. The live Rust opForge assembled each 68080 group as
+an eight-byte flat binary from its original instructions. A script
+rendered those bytes as two longwords per segment. The three Rust builds
+from 427 inputs reproduced the generic and localized Apollo Hunks exactly,
+including the Apollo selection when the define has value zero.
+
+In the 74 MiB 68020 guest, a single directory and cache passed the existing
+[eight-phase self-host test](../../crates/opforge-asm/src/tests/native_68080_selfhost.rs).
+Each of the generic, Apollo, defined-zero and back-to-generic profiles
+rebuilt all 241 modules and reused all 241 on its immediate repeat.
+The generic bootstrap did all the work. This diagnostic establishes that
+the linked result can survive profile switching with a stable provider.
+It does not qualify the direct source at `b8c0e3d0` or execute Apollo code
+on the emulator.
+
+Two fresh 68020 game builds and the Hunk stream test also passed in
+FS-UAE, as did the incremental selector test and the Apollo startup
+rejection on a 68020. Separate memory telemetry builds reached 34,176,072
+owned bytes for converted and 34,584,248 for Motorola in the guest.
+Both returned to zero with no allocation failures. Disabling debug
+contracts restored the exact release bytes for each tested host.
+
+## Comparing the order of game commands
+
+The second build in a session can take longer. In epoch 99 the baseline
+ran first on converted input and took 45.38 s against 46.36 s. In epoch
+100 the candidate ran first on Motorola input and took 63.82 s against
+65.90 s. Even preparation moved by 0.78 s and 0.90 s respectively.
+Both versions produced the same Hunk through EOF and the same normalized
+log on each input.
+
+Keep every verified release observation in the descriptive statistics.
+For the paired comparison use only sessions that ran both images on
+the same input. Report baseline minus candidate seconds for each order
+separately, then give those two means equal weight. Positive time saved
+favors the candidate. A difference between unpaired medians alone is
+insufficient to justify the extra build steps.

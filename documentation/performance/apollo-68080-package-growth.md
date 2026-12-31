@@ -327,6 +327,38 @@ Against the first BS55 build with identical input, the corrected build
 saved 27.02 s converted and 26.92 s Motorola. Single pairs cannot establish
 a speed difference between the corrected build and the indexed build.
 
+### Matched disk repetitions
+
+The first two completed rounds used the same updated sources and
+swapped build order. The table gives both finished times and their
+median. It keeps the unindexed package, the owner lookup by itself
+and the corrected release separate. The additional unindexed runs
+do not have counterparts in these two rounds.
+
+| Input | Build | Round one, s | Round two, s | Median, s |
+|---|---|---:|---:|---:|
+| Converted | `26d02458` | 75.72 | 70.64 | 73.18 |
+| Converted | `311376a3` | 49.72 | 48.16 | 48.94 |
+| Converted | `b670d689` | 48.70 | 47.00 | 47.85 |
+| Motorola | `26d02458` | 98.76 | 94.92 | 96.84 |
+| Motorola | `311376a3` | 69.80 | 68.52 | 69.16 |
+| Motorola | `b670d689` | 71.84 | 65.34 | 68.59 |
+
+All twelve outputs matched through EOF. Against the unindexed build,
+the corrected release saved a median 25.60 s in converted preparation
+and 27.48 s in Motorola preparation. The link-time differences were
+0.12 s and 1.04 s. Run variation is large compared with the difference
+between the two indexed builds.
+
+After each crash, recheck the core and all disk inputs. Beginning in
+epoch 82 a single pass compared 324 assets directly against their
+known offsets in the saved reference. It hashed each asset separately,
+as well as the other six assets, the source files, remaining reference
+ranges and ownership records. Together the checked reference ranges
+cover all 147,704,096 bytes. Subsequent comparisons read each new
+output and the reference through EOF. All verification runs outside
+the assembler timing.
+
 ### Excluded game output
 
 Job `0000004c0000024a` with the scalar syntax trial exited successfully
@@ -392,7 +424,34 @@ A separate native regression forces publication with two competing
 rows, including a failed late projection and multiple arguments in one
 row. It checks all mask bytes, the original tokens and both buffer
 limits. The direct cases matter because the games alone never require
-the partial mask.
+the partial mask. A separate generated test checked 222 combinations
+of whole operands, partial calls, competing rows and failed trials
+against an independent byte-by-byte result.
+
+Release `d6ea7a49db0bcaa6b7e9f1268eb39f9311e25369` records complete
+operands by ordinal. Accepted rows merge these bits even if another
+row later supplies the call. Partial arguments still mark bytes in the
+trial mask. Replaying only the accepted whole spans at publication
+uses the original split offsets and lengths. It adds two bytes of
+local workspace and a nested call on the partial path. The tested
+three-target executable grew from 1,476,900 to 1,476,980 bytes.
+The twenty external files and seventeen embedded packages were
+unchanged in both build profiles.
+
+Six interleaved release rounds used a 68020 guest. The experimental
+binary matched the committed build byte for byte. All 36 game outputs
+across the two builds and a third exploratory combination matched
+the live Rust reference. Times are internal finished times in seconds.
+The paired column uses the median of within-round differences.
+
+| Input | Prior median and range | Deferred median and range | Paired saving | Faster pairs |
+|---|---:|---:|---:|---:|
+| Converted | 14.82 (14.78–15.08) | 14.47 (14.30–14.64) | 0.49 | 6 of 6 |
+| Motorola | 25.18 (24.82–25.26) | 24.88 (24.58–25.20) | 0.31 | 4 of 6 |
+
+Paired preparation savings were 0.31 and 0.32 s respectively. The
+Motorola ranges overlap. These guest measurements select a candidate
+for hardware comparison. They cannot establish an Apollo speedup.
 
 A different experiment used the shared wide copy for trial records.
 Two consecutive converted-game attempts in a series combining it with
@@ -680,3 +739,12 @@ build and 1.90 s in each older run. Mixed operands spent 4.90 s versus
 3.94 and 3.96 s. Both preparation and linking merit investigation. The
 older release differs in decoder, package representation and host code,
 so the difference cannot be assigned to any one change.
+
+A diagnostic build counted the paths the controls exercise. The five
+instruction, data, macro, local-name and mixed-operand controls made
+zero operand-binding trials. Each visited 10,527 rows during index
+construction. The file directive recognizer ran between 4,101 and
+18,435 times per control without a match. On the games it ran 15,316
+and 19,560 times respectively, with 334 matches each. A cheaper
+recognizer is a separate hypothesis. The deferred-mask change cannot
+remove the work observed in these five controls.

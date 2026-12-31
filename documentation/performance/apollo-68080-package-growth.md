@@ -701,6 +701,35 @@ relative to the corrected release. The normalized objects, interface
 records and 1,400 dependency edges matched for all four fixed-tree
 cases. The separate candidate source tree has 1,402 dependency edges.
 
+### Physical source collection
+
+A diagnostic run found zero measured input bytes. The counter setup
+in the old driver had no counterpart in the selected source reader.
+With `OPFORGE_COMPARE_MEMORY=1 OPFORGE_INPUT_DETAIL=1`, the existing
+guest tests reported zero instead of 16,465 bytes across a refill and
+include, and zero instead of 4,104 bytes through the first rejected byte.
+Restoring the [input clock](../architecture/native-instrumentation-framework.md)
+around physical collection fixed both cases. Both also passed with
+instrumentation disabled.
+
+Using the same 423 source files and two external support files as
+`b670d689`, the separate instrumented bootstrap produced the original
+519,664-byte Rust Hunk on cold and warm runs in an 8 MiB 68020 guest.
+All 240 modules rebuilt and then all 240 were reused. The ordinary,
+Apollo-selected and standard memory bootstraps remained byte-identical
+to their respective controls. The additional clock affected only the
+detailed diagnostic build.
+
+| Phase | Collection calls | Bytes consumed | DOS reads | Clock, s |
+|---|---:|---:|---:|---:|
+| Cold | 189,215 | 4,591,865 | 2,124 | 1.259 |
+| Warm | 767 | 14,540 | 7 | 0.003 |
+
+The cold clock includes probe overhead. The 61.765 s category for
+source I/O and other work covers much more than collecting physical
+lines. These measurements give little reason to rewrite that byte
+loop. They exclude discovery and do not measure A6000 disk speed.
+
 ### Three-target self-build on the A6000
 
 The game-test executable has the 68020, 68080 and 6502 packages embedded.

@@ -6,6 +6,7 @@
 .use amigaos.dos.interface as dos
 .use opforge.packages.candidate_ranges as ranges
 .use opforge.packages.format as pkg
+.use opforge.tests.assembler.operand_policy as policy
 .priv
 .pub
 .section entry, kind=code
@@ -309,8 +310,7 @@ cases	.block
 	jsr ranges.registerSpan
 	tst.l d0
 	bne.w bad
-	moveq #0, d0
-	rts
+	jmp policy.run
 bad
 	moveq #1, d0
 	rts

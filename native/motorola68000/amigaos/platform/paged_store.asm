@@ -5,7 +5,13 @@
 ; Logical Used includes tombstones; resident capacity excludes fully retired rows.
 ; @opforge-owner: opforge.platform.paged_store
 	.module opforge.platform.paged_store
+.ifdef OPFORGE_NATIVE_68080
+	.cpu 68080
+	.use opforge.platform.copy_span_68080 as bulk
+.else
 	.cpu 68020
+	.use opforge.platform.copy_span as bulk
+.endif
 	.include "../debug/capture_telemetry.i"
 	.include "../debug/hotspot_telemetry.i"
 	.use opforge.platform.memory as memory
@@ -292,9 +298,7 @@ copyRecord
 	lsr.l #5, d2
 	beq.w remainder
 groups
-	.for 8
-	move.l (a5)+, (a1)+
-	.endfor
+	.bulk.group a5, a1
 	subq.l #1, d2
 	bne.w groups
 remainder

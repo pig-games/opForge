@@ -2,7 +2,13 @@
 ; @opforge-owner: opforge.assembler.output.artifacts
 ; @opforge-evidence: level=D; role=permanent-contract; authority=focused-contract; lifecycle=permanent
 	.module opforge.assembler.output.artifacts
+.ifdef OPFORGE_NATIVE_68080
+	.cpu 68080
+	.use opforge.platform.copy_span_68080 as bulk
+.else
 	.cpu 68020
+	.use opforge.platform.copy_span as bulk
+.endif
 	.use opforge.assembler.api as api
 	.use opforge.assembler.layout.assembly as assembly
 	.use opforge.assembler.layout.sections as sections

@@ -538,6 +538,8 @@ TARGETS = {
         'native/motorola68000/amigaos/assembler/output/artifacts.asm',
         'configure',
         (
+            'opforge.platform.copy_span_68080',
+            'opforge.platform.copy_span',
             'opforge.assembler.layout.assembly',
             'opforge.assembler.layout.sections',
             'opforge.assembler.output.hunk_image',
@@ -791,7 +793,7 @@ SNAPSHOTS = {'opforge.assembler.symbols.preparation_values': ('17b654f8d87e9685a
  'opforge.cli.entry': ('f5c168a8d05811676688f009bb7bd9f0b1a0ce7bacd23c30679c47351880be8c', 3, 8, ('code', 'data', 'bss'), 21),
  'opforge.assembler.symbols.lexical_store': ('0b4d61fef03fe18c12bb439d4f5a9d20a07bc5792ff7a114d8c72539c67b7e70', 31, 4, ('front_code', 'code'), 28),
  'opforge.assembler.symbols.name_paths': ('053b7b0bed565b62d5a315bc0df3dabc6603f0d471f469c1d45b0711bf1ae3cc', 23, 3, ('front_code', 'code'), 18),
- 'opforge.assembler.output.artifacts': ('d5b2bd779cdd8da3d4815acbd02ce2dd95731361b1f4aefe61ffac2d71b3d2c8', 51, 29, ('code',), 73),
+ 'opforge.assembler.output.artifacts': ('b9a1d5ff356194e1535e69245768d18e22bc9c4f145dcff58eaf3761efe3e844', 51, 31, ('code',), 73),
  'opforge.assembler.modules.interfaces': ('ba69183e0a9d62a980cc0389515abe95c15eba1fc3d12bea35ae02fe3c5829b0', 25, 13, ('code',), 17),
  'opforge.assembler.modules.incremental': ('f3f6889f7fc92d05d530a1e8bd65327139d2fd3b8b0521099dd3c38792436f2f', 82, 21, ('code', 'data'), 40),
  'opforge.assembler.source.paths': ('ca44c9d3b57cb5cb555138203a17b569b13a27ea39b070d951588d931790b195',

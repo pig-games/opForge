@@ -354,18 +354,8 @@ fn private_cases() -> Vec<PrivateCase> {
             ],
             accepted_modules: 0,
         },
-        PrivateCase {
-            name: "private-active-include-reference-fallback-once",
-            files: vec![
-                ("entry.asm", format!(".module main\n.cpu 68020\n.use provider\n.section code,kind=code\n.long provider.entry\n.endsection\n.section data,kind=data\n.byte $55\n.endsection\n{outputs}")),
-                ("library/provider.asm", ".module provider\n.cpu 68020\n.priv\nLOAD .macro file\n.include .file\n.endmacro\n.pub\n.section code,kind=code\nentry .block\n.LOAD \"parts/payload.inc\"\n.byte $6b\n.bend\n.endsection\n.endmodule\n".into()),
-                ("library/parts/payload.inc", ".byte $7a\n".into()),
-                // Invocation-relative resolution must not use the root copy.
-                ("parts/payload.inc", ".byte $99\n".into()),
-            ],
-            accepted_modules: 0,
-        },
     ];
+    cases.extend(prepared_pages::active_includes());
     cases.extend(template_dependencies::cases());
     cases.extend(publication_cases::cases());
     cases.extend(cancellation::cases());
@@ -605,10 +595,12 @@ fn private_oracle(case: &PrivateCase) -> (Vec<u8>, Vec<u8>) {
         "private-placement-reference-fallback" => {
             assert!(binary.windows(2).any(|bytes| bytes == [0xa5, 0x5a]));
         }
-        "private-active-include-reference-fallback-once" => {
-            assert_eq!(binary.iter().filter(|byte| **byte == 0x7a).count(), 1);
-            assert_eq!(binary.iter().filter(|byte| **byte == 0x6b).count(), 1);
-            assert!(!binary.contains(&0x99));
+        prepared_pages::FALLBACK | prepared_pages::PUBLISHED => {
+            assert_eq!(
+                binary,
+                [0x7a, 0x6b, 0, 0, 0, 0, 0x55],
+                "expected the provider include once, never the root copy"
+            );
         }
         "private-warning-reference-fallback-once" => {
             assert!(binary.windows(2).any(|bytes| bytes == [0, 0x6b]));

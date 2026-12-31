@@ -1,8 +1,11 @@
 //! Interleaved prepared pages and privately published include blocks.
-use super::{initialized_blocks, PrivateCase};
+use super::{initialized_blocks, PrivateCase, PRIVATE_OUTPUTS};
 
 pub(super) const EVICTION: &str = "private-prepared-page-read-append-eviction";
 pub(super) const INCLUDES: &str = "private-prepared-page-include-publication";
+
+pub(super) const FALLBACK: &str = "private-active-include-reference-fallback-once";
+pub(super) const PUBLISHED: &str = "private-active-include-publication-once";
 
 enum Fillers {
     Replay,
@@ -79,6 +82,25 @@ fn case(fillers: Fillers) -> PrivateCase {
     }
 }
 
+// Only the provider's CPU reset changes. The active include must use the
+// invocation directory exactly once during either private or ordinary replay.
+pub(super) fn active_includes() -> [PrivateCase; 2] {
+    let outputs = PRIVATE_OUTPUTS;
+    [(FALLBACK, "", 0), (PUBLISHED, ".cpu 68020\n", 1)].map(|(name, reset, accepted_modules)| {
+        PrivateCase {
+            name,
+            files: vec![
+                ("entry.asm", format!(".module main\n.cpu 68020\n.use provider\n.section code,kind=code\n.long provider.entry\n.endsection\n.section data,kind=data\n.byte $55\n.endsection\n{outputs}")),
+                ("library/provider.asm", format!(".module provider\n{reset}.priv\nLOAD .macro file\n.include .file\n.endmacro\n.pub\n.section code,kind=code\nentry .block\n.LOAD \"parts/payload.inc\"\n.byte $6b\n.bend\n.endsection\n.endmodule\n")),
+                ("library/parts/payload.inc", ".byte $7a\n".into()),
+                // Invocation-relative resolution must not use the root copy.
+                ("parts/payload.inc", ".byte $99\n".into()),
+            ],
+            accepted_modules,
+        }
+    })
+}
+
 pub(super) fn check_binary(binary: &[u8]) {
     let mut expected = Vec::new();
     for index in 0u32..5 {
@@ -93,18 +115,23 @@ pub(super) fn check_binary(binary: &[u8]) {
     assert!(binary.len() > 4 * 32768);
 }
 
-// The five private suppliers always contribute one long each. Only the
-// fully published graph can also have five privately owned filler pages.
 pub(super) fn check_objects<'a>(name: &str, images: impl Iterator<Item = &'a [u8]>) {
-    if !matches!(name, EVICTION | INCLUDES) {
-        return;
-    }
     let mut missing = std::collections::BTreeSet::new();
-    for i in 0u32..5 {
-        missing.insert(i.to_be_bytes().to_vec());
-        if name == INCLUDES {
-            missing.insert(vec![0x40 + i as u8; 32768]);
+    match name {
+        PUBLISHED => {
+            missing.insert(vec![0x7a, 0x6b]);
         }
+        EVICTION | INCLUDES => {
+            // The five suppliers always contribute one long each. Only
+            // the fully private graph also publishes the five filler pages.
+            for i in 0u32..5 {
+                missing.insert(i.to_be_bytes().to_vec());
+                if name == INCLUDES {
+                    missing.insert(vec![0x40 + i as u8; 32768]);
+                }
+            }
+        }
+        _ => return,
     }
     for image in images {
         let blocks = initialized_blocks(image);

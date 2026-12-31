@@ -5,11 +5,10 @@
 ; Logical Used includes tombstones; resident capacity excludes fully retired rows.
 ; @opforge-owner: opforge.platform.paged_store
 	.module opforge.platform.paged_store
+	.cpu 68020
 .ifdef OPFORGE_NATIVE_68080
-	.cpu 68080
 	.use opforge.platform.copy_span_68080 as bulk
 .else
-	.cpu 68020
 	.use opforge.platform.copy_span as bulk
 .endif
 	.include "../debug/capture_telemetry.i"

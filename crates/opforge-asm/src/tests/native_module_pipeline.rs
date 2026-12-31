@@ -980,10 +980,9 @@ fn private_pipeline_native_cases(progress: bool, disk: bool, mut cases: Vec<Priv
                         );
                     }
                     if !reference {
-                        prepared_pages::check_objects(
-                            case.name,
-                            objects.iter().map(|(_, image)| image.as_slice()),
-                        );
+                        let images = objects.iter().map(|(_, image)| image.as_slice());
+                        prepared_pages::check_objects(case.name, images.clone());
+                        cancellation::check_objects(case.name, images);
                     }
                     if let Some((semantic, payload)) = publication_cases::object_counts(case.name)
                         .or_else(|| real_sources::object_counts(case.name))

@@ -215,6 +215,24 @@ the pinned decoder and BS55 walked 18,378 rows 8,412 times (154,595,736
 rows). The number of role projection trials rose from 4,977 to 125,497.
 These counts isolate the work independently of the disk.
 
+A separate six-round comparison used the common source in the
+68020 guest. Both versions ran three times first and three times
+second. The 24 completed outputs matched the live Rust reference.
+One earlier session of the historical build timed out on the converted
+input. Both results of that session were excluded and the entire pair
+was repeated. The table gives finished medians and ranges in seconds.
+
+| Input | Historical `4426f54` | Corrected `b670d689` | Paired preparation increase |
+|---|---:|---:|---:|
+| Converted | 11.97 (11.90–12.18) | 14.47 (14.24–14.50) | 1.96 |
+| Motorola | 22.50 (22.14–22.66) | 24.54 (24.30–24.64) | 1.55 |
+
+The historical build led in every pair. The median within-round
+finished differences were 2.46 and 1.97 s. This comparison controls
+the source and assets in the guest. The current disk runs on the
+A6000 used the updated source, with separate historical inputs for
+the old binary.
+
 ### Looking up the matching rows
 
 Checkpoint `311376a301961aeee1310cf8e9e615c85e9b80cc` shares the
@@ -453,6 +471,20 @@ Paired preparation savings were 0.31 and 0.32 s respectively. The
 Motorola ranges overlap. These guest measurements select a candidate
 for hardware comparison. They cannot establish an Apollo speedup.
 
+A second independent six-round series used the unindexed BS55 build
+as the third arm. All 36 outputs matched Rust. Median finished times
+and ranges in seconds were as follows.
+
+| Input | `26d02458` | `b670d689` | `d6ea7a49` |
+|---|---:|---:|---:|
+| Converted | 29.67 (29.48–31.12) | 14.52 (14.50–14.88) | 14.34 (14.26–14.58) |
+| Motorola | 40.29 (40.14–41.62) | 24.80 (24.72–25.06) | 24.53 (24.36–24.70) |
+
+The corrected release saved 15.13 and 15.53 s within rounds against
+the unindexed one. Deferring the masks saved a further median 0.20 and
+0.33 s. It led in five of six converted pairs and all six Motorola pairs. Only the earlier lookup
+comparison has complete game outputs on the A6000.
+
 A different experiment used the shared wide copy for trial records.
 Two consecutive converted-game attempts in a series combining it with
 deferred masks exceeded the 300 s guest timeout after linking began.
@@ -460,6 +492,25 @@ The second left a 9,281,685-byte prefix matching Rust, five 16 KiB
 chunks into one binary asset. Neither attempt produced a completion
 marker. Keep the experiment out of release code and hardware trials.
 The last logged phase alone cannot identify the cause.
+
+### Two further binding trials
+
+Remembering two scalar spans instead of one avoided 783 more expression
+compilations out of 22,952 on converted input and 1,085 out of 24,613
+on Motorola input. Other instrumented call counts agreed. The change
+added 48 executable bytes and twelve bytes per invocation. Both outputs
+matched Rust. The small reduction in total work did not justify a
+second entry.
+
+A private trial restored the row copy only after a token write, even on
+failure, and merged only modified tokens. The number of restores fell
+from 134,078 to 20,020 on converted input and 69,195 to 18,726 on
+Motorola input. It still evaluated the same 166,023 and 103,374
+projections. The release executable grew by 40 bytes. In six interleaved
+guest rounds the median paired savings against `b670d689` were 0.09
+and 0.02 s, with ranges of 0.02 to 0.26 and −0.12 to 0.20 s.
+All 36 outputs including a combination with deferred masks matched
+Rust. Tracking every write was too costly to maintain for that gain.
 
 ## All targets
 
@@ -700,6 +751,25 @@ bytes. Its 80 additional bytes were the only change in this accounting
 relative to the corrected release. The normalized objects, interface
 records and 1,400 dependency edges matched for all four fixed-tree
 cases. The separate candidate source tree has 1,402 dependency edges.
+
+### Alternating the host build switch
+
+Two fresh 74 MiB 68020 guest sessions exercised the complete eight-phase
+cache test, one each for `b670d689` and `d6ea7a49`. The ordinary bootstrap
+built with `OPFORGE_NATIVE_68080` absent, defined, defined as zero and
+absent again.
+Each change rebuilt all 240 modules. Each immediate repeat reused all
+240. Both spellings of the define produced identical Apollo images and
+distinct cache identities. All 16 phase images matched the live Rust
+builder. The guest executed only the ordinary bootstrap.
+
+Four attempts at the same sequence with 8 MiB stalled without a final
+marker. The first pair completed four and two phases, respectively.
+The next two attempts stopped during the first cold build, one after
+the same 130,943-byte capture as an earlier memory baseline. The
+individual completed phases agreed with Rust. None of the four
+attempts provides a complete cache proof at 8 MiB. The cold, edited and
+warm checks above used separate successful sessions.
 
 ### Physical source collection
 

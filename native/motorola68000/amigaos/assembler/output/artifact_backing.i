@@ -243,7 +243,7 @@ copySpan	.block
 	lsr.l #5, d4
 	beq.w remainder
 groups
-	.bulk.group a3, a1
+	.copyGroup
 	subq.l #1, d4
 	bne.w groups
 remainder

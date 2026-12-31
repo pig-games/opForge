@@ -90,3 +90,63 @@ Test the two existing 32-byte loops first. Keep both scalar tails, page
 ownership, leases, output order and the Hunk format fixed. Reject a change
 if real commands fail to improve beyond variation, even when the isolated
 copy runs faster.
+
+## A6000 instruction and loop checks
+
+AmigaCtl changed epochs after the controls and before the next submission.
+Treat this as a crash between workloads. The last terminal job matched.
+The new two-file preflight, `ApolloControl CO` job `0000005f00000019` and
+disk check `0000005f00000026` confirmed the same core and complete inputs.
+
+On that session, job `0000005f0000006e` ran the baseline on the fixed
+414-file self-build input. Both outputs matched all 514,204 bytes of the
+fresh Rust Hunk, including 6,668 relocations. Its SHA-256 was
+`ebc13e3020429c807103184036a39c22d59001d765f3d5e91bbd2c8105e07417`.
+
+| Command | Reused | Rebuilt | Prepare | Link | Finished | Command seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `--no-env --rebuild src` | 0 | 240 | 0.52 | 1.52 | 283.54 | 283.68 |
+| `--no-env src` | 240 | 0 | 0.50 | 1.26 | 9.62 | 9.78 |
+
+Job `0000005f00000051` tested postincrement memory-to-memory
+`VMOVE16 (a3)+,(a1)+` (`0EDB 5419`) and `VMOVE16 (a5)+,(a1)+`
+(`0EDD 5419`). Independent host expectations matched all 1,024 records.
+Each form covered all 256 pairs of source and destination alignments
+twice. The probe checked the buffers and guards, both 16-byte advances
+and all 32 initial CCR values across the matrix. Each observed CCR
+was unchanged. The production loop overwrites flags with `subq.l`
+before its branch. These observations apply to these forms on this core.
+
+Job `0000005f0000005e` measured 16 interleaved pairs per loop with a
+709,379 Hz E-clock. Each sample copied 2 MiB in disjoint spans, with
+full buffer verification outside the timer. The scalar loop uses eight
+`move.l` instructions per group and Apollo uses two `VMOVE16` instructions.
+Every pair favored Apollo. Times in milliseconds include the loop control.
+
+| Span | Scalar median (range) | Apollo median (range) |
+| --- | ---: | ---: |
+| Append, 4 KiB | 13.209 (12.837–13.746) | 7.425 (7.047–7.763) |
+| Replay, 32 KiB | 13.067 (12.853–20.360) | 7.394 (6.827–7.697) |
+
+## Link and self-host checks
+
+The first experiment at `2872a493ae5d96a5fcf9cc2a4526c98f460a2505`
+selected the CPU for whole consumers. The 68020 bootstrap built the
+generic image twice, then deferred providers on the Apollo switch and
+failed at `block_index.asm`. The selection also changed the extension
+word of an unrelated multiply in artifact listing. That image was
+excluded from board tests.
+
+At `b8c0e3d0938b125151ff38fda4d09f494d0e2e54` the selected provider
+wraps just the two moves in a local CPU change. The generic standalone
+and library trees reproduced every baseline byte. Only the Apollo CLI
+in the standalone build and the Apollo library in the default build
+changed. The CLI has 484,004 code bytes plus its 20-byte entry and
+totals 1,477,308 bytes, SHA-256
+`a0e0d9b05edf46815b956c8c3d82e406e10ff7b4785d54a8500ffaffe255bedc`.
+The library shrank from 507,960 to 507,944 bytes. Neither change adds
+storage or a runtime test. With both groups replaced, an independent
+reconstruction of the CLI accounted for every byte. All 6,722 relocation
+sites and targets mapped to their expected positions, 31 relative
+branches kept their destinations and one table displacement continued
+to select `writeHunk`. The two shorter groups explain the 16-byte saving.

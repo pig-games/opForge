@@ -575,3 +575,50 @@ Both 514,204-byte Hunks matched the fixed Rust reference, SHA-256
 `ebc13e3020429c807103184036a39c22d59001d765f3d5e91bbd2c8105e07417`.
 The two source trees produce different executables. Compare revisions
 on the same fixed input.
+
+After the [idle interruption](apollo-68080-readers.md#what-the-interruptions-establish),
+we confirmed Core 13062 and checked the ownership marker and all 416 files
+of that fixed run. Job `0000005100000037` then used the original
+`4426f54ec95d61e9241086471ec0b7a190b5e297` three-target executable from
+the historical game measurements with identical commands, timer and 414
+source files. Its cold and warm outputs also matched the Rust reference.
+Both build logs matched the corrected release after removing elapsed times.
+
+| Fixed tree on disk | Older build, s | Corrected build, s | Difference, s |
+|---|---:|---:|---:|
+| Cold | 270.84 | 283.28 | +12.44 |
+| Sum of 240 module times | 219.02 | 226.08 | +7.06 |
+| Remainder of cold run | 51.82 | 57.20 | +5.38 |
+| Warm | 9.72 | 9.64 | −0.08 |
+
+The independent timer gave 271.00 and 9.88 s for the older build.
+The largest module increases were 0.40 s each for frontend and templates.
+The remainder includes work outside per-module clocks as well as rounding.
+These are single observations in adjacent epochs. The older build also
+ran slower than its historical 243.74 s median on this machine.
+
+### Fixed controls on disk
+
+In epoch 81 the original executable ran immediately before and after the
+corrected release. Jobs `0000005100000093`, `00000051000000a8` and
+`00000051000000bd` each ran all eight controls. Each command used the
+same options and its own output. The older and live Rust assemblers
+agreed on all 152,088 bytes. All three native sets matched, including
+the normalized progress logs and the deferred import.
+
+| Control | Older first, s | Corrected, s | Older second, s |
+|---|---:|---:|---:|
+| Small 68020 | 0.42 | 0.38 | 0.42 |
+| Small 6502 | 0.36 | 0.34 | 0.36 |
+| 16,384 instructions | 11.30 | 12.80 | 11.44 |
+| Data | 9.02 | 9.58 | 9.06 |
+| Macros | 6.24 | 6.40 | 6.22 |
+| Local names | 6.74 | 7.14 | 6.68 |
+| Imports | 4.42 | 4.54 | 4.40 |
+| Mixed operands | 17.06 | 18.94 | 16.92 |
+
+The register instruction control spent 2.68 s linking in the corrected
+build and 1.90 s in each older run. Mixed operands spent 4.90 s versus
+3.94 and 3.96 s. Both preparation and linking merit investigation. The
+older release differs in decoder, package representation and host code,
+so the difference cannot be assigned to any one change.

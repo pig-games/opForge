@@ -217,6 +217,15 @@ in package order, including every shape and diagnostic row. A different
 shape can still establish that a mnemonic exists. The unindexed entry
 points keep the same results by scanning the checked table.
 
+Whole-operand reference coverage uses one bit per operand in a trial
+and one bit per operand in the successful union. The split step has
+already checked each span. A call projection can consume just one
+argument. Its first partial span initializes the trial byte mask.
+Only a complete row contributes either mask to the union. Publication
+expands the whole spans into the byte mask if a successful row needs
+call coverage. An opaque proof still preserves conservative reference
+handling. Each frame owns both masks and all offsets.
+
 Layout owns a separate index and cursor for one immutable package lease.
 Each of its 128 slots records the
 starting owner, numeric mnemonic, qualifier and operand shape. A hit returns

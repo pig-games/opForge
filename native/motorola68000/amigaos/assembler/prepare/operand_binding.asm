@@ -19,6 +19,9 @@ STATUS_OK = 0
 STATUS_MISMATCH = 1
 STATUS_INVALID = 2
 MAX_OPERANDS = package.OPERAND_LIMIT
+.if MAX_OPERANDS > 8
+.error "whole operand coverage must fit one byte"
+.endif
 TOKEN_HASH = 8
 TOKEN_MINUS = 19
 TOKEN_LIST = 22
@@ -53,6 +56,8 @@ ResultAdditive	.word ?
 FactsOutput	.long ?
 TrialAbsolute	.byte ?
 ResultAbsolute	.byte ?
+TrialWhole	.byte ?
+ResultWhole	.byte ?
 TrialUsed	.res scopes.REFERENCE_MASK_BYTES
 ResultUsed	.res scopes.REFERENCE_MASK_BYTES
 Diagnostic	.long ?  ; template in high word, packed source offset+1 in low word
@@ -197,6 +202,7 @@ policyReady
 factsReady
 	clr.w Work.Proven(a6)
 	clr.w Work.CallProven(a6)
+	clr.b Work.ResultWhole(a6)
 	clr.w Work.ResultAdditive(a6)
 	clr.b Work.ResultAbsolute(a6)
 	lea Work.ResultUsed(a6), a3
@@ -285,11 +291,7 @@ row
 	clr.w Work.TrialCall(a6)
 	clr.w Work.TrialAdditive(a6)
 	clr.b Work.TrialAbsolute(a6)
-	lea Work.TrialUsed(a6), a0
-	moveq #scopes.REFERENCE_MASK_BYTES/4-1, d0
-clearTrial
-	clr.l (a0)+
-	dbra d0, clearTrial
+	clr.b Work.TrialWhole(a6)
 	bsr.w rowProjections
 	cmpi.l #STATUS_INVALID, d0
 	beq.w invalid
@@ -305,8 +307,13 @@ clearTrial
 	move.b Work.TrialAbsolute(a6), d0
 	or.b d0, Work.ResultAbsolute(a6)
 	move.w #1, Work.Proven(a6)
-	move.w Work.TrialCall(a6), d0
-	or.w d0, Work.CallProven(a6)
+	; A complete proof contributes its whole operands even if another
+	; matched row supplies the only call with a partial argument.
+	move.b Work.TrialWhole(a6), d0
+	or.b d0, Work.ResultWhole(a6)
+	tst.w Work.TrialCall(a6)
+	beq.w nextRow
+	move.w #1, Work.CallProven(a6)
 	lea Work.TrialUsed(a6), a0
 	lea Work.ResultUsed(a6), a1
 	moveq #scopes.REFERENCE_MASK_BYTES/4-1, d0
@@ -464,6 +471,7 @@ guards
 	movea.l Work.Record(a6), a0
 	lea Work.Trial(a6), a1
 	bsr.w copyRecord
+	clr.w Work.TrialCall(a6)
 	move.l package.Row.Inputs(a5), d0
 	bsr.w projections
 	bne.w advance
@@ -493,6 +501,7 @@ remember
 	move.w d6, d0
 	move.l d0, Work.Diagnostic(a6)
 consume
+	clr.b Work.ResultWhole(a6)
 	move.w #1, Work.Proven(a6)
 	move.w #1, Work.CallProven(a6)
 	lea Work.ResultUsed(a6), a0
@@ -1053,7 +1062,6 @@ projection	.block
 	bhs.w mismatch
 	cmpi.b #package.PROJECTION_NAME_UNIQUENESS, package.Projection.Kind(a4)
 	beq.w nameUniqueness
-	bsr.w trialSpan
 	cmpi.b #package.PROJECTION_CALL_REGISTER, package.Projection.Kind(a4)
 	beq.w projectedSpan
 	cmpi.b #package.PROJECTION_CALL_WRAPPED_REGISTER, package.Projection.Kind(a4)
@@ -1062,8 +1070,11 @@ projection	.block
 	beq.w projectedSpan
 	cmpi.b #package.PROJECTION_CALL_VALUE, package.Projection.Kind(a4)
 	beq.w projectedSpan
-	bsr.w consumeSpan
+	; Split already checked these entire spans. Delay their byte masks
+	; until publication. Calls below select only part of an operand.
+	bset d0, Work.TrialWhole(a6)
 projectedSpan
+	bsr.w trialSpan
 	moveq #0, d0
 	move.b package.Projection.Kind(a4), d0
 	cmpi.b #package.PROJECTION_REGISTER, d0
@@ -1263,8 +1274,7 @@ callRegister
 	move.w package.Projection.Reserved(a4), d1
 	jsr nested.rawCall
 	bne.w return
-	bsr.w consumeSpan
-	move.w #1, Work.TrialCall(a6)
+	bsr.w consumeCall
 	bra.w plain
 callChoice
 	moveq #0, d1
@@ -1273,8 +1283,7 @@ callChoice
 	bhi.w mismatch
 	jsr nested.rawCall
 	bne.w return
-	bsr.w consumeSpan
-	move.w #1, Work.TrialCall(a6)
+	bsr.w consumeCall
 	bra.w alternative
 registerChoice
 	cmpi.b #$ff, package.RegisterIndexProjection.OtherOperand(a4)
@@ -1301,16 +1310,14 @@ callValue
 	bhi.w mismatch
 	jsr nested.rawCall
 	bne.w return
-	bsr.w consumeSpan
-	move.w #1, Work.TrialCall(a6)
+	bsr.w consumeCall
 	bra.w scalarExact
 callWrapped
 	moveq #0, d1
 	move.w package.Projection.Reserved(a4), d1
 	jsr nested.rawCall
 	bne.w return
-	bsr.w consumeSpan
-	move.w #1, Work.TrialCall(a6)
+	bsr.w consumeCall
 	moveq #package.PROJECTION_WRAPPED_REGISTER, d0
 	bra.w wrapped
 hashScalar
@@ -1776,17 +1783,35 @@ done
 	rts
 	.bend  ; candidateNames
 
-; A0/A1=selected Trial span. Record byte consumption relative to operand tail.
-; All registers preserved. Record framing bounds each span by source.MAX_LINE.
+; A0/A1=call argument. Initialize partial coverage once per trial.
+consumeCall	.block
+	movem.l d0/a2, -(sp)
+	tst.w Work.TrialCall(a6)
+	bne.w mark
+	move.w #1, Work.TrialCall(a6)
+	lea Work.TrialUsed(a6), a2
+	moveq #scopes.REFERENCE_MASK_BYTES/4-1, d0
+clear
+	clr.l (a2)+
+	dbra d0, clear
+mark
+	lea Work.TrialUsed(a6), a2
+	bsr.w consumeSpan
+	movem.l (sp)+, d0/a2
+	rts
+	.bend  ; consumeCall
+
+; A0/A1=selected Trial span, A2=byte coverage mask. All registers preserved.
+; Record framing bounds each span by source.MAX_LINE.
 consumeSpan	.block
-	movem.l d0-d3/a0-a2, -(sp)
-	lea Work.Trial(a6), a2
-	adda.w Work.Tail(a6), a2
+	movem.l d0-d3/a0-a1, -(sp)
 	move.l a0, d0
-	sub.l a2, d0
-	bcs.w conservative
 	move.l a1, d1
-	sub.l a2, d1
+	lea Work.Trial(a6), a0
+	adda.w Work.Tail(a6), a0
+	sub.l a0, d0
+	bcs.w conservative
+	sub.l a0, d1
 	bcs.w conservative
 	cmp.l d1, d0
 	bhi.w conservative
@@ -1797,7 +1822,6 @@ consumeSpan	.block
 	bhi.w conservative
 	cmpi.l #source.MAX_LINE, d1
 	bhi.w conservative
-	lea Work.TrialUsed(a6), a2
 next
 	cmp.l d1, d0
 	bhs.w done
@@ -1812,7 +1836,7 @@ next
 conservative
 	bsr.w conservativePolicy
 done
-	movem.l (sp)+, d0-d3/a0-a2
+	movem.l (sp)+, d0-d3/a0-a1
 	rts
 	.bend  ; consumeSpan
 
@@ -1838,6 +1862,23 @@ publishPolicy	.block
 	move.w Work.ResultAdditive(a6), scopes.ReferencePolicy.Additive(a0)
 	tst.w Work.CallProven(a6)
 	beq.w done
+	; Add the union of complete operands to the partial argument masks.
+	movem.l a0/a2, -(sp)
+	lea Work.ResultUsed(a6), a2
+	moveq #0, d1
+operand
+	cmp.w Work.Count(a6), d1
+	bhs.w ready
+	btst d1, Work.ResultWhole(a6)
+	beq.w advance
+	move.l d1, d0
+	bsr.w trialSpan
+	bsr.w consumeSpan
+advance
+	addq.w #1, d1
+	bra.w operand
+ready
+	movem.l (sp)+, a0/a2
 	move.w Work.Bytes(a6), d0
 	sub.w Work.Tail(a6), d0
 	move.w d0, scopes.ReferencePolicy.TailBytes(a0)

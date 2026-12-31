@@ -229,11 +229,11 @@ Imports: `opforge.packages.format`, `opforge.assembler.layout.state`, `opforge.a
 
 Source: `native/motorola68000/amigaos/assembler/prepare/operand_binding.asm`
 
-Entry: `line`. Static routines: 33. Possible imports: 11. Section declarations: `code`.
+Entry: `line`. Static routines: 34. Possible imports: 11. Section declarations: `code`.
 
 Literal include closure (4 files): `native/motorola68000/amigaos/debug/telemetry_macros.i`, `native/motorola68000/amigaos/debug/telemetry_macros_noop.i`, `native/motorola68000/amigaos/debug/telemetry_macros_enabled.i`, `native/motorola68000/amigaos/packages/candidate_tables.i`.
 
-Routines: `instructionHead`, `line`, `lineWithReferences`, `lineWithFacts`, `lineWithRefusal`, `lineWithIndex`, `keySpan`, `matchUnaccepted`, `normalizeOperandSurface`, `normalizeDefaultScalar`, `normalizeDefaultUpdate`, `insertDefaultScalar`, `copyRecord`, `needsCandidates`, `split`, `shape`, `originalSpan`, `trialSpan`, `span`, `table`, `rowProjections`, `projections`, `projection`, `rolePath`, `tupleLeaf`, `scalarSyntax`, `exactName`, `registerName`, `candidateNames`, `consumeSpan`, `conservativePolicy`, `publishPolicy`, `merge`.
+Routines: `instructionHead`, `line`, `lineWithReferences`, `lineWithFacts`, `lineWithRefusal`, `lineWithIndex`, `keySpan`, `matchUnaccepted`, `normalizeOperandSurface`, `normalizeDefaultScalar`, `normalizeDefaultUpdate`, `insertDefaultScalar`, `copyRecord`, `needsCandidates`, `split`, `shape`, `originalSpan`, `trialSpan`, `span`, `table`, `rowProjections`, `projections`, `projection`, `rolePath`, `tupleLeaf`, `scalarSyntax`, `exactName`, `registerName`, `candidateNames`, `consumeCall`, `consumeSpan`, `conservativePolicy`, `publishPolicy`, `merge`.
 
 Imports: `opforge.packages.format`, `opforge.packages.candidate_ranges`, `opforge.assembler.symbols.scopes`, `opforge.assembler.source.records`, `opforge.assembler.source.payload_bounds`, `opforge.assembler.prepare.nested_operands`, `opforge.assembler.prepare.register_mask`, `opforge.assembler.prepare.expression`, `opforge.assembler.prepare.products`, `opforge.vm.prvm.abi`, `opforge.debug.runtime_profile`.
 

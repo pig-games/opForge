@@ -344,6 +344,64 @@ before and after the crash. These observations cannot localize the bit
 change to assembly, memory, or the storage path. Exclude this output from
 performance statistics and retain the independent verification step.
 
+### Additional searches and text work
+
+In a separate series the ordinary 68020 guest ran six permutations of
+three release executables on the two games. Each of the 36 game outputs
+matched a fresh Rust Hunk. Times below are medians with minimum and
+maximum in seconds. These are FS-UAE observations.
+
+| Additional lookup | Converted | Motorola |
+|---|---:|---:|
+| None, `b670d689` | 14.79 (14.74–15.24) | 25.26 (25.02–25.72) |
+| Register rows in preparation | 14.74 (14.58–14.84) | 25.32 (25.16–25.44) |
+| Register rows and mnemonic existence | 14.73 (14.52–15.00) | 24.83 (24.64–25.18) |
+
+The register index added 256 bytes per frontend. Its timing difference
+alone was smaller than the variation between runs. Leave it out. The
+additional name search affected Motorola, where 1,659 dictionary queries
+examined 4,510,055 rows. The converted source made no such query.
+
+Private counters on the same inputs also counted 60,340 and 112,318
+calls to the shared ASCII comparison, respectively. Only 1,350 and
+1,823 calls requested at least 16 bytes. Even before early mismatches,
+those long requests totalled 49,118 and 58,107 bytes. Neither game
+entered the scanner's pending case conversion with eligible bytes.
+These counts give a weak case for a new vector implementation in
+these two leaves. They measure opportunity only.
+
+A second probe counted 119,074 and 175,873 attempts bound during
+layout. Of those, 108,850 and 161,421 reached the recipe. Moving
+the materialization of a row after the guard, member, exclusion,
+form, class and name checks would avoid fewer than 9% of those
+copies. The cost of the new predicate access path would apply to
+every bound row. Keep the existing layout path for this comparison.
+
+### When reference tracking consumes whole operands
+
+A private counter build at `b670d689` recorded 166,023 complete
+operand projections for converted and 103,374 for Motorola. The existing
+binder marked 1,412,773 and 723,828 individual byte positions across
+those trials. No partial call argument led to a published mask on
+either workload. A prototype kept complete operands as ordinal bits
+until publication. It visited exactly the same 134,078 and 69,195
+trials, marked no individual bytes and produced identical game Hunks.
+These counts measure work avoided. They do not measure release time.
+
+A separate native regression forces publication with two competing
+rows, including a failed late projection and multiple arguments in one
+row. It checks all mask bytes, the original tokens and both buffer
+limits. The direct cases matter because the games alone never require
+the partial mask.
+
+A different experiment used the shared wide copy for trial records.
+Two consecutive converted-game attempts in a series combining it with
+deferred masks exceeded the 300 s guest timeout after linking began.
+The second left a 9,281,685-byte prefix matching Rust, five 16 KiB
+chunks into one binary asset. Neither attempt produced a completion
+marker. Keep the experiment out of release code and hardware trials.
+The last logged phase alone cannot identify the cause.
+
 ## All targets
 
 The first implementation is `75dea956d34dc87fecb83393342117a24e24f284`,

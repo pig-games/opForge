@@ -660,7 +660,7 @@ timing. The trial did not run on the Motorola input.
 | Epoch 77 to 78 | Cold self-build `0000004d000001ea` was interrupted during assembly. The last status showed 121.40 s elapsed. The guarded release preserved the wrapper log. A read-only recovery in `0000004e0000002e` found 7,837 bytes of assembler output with 79 assembled modules and the start of module 80, `opforge.assembler.symbols.imports`. There was no exit code, final Hunk or warm launch. Exclude both phases. |
 | Epoch 78 to 79 | Motorola assembly `0000004e000001f2` had returned zero. The separate comparison job `0000004e00000208` was running at 8.10 s. After the crash the daemon retained the previous successful assembly and twice reported the comparison as unknown. No marker needed release. After the reference and inputs were rechecked, job `0000004f000001ba` compared both saved Hunks through EOF. |
 | Epoch 79 to 80 | Cold self-build `0000004f000001d2` used the same three-target executable as the two verified games. The last running status showed 193.04 s elapsed. Recovery job `000000500000002e` found 3,045 bytes of assembler output with 34 assembled modules and the start of `opforge.assembler.values.values`. The exit marker, final Hunk and warm launch were absent. All 428 input files and the ownership marker matched after the crash. Exclude both phases. |
-| Epoch 80 to 81 | The fixed disk self-build completed and its two outputs were verified. No benchmark or verification process was running. A deliberate quiet interval included the predicted 23:54 UTC window. The next status preserved the entire successful record for `000000500000007e`. No release was needed. |
+| Epoch 80 to 84 | The fixed disk self-build and its full verification finished before the first of the planned idle windows below. Each window retained the preceding job's exact successful record. |
 
 Both recovered self-build logs agree through their last lines with the
 completed 68020 guest log after replacing elapsed times. This places both
@@ -677,12 +677,25 @@ not establish an exact reboot period.
 In the series beginning with epoch 72, the gaps between the last healthy
 job status observations for the first eight losses were approximately 18,
 36, 54, 36, 18, 18 and 18 minutes. This pattern was recognized after the
-fact. For the next prediction we made no requests between the final
-successful capture at 23:51:28 UTC and a fresh status at 23:56:14 UTC.
-The server epoch changed during that interval. Disk free space was
-unchanged. This observation rules out an active test job as a necessary
-condition for the crashes. It does not time the event to the second,
-identify its cause or establish that a crash occurs every 18 minutes.
+fact. During the predicted windows neither agent launched jobs or
+polled the A6000. The table shows UTC observations, beginning
+on 30 December and continuing on 31 December 2026. The first interval
+starts at completion of receipt collection. Subsequent intervals start
+with a separate status check.
+
+| Epoch change | Last observation | Next observation | Unchanged terminal job |
+|---|---:|---:|---|
+| 80 to 81 | 23:51:28.540 | 23:56:13.818 | `000000500000007e` |
+| 81 to 82 | 00:11:12.530 | 00:14:02.966 | `00000051000000bd` |
+| 82 to 83 | 00:28:50.610 | 00:32:18.656 | `00000052000000c4` |
+| 83 to 84 | 00:47:04.110 | 00:50:23.500 | `00000053000000c4` |
+
+Every listed window saw an epoch change. Apart from the epoch, only
+reported free fast memory varied. The disk free counts stayed the same
+within each pair. The observations rule out an active test job as a
+necessary condition for these crashes. They do not time the events to
+the second, identify their cause or establish that a crash occurs every
+18 minutes.
 Keep a buffer around the projected windows and recheck the core, files
 and last terminal job before resuming.
 

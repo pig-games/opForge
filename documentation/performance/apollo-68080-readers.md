@@ -705,8 +705,24 @@ In epoch 86, `0000005600000029` completed the disk and reference
 check. At 01:31:38 UTC a submission of the `b670d689` reference build
 stopped replying before returning an ID. The exact 1,493,865-byte
 fixture was verified locally. Neither the 180-second submission timeout
-nor the two subsequent identity timeouts establish a launch. Exclude
-that attempt. This interruption began outside the projected interval.
+nor five subsequent identity timeouts through 06:08 UTC establish a
+launch or a new epoch. Exclude that attempt. This interruption began
+outside the projected interval.
+
+A later Smart Filesystem requester on `DH19` reported block 10452.
+It expected `4E444320` (node container) and found `4F424A43` (object
+container). The public ApolloOS [block reader](https://github.com/ApolloTeam-dev/ApolloOS/blob/d08427416c7ce7676b06941d3a8994c9d05d69db/rom/filesys/SFS/FS/filesystemmain.c#L3877-L3938)
+tests type before checksum and block address. See its [node](https://github.com/ApolloTeam-dev/ApolloOS/blob/d08427416c7ce7676b06941d3a8994c9d05d69db/rom/filesys/SFS/FS/nodes.h#L21)
+and [object](https://github.com/ApolloTeam-dev/ApolloOS/blob/d08427416c7ce7676b06941d3a8994c9d05d69db/rom/filesys/SFS/FS/objects.h#L10) definitions.
+The installed filesystem binary was not identified. The operator
+confirmed that `DH19` is `Development:`, the benchmark volume, and
+that dismissing the requester restored control without a reboot.
+The time it first appeared is unknown. This is a separate filesystem
+incident. It cannot identify a stalled job, explain earlier resets
+or establish that previously checked files still match. At the
+operator's request the retry used the existing verified disk reference.
+The converted build and its full output comparison completed in epoch
+86. Further disk timings appear in the [package study](apollo-68080-package-growth.md#guarded-release-on-the-a6000).
 
 The pre-launch marker precedes the input/output handle check and
 `SystemTagList`. It cannot establish that the assembler gained control.

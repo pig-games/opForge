@@ -377,6 +377,61 @@ cover all 147,704,096 bytes. Subsequent comparisons read each new
 output and the reference through EOF. All verification runs outside
 the assembler timing.
 
+### Guarded release on the A6000
+
+The comparison uses the ordinary 68020-compatible release, with the
+same three embedded packages, from private drawers on Development:.
+The source revisions are `b670d68956af7c0078fd411085094b3e6bda8213`
+and `ad563619ad85a9db57557d8e3e2f9e91beb85b5b`. Both ran on Core
+13062, Exec 51.3, operator-confirmed ApolloOS 9.9.21b and EXP48.28.
+The candidate adds 364 bytes to the 1,476,900-byte reference.
+Its SHA-256 is `92509d3b146fb04bfdbde57f3c05f51fdab11a2fac82f6eb8a576584f2628007`.
+The two changes are shared by both host profiles.
+
+The requested snapshot covers one pair per game and a cold and warm
+self-build. Times are seconds. The command timer uses independent
+50 Hz stamps, including launch and exit. Staging and verification ran
+outside both measurements.
+
+| ApolloInvaders | Revision | Job | Prepare | Link | Finished | Command |
+|---|---|---|---:|---:|---:|---:|
+| Converted | `b670d689` | `0000005700000059` | 15.32 | 27.44 | 47.40 | 47.54 |
+| Converted | `ad563619` | `0000005700000086` | 15.16 | 26.50 | 46.06 | 46.20 |
+| Motorola | `ad563619` | `0000005800000057` | 25.44 | 33.14 | 65.34 | 65.46 |
+| Motorola | `b670d689` | `0000005800000086` | 27.40 | 32.18 | 66.26 | 66.40 |
+
+Both pairs matched the Rust reference through EOF, including all
+147,704,096 bytes and 1,732 relocations. The normalized assembler
+logs agreed within each pair. The candidate finished 1.34 s and
+0.92 s earlier respectively. One observation per build cannot
+separate these small differences from run variation. For example,
+the earlier converted recovery run on `b670d689` in epoch 86
+finished in 46.22 s. Exclude that run from the pair.
+
+The server restarted between the recovery and converted runs and
+again before Motorola. Each new epoch had a fresh handoff check,
+two-file transfer, core check and full game input verification.
+No elapsed measurement crosses a restart. The [filesystem incident](apollo-68080-readers.md)
+remains unresolved.
+
+The previous release `b670d689` also has complete disk self-build
+receipts on the same core and OS in epoch 80. Job `0000005000000049`
+built its 426-file source tree in 286.56 s cold and 10.00 s warm,
+reproducing the running executable both times. On the fixed 414-file
+input, job `000000500000007e` took 283.28 s and 9.64 s. Both outputs
+matched the 514,204-byte Rust reference. The cold phases rebuilt all
+240 modules. The warm phases reused all 240.
+
+At 08:59:03 UTC on December 31 the bridge recorded the intent for
+a fresh `ad563619` self-build in epoch 88. It timed out awaiting
+acknowledgment after the successful game verification
+`000000580000009b`. There was no returned job ID, assembler log
+or timing for this attempt. Two subsequent AmigaCtl info requests
+timed out, the second more than six minutes after submission.
+Acceptance and execution are unknown.
+Keep this incident separate from both the filesystem requester and
+the earlier CPU alert.
+
 ### Excluded game output
 
 Job `0000004c0000024a` with the scalar syntax trial exited successfully
@@ -512,6 +567,63 @@ and 0.02 s, with ranges of 0.02 to 0.26 and −0.12 to 0.20 s.
 All 36 outputs including a combination with deferred masks matched
 Rust. Tracking every write was too costly to maintain for that gain.
 
+### When role trials have no observable effect
+
+The [operand binder](../../native/motorola68000/amigaos/assembler/prepare/operand_binding.asm)
+can skip a set of trials for a known mnemonic when the operands have
+no nesting or candidate names to promote. It first checks every owner
+for a diagnostic. Checks for operand shape, invalid role counts, spans
+and projection kinds preserve failures. See the [native boundary
+contract](../architecture/native-runtime-boundary-contract-v0_1.md)
+for the conditions that require ordinary evaluation. Selection and
+encoding still run independently.
+
+Separate instrumented runs skipped 23,036 of 134,078 role trials in
+converted ApolloInvaders and 30,914 of 69,195 in Motorola. The first
+shortcut wrongly bypassed a path table bounds failure on a single
+register. The corrected guard requires full evaluation for paths.
+In 72 direct cases, the first version disagreed on two results. The
+reference and both guarded builds matched the expected status, condition
+code, diagnostic, input, policy and fences in all 72. The [permanent
+test](../../native/motorola68000/amigaos/tests/assembler/operand_policy.asm)
+also checks a diagnostic in a later owner. It returned 20 with the
+path check deliberately omitted and zero with the check restored.
+
+Six interleaved release rounds used the same updated games and the
+74 MiB 68020 guest. Times are median Finished seconds with the observed
+range. The guard alone uses the reference without deferred masks.
+
+| Game | Reference `b670d689` | Guard alone | Guard and deferred masks `ad563619` |
+|---|---:|---:|---:|
+| Converted | 14.57 (14.42–14.72) | 13.95 (13.92–14.08) | 13.70 (13.66–13.98) |
+| Motorola | 24.73 (24.50–25.14) | 23.80 (23.68–24.88) | 23.65 (23.62–23.94) |
+
+The combined image won all twelve pairs. Median paired savings were
+0.82 s converted and 1.03 s Motorola, including 0.78 and 0.95 s during
+preparation. All 36 completed Hunks matched fresh Rust output through
+EOF. One guard-only guest timed out with a matching 40,400,252-byte
+prefix. Exclude both games in that attempt. A fresh pair completed.
+
+Another six rounds ran eight controls with the reference, deferred
+masks, guard alone and both changes. All 192 outputs matched Rust.
+Positive paired savings mean faster than the reference.
+
+| Control | Reference median, s | Combined median, s | Median paired saving, s | Paired range, s |
+|---|---:|---:|---:|---:|
+| Macro bodies | 2.98 | 3.01 | −0.01 | −0.08 to 0.00 |
+| Data | 4.92 | 4.95 | −0.01 | −0.10 to 0.08 |
+| Mixed forms | 8.42 | 8.38 | 0.03 | −0.10 to 0.06 |
+| Small 6502 | 0.24 | 0.24 | 0.00 | −0.02 to 0.02 |
+| Small 68020 | 0.28 | 0.27 | 0.01 | −0.02 to 0.02 |
+| Imports | 2.39 | 2.39 | 0.00 | −0.04 to 0.06 |
+| Instructions | 5.14 | 5.09 | 0.08 | −0.16 to 0.16 |
+| Local symbols | 3.74 | 3.71 | 0.01 | −0.08 to 0.06 |
+
+The clock advances in 0.02 s steps. Macro bodies tied three times and
+were slower three times. No control shows a clear gain. These comparisons
+support an experimental checkpoint. See the separate [hardware record](apollo-68080-readers.md#what-the-interruptions-establish)
+for the interruption before the [disk comparisons](#guarded-release-on-the-a6000).
+
 ## All targets
 
 The first implementation is `75dea956d34dc87fecb83393342117a24e24f284`,
@@ -598,6 +710,15 @@ Hunk adds 1,304 code bytes, removes 1,538,840 data bytes, adds 40 BSS
 bytes and has one fewer relocation. The ordinary and Apollo builds
 still differ by 60 bytes and one relocation. Their libraries and
 package files are identical.
+
+The guard at `ad563619ad85a9db57557d8e3e2f9e91beb85b5b` adds 284 bytes
+of code and two bytes to the binding frame over deferred masks. No
+data or BSS size, relocation count or package byte changed. The CLI
+is identical. The library is 507,960 bytes. Standalone sizes are
+520,028 bytes with external packages, 1,477,264 with three embedded
+and 2,748,064 with all 17 embedded. The tested three-target SHA-256 is
+`92509d3b146fb04bfdbde57f3c05f51fdab11a2fac82f6eb8a576584f2628007`.
+The change is shared by both builds and uses ordinary 68020 instructions.
 
 ### Reproducing the size comparison
 
@@ -751,6 +872,23 @@ bytes. Its 80 additional bytes were the only change in this accounting
 relative to the corrected release. The normalized objects, interface
 records and 1,400 dependency edges matched for all four fixed-tree
 cases. The separate candidate source tree has 1,402 dependency edges.
+
+### Guarded build in the 8 MiB guest
+
+The `ad563619` qualification ran all five cases, 14 fresh phases in total.
+All 240 objects and normalized interfaces matched for the fixed source.
+The 520,028-byte external standalone reproduced its own Hunk cold in
+171.20 s and warm in 9.96 s. Its SHA-256 was
+`af1dfe73e0c8512929f931cac7507889905e27d5027f2818b25ef8ff6fcb0ab8`.
+Peak owned bytes on fixed input were 5,308,216 cold, 5,274,424 after the
+edit and 2,275,504 warm, matching `b670d689`. Live bytes returned to zero.
+
+A separate repeated timing series stopped after stalls on both builds,
+one while processing templates and one after reporting linking. Neither
+produced a completed cold phase. Do not infer a self-build speedup.
+All 34 focused native tests passed. One section test required fresh
+guest launches. Repeating the entire group independently produced
+all 42 exact results.
 
 ### Alternating the host build switch
 

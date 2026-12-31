@@ -217,6 +217,18 @@ in package order, including every shape and diagnostic row. A different
 shape can still establish that a mnemonic exists. The unindexed entry
 points keep the same results by scanning the checked table.
 
+Within the indexed entry, the existing token pass also identifies
+operands without an opening parenthesis or bracket, a register
+candidate, or a request for member policy. These inputs still pass
+through split, shape and table validation. For a known mnemonic, the
+binder can omit trial copies when no owner supplies a diagnostic and no
+applicable role needs a path, wrapped scalar, name uniqueness check or
+projection beyond the reviewed set. Such a trial cannot change a
+register name, publish a call mask or add syntax facts. Invalid role
+counts or spans restart ordinary evaluation, which retains the order of
+failures. A path can fail its metadata bounds check even on a bare
+register. Review the guard alongside changes to projection behavior.
+
 Whole-operand reference coverage uses one bit per operand in a trial
 and one bit per operand in the successful union. The split step has
 already checked each span. A call projection can consume just one

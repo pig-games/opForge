@@ -67,8 +67,9 @@ Resume	.word ?
 SyntaxStart	.long ?
 SyntaxEnd	.long ?
 SyntaxStatus	.long ?
+Flat	.word ?  ; first byte set only for unnested operands without candidates
 	.endstruct
-WORK_BYTES = Work.SyntaxStatus+4
+WORK_BYTES = Work.Flat+2
 	.section code, kind=code
 	.pub
 
@@ -239,11 +240,15 @@ clearPolicy
 	tst.l d0
 	beq.w done
 ordinaryRoles
+	st Work.Flat(a6)
 	bsr.w needsCandidates
 	cmpi.l #STATUS_INVALID, d0
 	beq.w invalid
 	tst.l d0
-	beq.w splitRoles
+	bne.w checkDiagnostics
+	sf Work.Flat(a6)  ; register promotion or policy proof required
+	bra.w splitRoles
+checkDiagnostics
 	tst.l Work.Policy(a6)
 	beq.w done
 	tst.l package.Header.DiagnosticPool(a5)
@@ -267,6 +272,10 @@ splitRoles
 	bne.w invalid
 	movea.l a0, a5
 	clr.w Work.Resume(a6)
+	tst.b Work.Flat(a6)
+	beq.w span
+	bsr.w needsTrials
+	beq.w done
 span
 	bsr.w keySpan
 	beq.w publish
@@ -375,6 +384,83 @@ keySpan	.block
 	tst.l d5
 	rts
 	.bend  ; keySpan
+
+; After split and shape checks, a flat list without register candidates
+; cannot promote names or consume call arguments. A role match can still
+; suppress a diagnostic in another owner. Inspect all spans before skipping
+; trials. Unknown names also need the normal diagnostic path.
+; A5/D5=checked row table, A6=Work. D0/CCR=0 for no observable change.
+; On fallback restore the row cursor and restart with no mnemonic proof.
+needsTrials	.block
+	movem.l d5/a5, -(sp)
+	tst.l Work.Owners(a6)
+	beq.w full
+	movea.l Work.Package(a6), a3
+span
+	bsr.w keySpan
+	beq.w finished
+row
+	cmpi.b #package.RECIPE_DIAGNOSTIC, package.Row.Recipe(a5)
+	beq.w full
+	move.w Work.Name(a6), d0
+	cmp.w package.Row.Name(a5), d0
+	bne.w advance
+	move.b Work.Qualifier(a6), d0
+	cmp.b package.Row.Qualifier(a5), d0
+	bne.w advance
+	st Work.KnownMnemonic(a6)  ; a shape mismatch still proves the name
+	move.b Work.Shape(a6), d0
+	cmp.b package.Row.Shape(a5), d0
+	bne.w advance
+	.CANDIDATE_DETAIL a3, a5, a4, d0
+	moveq #0, d7
+	move.w package.Detail.RoleCount(a4), d7
+	cmpi.w #16, d7
+	bhi.w full
+	move.l d7, d1
+	mulu.w #package.LINK_BYTES, d1
+	move.l package.Row.RoleInputs(a5), d0
+	bsr.w table
+	bne.w full
+check
+	tst.w d7
+	beq.w advance
+	.LINKED_PROJECTION a3, a0, a4, d0
+	; A path can fail its table check before reading the operand.
+	; Keep projections that validate metadata or publish syntax facts
+	; on the full path. Review this guard when adding a projection.
+	move.b package.Projection.Kind(a4), d0
+	cmpi.b #package.PROJECTION_TUPLE_MEMBER, d0
+	bhi.w full
+	cmpi.b #package.PROJECTION_PATH, d0
+	beq.w full
+	cmpi.b #package.PROJECTION_WRAPPED_SCALAR, d0
+	beq.w full
+	cmpi.b #package.PROJECTION_NAME_UNIQUENESS, d0
+	beq.w full
+	addq.l #package.LINK_BYTES, a0
+	subq.w #1, d7
+	bra.w check
+advance
+	adda.w #package.ROW_BYTES, a5
+	subq.l #1, d5
+	bne.w row
+	tst.w Work.Resume(a6)
+	bne.w span
+finished
+	tst.w Work.KnownMnemonic(a6)
+	beq.w full
+	moveq #0, d0
+	bra.w done
+full
+	clr.w Work.KnownMnemonic(a6)
+	clr.w Work.Resume(a6)
+	moveq #1, d0
+done
+	movem.l (sp)+, d5/a5
+	tst.l d0
+	rts
+	.bend  ; needsTrials
 
 ; No ordinary structural row proved this operand list. A proven diagnostic
 ; is terminal once reached, so its operands need no value definitions.
@@ -780,6 +866,13 @@ token
 	jsr nested.rawTokenBytes
 	bne.w invalid
 	move.l d1, d4
+	cmpi.b #nested.RAW_PAREN_OPEN, (a0)
+	beq.w nestedToken
+	cmpi.b #nested.RAW_BRACKET_OPEN, (a0)
+	bne.w checkSurface
+nestedToken
+	sf Work.Flat(a6)
+checkSurface
 	btst #4, package.Header.TargetFlags+1(a3)
 	beq.w additiveCandidate
 	cmpi.b #nested.RAW_PAREN_OPEN, (a0)

@@ -44,8 +44,11 @@ clocks are shown separately in seconds.
 
 | ApolloInvaders | Assembly job | Comparison job | Prepare | Link | Finished | Command |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Converted | `0000005e00000057` | `0000005e0000006a` | 14.54 | 27.02 | 46.00 | 46.16 |
-| Motorola | `0000005e00000084` | `0000005e00000099` | 26.86 | 32.60 | 66.16 | 66.30 |
+| Converted | `0000005e00000057` | `0000005e0000006a` | 14.54 | 27.02 | 46.00 | 46.12 |
+| Motorola | `0000005e00000084` | `0000005e00000099` | 26.86 | 32.60 | 66.16 | 66.28 |
+
+The enclosing Shell took 46.16 s and 66.30 s respectively. Use the
+command stamps above consistently for games, self-builds and controls.
 
 The live Rust CLI, SHA-256
 `98dd610c659efe6d5a427f4780ef62c63d5db4983e080591a8de56124b51ab24`,
@@ -150,3 +153,49 @@ reconstruction of the CLI accounted for every byte. All 6,722 relocation
 sites and targets mapped to their expected positions, 31 relative
 branches kept their destinations and one table displacement continued
 to select `writeHunk`. The two shorter groups explain the 16-byte saving.
+
+The mixed source is still a blocker. In the 74 MiB 68020 guest the current
+bootstrap assembled the generic image and reused all 241 private modules.
+For the Apollo switch it compiled the provider but deferred the containing
+`paged_store` module. In two attempts 47 modules were deferred out of the
+177 reached. Both attempts failed in `assembler/modules/incremental_inputs.i`
+at line 186 with status 20. The second reused 130 private modules. A small
+caller alone produced the right Hunk by shared replay, which misses this
+failure in the full program.
+
+A separate diagnostic used opForge to assemble each 8-byte group from
+the same 68080 provider, then included the two binary files from 68020
+segments. The 68020 bootstrap rebuilt exactly the same Apollo Hunk as
+the release builder both with `-D OPFORGE_NATIVE_68080` and with the
+value `0`. Both warm attempts failed in `frontend.asm` with 127 reused
+and 36 rebuilt modules. No production build uses this route. Measurements
+of the linked image on a fixed input cannot qualify its own source tree.
+
+## Boundary checks and repeated commands
+
+The A6000 changed epochs again between completed jobs. Job
+`0000006000000019` reconfirmed Core 13083 and `0000006000000026`
+rechecked the assets and reference. The second Motorola command took
+64.60 s and the converted one 46.54 s. Assembly and independent comparison
+jobs were `0000006000000054` and `0000006000000069` for Motorola,
+`0000006000000083` and `0000006000000096` for converted. Both comparisons
+agreed through EOF. Both normalized logs matched the initial pair.
+
+Another between-job epoch change preserved the last comparison receipt.
+After a two-file preflight and CO `0000006100000019`, job
+`0000006100000026` checked 36,864 copies. The Hunk included each complete
+loop through its scalar tail exactly as linked in the two release images.
+The test exercised all pairs of alignments modulo 16 at lengths 0–65,
+95–97 and 127–129, on both paths. Each case compared all 384 bytes of
+the source, destination and guards with the scalar result. The host also
+checked the 442,368-byte record stream for order, both postincrements and
+both final condition codes. All matched.
+
+The first disk controls for the localized image, job `0000006100000036`,
+matched all eight complete artifacts and normalized logs. Job
+`000000610000004e` then used the same fixed input and reference as
+`0000005f0000006e`. Both 514,204-byte outputs, all 240 module names and
+the normalized logs matched. The first cold command took 286.60 s versus
+283.68 s at baseline. Warm took 9.78 s in both. The sum of the 240
+per-module cold times rose from 226.80 to 229.32 s. The difference on any
+one module was at most 0.20 s. This single pair cannot establish a cause.

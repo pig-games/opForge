@@ -301,10 +301,12 @@ impl M68KFamilyHandler {
             return EncodeResult::NotFound;
         };
 
-        if let Some(result) =
-            self.try_encode_m68080_extended_short_branch(&parsed, mnemonic, operands, ctx)
-        {
-            return result;
+        if ctx.cpu_state_flag(state::CPU_IS_68080_KEY).unwrap_or(0) != 0 {
+            if let Some(result) =
+                Self::try_encode_m68080_extended_short_branch(&parsed, mnemonic, operands, ctx)
+            {
+                return result;
+            }
         }
 
         if parsed.has_unknown_size_suffix {
@@ -375,9 +377,14 @@ impl M68KFamilyHandler {
                 EncodeResult::NotFound
             }
             MnemonicKind::Bra | MnemonicKind::Bsr | MnemonicKind::Bcc(_) => EncodeResult::NotFound,
-            MnemonicKind::Dbcc(condition) => {
-                self.encode_dbcc(&parsed.display_name, condition, parsed.size, operands, ctx)
-            }
+            MnemonicKind::Dbcc(condition) => Self::encode_counter_branch(
+                &parsed.display_name,
+                0x50c8 | (condition.opcode_bits() << 8),
+                None,
+                parsed.size,
+                operands,
+                ctx,
+            ),
             MnemonicKind::Muls if matches!(parsed.size, Some(OperationSize::Long)) => {
                 EncodeResult::NotFound
             }
@@ -829,8 +836,8 @@ impl M68KFamilyHandler {
 
     fn eval_pc_relative_displacement(
         expr: &Expr,
+        pc_base: i64,
         ctx: &dyn AssemblerContext,
-        extension_offset: u32,
     ) -> Result<i64, String> {
         if !Self::expr_has_pc_relative_target_reference(expr, ctx) {
             return Self::eval_expr(expr, ctx);
@@ -841,7 +848,7 @@ impl M68KFamilyHandler {
         }
 
         let target = ctx.eval_expr(expr).map(Self::normalize_wrapped_i32)?;
-        Ok(target - (i64::from(ctx.current_address()) + i64::from(extension_offset)))
+        Ok(target - pc_base)
     }
 }
 
@@ -854,6 +861,62 @@ impl FamilyHandler for M68KFamilyHandler {
         mnemonic: &str,
         exprs: &[Expr],
     ) -> Result<Vec<Self::FamilyOperand>, FamilyParseError> {
+        if matches!(
+            parse_m68080_mnemonic(mnemonic).map(|p| p.kind),
+            Some(M68080MnemonicKind::CurrentMac)
+        ) {
+            return exprs.iter().enumerate().map(|(index, expr)| {
+                if index == 1 {
+                    if let Expr::Call { name, args, span } = expr {
+                        if name == ".direction" {
+                            let [Expr::Register(register, _) | Expr::Identifier(register, _), Expr::Number(value, _)] = args.as_slice() else {
+                                return Err(FamilyParseError::new("invalid directional register operand", *span));
+                            };
+                            let direction = match value.as_str() {
+                                "0" => 0,
+                                "1" => 1,
+                                "4294967295" => -1,
+                                _ => return Err(FamilyParseError::new("invalid directional register operand", *span)),
+                            };
+                            return Ok(FamilyOperand::DirectionalRegister { register: register.to_ascii_uppercase(), direction, span: *span });
+                        }
+                    }
+                }
+                self.parse_single_operand_with_priority(expr, false)
+            }).collect();
+        }
+        if matches!(
+            parse_m68080_mnemonic(mnemonic).map(|p| p.kind),
+            Some(
+                M68080MnemonicKind::CurrentVectorThree
+                    | M68080MnemonicKind::CurrentMultiple
+                    | M68080MnemonicKind::CurrentVmove
+                    | M68080MnemonicKind::CurrentVectorUnary
+                    | M68080MnemonicKind::CurrentVectorMemory
+            )
+        ) || (matches!(mnemonic.to_ascii_uppercase().as_str(),"C2P"|"PACKUSWB"|"BSEL") &&
+            exprs.iter().any(|expr| matches!(expr,Expr::Register(name,_) | Expr::Identifier(name,_) if name.to_ascii_uppercase().starts_with('V')))) {
+            return exprs
+                .iter()
+                .map(|expr| {
+                    if let Expr::Register(name, span) | Expr::Identifier(name, span) = expr {
+                        let upper = name.to_ascii_uppercase();
+                        if upper
+                            .strip_prefix('V')
+                            .and_then(|n| n.parse::<u8>().ok())
+                            .is_some_and(|n| n < 32)
+                        {
+                            return Ok(FamilyOperand::VectorRegister {
+                                register: upper,
+                                span: *span,
+                            });
+                        }
+                    }
+                    self.parse_single_operand(expr)
+                })
+                .collect();
+        }
+
         if let Some(kind @ (M68080MnemonicKind::Tex | M68080MnemonicKind::Rex)) =
             parse_m68080_mnemonic(mnemonic).map(|parsed| parsed.kind)
         {
@@ -3990,6 +4053,142 @@ mod tests {
             ),
             &[0x56, 0xCA, 0x00, 0x06],
         );
+    }
+
+    #[test]
+    fn m68080_texture_reference_normalizes_only_legal_register_fields() {
+        let cpu = crate::m68080::M68080CpuHandler::new();
+        let ctx = TestContext {
+            state_flags: HashMap::from([(state::CPU_IS_68080_KEY.into(), 1)]),
+            ..Default::default()
+        };
+        let encode = |source: &str| {
+            let registers = register_checker_from_fn(|name| {
+                is_register(name)
+                    || crate::m68080::package_programs::M68080_REGISTER_IDS
+                        .iter()
+                        .any(|reg| reg.eq_ignore_ascii_case(name))
+            });
+            let mut parser = parser_from_line_with_registers(source, 1, registers).unwrap();
+            let LineAst::Statement(s) = parser.parse_compat_mixed_line().unwrap() else {
+                panic!("expected instruction for {source}")
+            };
+            let op = s.mnemonic.as_deref().unwrap();
+            let parsed = M68KFamilyHandler::new()
+                .parse_operands(op, &s.operands)
+                .unwrap();
+            let resolved = cpu.resolve_m68k_operands(op, &parsed, &ctx).unwrap();
+            cpu.encode_m68k_instruction(op, &resolved, &ctx)
+        };
+        // AMMX 69/70. The upper base has its own W1 bank bit.
+        // X and Y in W3 retain their individual register numbers.
+        let upper = [0xff, 0x36, 0x46, 0x3e, 0x30, 0x05];
+        let store = [0xfe, 0x76, 0x46, 0x3f, 0x30, 0x05];
+        let last = [0xff, 0x77, 0x7f, 0x3f, 0xf0, 0x0f];
+        expect_encoded(encode(" TEX (A14,A5,A3*D4),D6"), &upper);
+        expect_encoded(encode(" tex (b6,a5,a3*d4),d6"), &upper);
+        expect_encoded(encode(" REX D22,(A6,A5,A3*D4)"), &store);
+        expect_encoded(encode(" rex e14,(a6,a5,a3*d4)"), &store);
+        expect_encoded(encode(" REX D31,(A15,A15,A15*D7)"), &last);
+        expect_encoded(encode(" REX E23,(B7,B7,B7*D7)"), &last);
+        expect_encoded(
+            encode(" TEX (A0,SP,B3*D4),D5"),
+            &[0xfe, 0x30, 0x45, 0x3e, 0xb0, 0x07],
+        );
+        for source in [
+            " TEX (A16,A5,A3*D4),D6",
+            " TEX (A14,A16,A3*D4),D6",
+            " REX D22,(A6,A5,A16*D4)",
+            " REX D22,(A6,A5,B8*D4)",
+            " TEX (A14,A5,A3*D8),D6",
+            " TEX (A14,A5,A3*D32),D6",
+            " REX D22,(A6,A5,A3*E0)",
+            " REX D22,(A6,A5,A3*E24)",
+            " TEX (A14,A5,A3*A4),D6",
+        ] {
+            assert!(
+                matches!(encode(source), EncodeResult::Error(_, _)),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn m68080_short_branch_reference_uses_pc_plus_two_and_checks_the_tag() {
+        let cpu = crate::m68080::M68080CpuHandler::new();
+        let ctx = TestContext {
+            current_address: 0x1000,
+            state_flags: HashMap::from([(state::CPU_IS_68080_KEY.into(), 1)]),
+            ..Default::default()
+        };
+        let encode = |name, target: &str| {
+            let operands = [Operand::BranchTarget {
+                expr: Expr::Number(target.into(), span()),
+                span: span(),
+            }];
+            cpu.encode_m68k_instruction(name, &operands, &ctx)
+        };
+        expect_encoded(encode("BRA.B", "$0f82"), &[0x60, 0x80]);
+        expect_encoded(encode("BNE.S", "$1080"), &[0x66, 0x7e]);
+        expect_encoded(encode("BRA.B+", "$1082"), &[0x60, 0x01]);
+        expect_encoded(encode("BSR.S+", "$0f7e"), &[0x61, 0xfd]);
+        for (name, target) in [
+            ("BRA.B", "$1003"),
+            ("BNE.S", "$1001"),
+            ("BSR.B+", "$0f80"),
+            ("BRA.S+", "$1004"),
+        ] {
+            assert!(
+                matches!(encode(name, target), EncodeResult::Error(_, _)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn m68080_counter_reference_uses_the_displacement_word() {
+        let handler = crate::m68080::M68080CpuHandler::new();
+        let ctx = TestContext {
+            current_address: 0x1000,
+            state_flags: HashMap::from([
+                (state::CPU_IS_68080_KEY.into(), 1),
+                (state::FPU_TARGET_KEY.into(), 4),
+            ]),
+            ..Default::default()
+        };
+        let encode = |name: &str, reg: &str, target: &str| {
+            let operands = [
+                Operand::DataRegister {
+                    register: reg.into(),
+                    span: span(),
+                },
+                Operand::BranchTarget {
+                    expr: Expr::Number(target.into(), span()),
+                    span: span(),
+                },
+            ];
+            if name.starts_with('F') {
+                handler.encode_m68k_instruction(name, &operands, &ctx)
+            } else {
+                M68KFamilyHandler::new().encode_instruction(name, &operands, &ctx)
+            }
+        };
+        expect_encoded(encode("DBNE.L", "D0", "$1008"), &[0x56, 0xc8, 0, 7]);
+        expect_encoded(
+            encode("DBNE.W", "D15", "$1008"),
+            &[0x71, 5, 0x56, 0xcf, 0, 4],
+        );
+        expect_encoded(
+            encode("DBNE.L", "D31", "$0ff8"),
+            &[0x71, 15, 0x56, 0xcf, 0xff, 0xf5],
+        );
+        expect_encoded(encode("FDBNE.L", "D0", "$1008"), &[0xf2, 0x48, 0, 14, 0, 5]);
+        for name in ["DBRA", "DBNE.W", "FDBNE", "FDBNE.L"] {
+            assert!(
+                matches!(encode(name, "D0", "$1009"), EncodeResult::Error(_, _)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

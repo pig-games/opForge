@@ -15,6 +15,7 @@ RESULT_ACTIVE = 0
 RESULT_CONSUMED = 1
 RESULT_INVALID = 2
 RESULT_SELECTED = 3
+RESULT_PREFIX = 4
 POLICY_OWNED = 0
 POLICY_STRICT = 1
 POLICY_LAYOUT_REPLAY = 2
@@ -141,60 +142,6 @@ done
 	rts
 	.bend  ; provisional
 
-; A0=record,A1=stream end,A2=context,A3=branch state.
-; D0/CCR=status,D1=parent-active numeric label prefix bytes; others preserved.
-; Publish before step evaluates the guard so a control can reference its own PC.
-; PRVM owns the bounded syntax; this owner consults only the enclosing activity.
-prefix	.block
-	movem.l d2-d7/a0-a6, -(sp)
-	movea.l a3, a6
-	moveq #0, d0
-	move.b (a0), d0
-	addq.w #1, d0
-	movea.l a0, a4
-	adda.l d0, a4
-	cmpa.l a1, a4
-	bhi.w bad
-	movea.l package.Context.Package(a2), a1
-	adda.l package.Header.BranchPlan(a1), a1
-	jsr parser.classifyDetailed
-	bne.w bad
-	tst.l d1
-	beq.w absent
-	cmpi.w #parser.MATCH, d1
-	beq.w opening
-	cmpi.w #parser.GUARD, d1
-	beq.w opening
-	cmpi.w #parser.IF, d1
-	beq.w opening
-	moveq #0, d2
-	move.w State.Depth(a6), d2
-	beq.w bad
-	subq.w #1, d2
-	lsl.w #SLOT_SHIFT, d2
-	tst.b State.Slots+Slot.Parent(a6, d2.w)
-	beq.w absent
-	bra.w present
-opening
-	tst.w State.Active(a6)
-	beq.w absent
-present
-	move.l d3, d1
-	moveq #0, d0
-	bra.w done
-absent
-	moveq #0, d1
-	moveq #0, d0
-	bra.w done
-bad
-	moveq #0, d1
-	moveq #1, d0
-done
-	movem.l (sp)+, d2-d7/a0-a6
-	tst.l d0
-	rts
-	.bend  ; prefix
-
 ; A0/A1=compiled guard,A2=context. D0/CCR=status,D1=scalar truth.
 ; Keep the full-width truth test. Match comparison uses only the low 32 bits.
 testGuard	.block
@@ -231,7 +178,24 @@ done
 ; Other registers kept. A selected branch may activate local dependency roots.
 ; Controls retain only numeric heads and EXVM expressions; no source text.
 step	.block
+	moveq #0, d0
+	bra.w stepRecord
+	.bend  ; step
+
+; Same inputs as step. On RESULT_PREFIX, D1 holds a label extent.
+; Publish it at the current PC and call step on the same record. Guards
+; must see their own label, even when they leave their arm inactive.
+stepOrPrefix	.block
+	moveq #-1, d0
+	bra.w stepRecord
+	.bend  ; stepOrPrefix
+
+	.priv
+; D0 masks the prefix returned by PRVM. Ordinary records and unlabelled
+; controls need only one classification. Only stepOrPrefix can suspend.
+stepRecord	.block
 	movem.l d1-d7/a0-a6, -(sp)
+	move.l d0, d6
 	movea.l a0, a5
 	movea.l a3, a6
 	moveq #0, d4
@@ -246,10 +210,9 @@ step	.block
 	move.l d4, d0
 	jsr parser.classifyDetailed
 	bne.w bad
-	move.w d2, State.OperandOffset(a6)
 	move.l d1, d7
-	tst.l d1
 	beq.w ordinary
+	and.l d6, d3
 	moveq #0, d6
 	move.w State.Depth(a6), d6
 	cmpi.w #parser.MATCH, d7
@@ -264,6 +227,12 @@ step	.block
 	lsl.w #SLOT_SHIFT, d6
 	lea State.Slots(a6), a3
 	adda.w d6, a3
+	tst.l d3
+	beq.w enclosing
+	tst.b Slot.Parent(a3)
+	bne.w prefix
+enclosing
+	move.w d2, State.OperandOffset(a6)
 	cmpi.w #parser.ENDMATCH, d7
 	beq.w matchClosing
 	cmpi.w #parser.ENDIF, d7
@@ -302,6 +271,12 @@ terminal
 	bne.w selected
 	bra.w consumed
 opening
+	tst.l d3
+	beq.w enter
+	tst.w State.Active(a6)
+	bne.w prefix
+enter
+	move.w d2, State.OperandOffset(a6)
 	cmpi.w #LIMIT, d6
 	bhs.w bad
 	lsl.w #SLOT_SHIFT, d6
@@ -410,7 +385,12 @@ closing
 	move.b Slot.Parent(a3), d0
 	move.w d0, State.Active(a6)
 	bra.w consumed
+prefix
+	move.l d3, (sp)  ; return extent through saved D1 before any state change
+	moveq #RESULT_PREFIX, d0
+	bra.w done
 ordinary
+	move.w d2, State.OperandOffset(a6)
 	moveq #0, d0
 	tst.w State.Active(a6)
 	bne.w done
@@ -431,8 +411,7 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; step
-	.priv
+	.bend  ; stepRecord
 ; Record final match-arm activity in the existing convergence trace.
 ; A5=record,A6=state,D7=role. D0/CCR=status; other registers preserved.
 observeMatch	.block

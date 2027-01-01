@@ -13,7 +13,7 @@ fn fixed_fragments_have_no_padding_or_state_between_calls() {
         ("add.l d1,d0", &[0xd0, 0x81]),
         ("move.l d0,(a0)", &[0x20, 0x80]),
         (" addq.l #3,d0 ", &[0x56, 0x80]),
-        ("PADD.B D0,D1,D2", &[0xfe, 0x00, 0x12, 0x10]),
+        ("VADD.B V0,V1,V2", &[0xfe, 0x00, 0x12, 0x10]),
         ("moveq #-1,d0", &[0x70, 0xff]),
     ] {
         assert_eq!(encode_68080_instruction(text).unwrap(), expected);
@@ -49,8 +49,10 @@ fn fixed_effective_addresses_are_complete_in_all_fragment_modes() {
         ("LEA -12(SP),A3", &[0x47, 0xef, 0xff, 0xf4]),
         ("addq.l #1,+4(a3)", &[0x52, 0xab, 0x00, 0x04]),
         ("subq.l #2,-(a6)", &[0x55, 0xa6]),
-        ("psub.b d0,d1,d2", &[0xfe, 0x00, 0x12, 0x12]),
-        ("store d1,(a0)+", &[0xfe, 0x18, 0x10, 0x04]),
+        ("vsub.b v0,v1,v2", &[0xfe, 0x00, 0x12, 0x12]),
+        ("storemask v1,d0,(a0)+", &[0xfe, 0x18, 0x10, 0x04]),
+        ("VAND (a2)+,V17,V31", &[0xfe, 0xda, 0x1f, 0x08]),
+        ("VMOVE16 V2,(A1)+", &[0x0e, 0xc2, 0x54, 0x19]),
     ] {
         assert_eq!(
             encode_68080_instruction(source).unwrap(),
@@ -100,6 +102,14 @@ fn fixed_address_admission_cannot_hide_a_reference_or_bypass_package_checks() {
         ("swap a0", None),
         ("rts d0", None),
         ("move16 (a0)+", None),
+        ("padd.b d0,d1,d2", None),
+        ("psub.b d0,d1,d2", None),
+        ("store d1,(a0)+", None),
+        ("vadd.b d0,d1,d2", None),
+        ("vadd.b (v0),v1,v2", None),
+        ("move.l v0,d0", None),
+        ("vmove16 v2,4(a0)", None),
+        ("vadd.b (pc),v1,v2", Layout),
     ] {
         assert_eq!(
             encode_68080_instruction(source).unwrap_err().requirement,
@@ -681,6 +691,11 @@ fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
         "movem.l d0-d2,#foo",
         "movem.l d2-d0,foo",
         "movem.l d0-bar,foo",
+        "movem.l v1,foo",
+        "vmove16 foo,v2",
+        "vmove16 foo(pc),v2",
+        "vadd.b v32,v1,v2",
+        "vadd.b foo,v1,v2",
         "addq.l #1,#foo",
         "addq.l #foo,bar",
         "addq.l #9,foo",

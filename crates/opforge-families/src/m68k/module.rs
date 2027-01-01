@@ -179,7 +179,9 @@ impl FamilyModule for Motorola68000FamilyModule {
     }
 
     fn form_mnemonics(&self) -> Vec<String> {
-        super::package_programs::instruction_form_mnemonics()
+        let mut forms = super::package_programs::instruction_form_mnemonics();
+        forms.extend(crate::m68080::package_programs::shared_legacy_rejection_form_mnemonics());
+        forms
     }
 
     fn value_programs(
@@ -234,13 +236,19 @@ impl FamilyModule for Motorola68000FamilyModule {
     fn instruction_programs(
         &self,
     ) -> Result<Vec<package::VmProgramDescriptor>, package::OpcpuCodecError> {
-        Ok(super::package_programs::instruction_programs())
+        let mut programs = super::package_programs::instruction_programs();
+        programs.extend(
+            crate::m68080::package_programs::shared_legacy_rejection_instruction_programs(),
+        );
+        Ok(programs)
     }
 
     fn mode_selectors(
         &self,
     ) -> Result<Vec<package::ModeSelectorDescriptor>, package::OpcpuCodecError> {
-        Ok(super::package_programs::mode_selectors())
+        let mut selectors = super::package_programs::mode_selectors();
+        selectors.extend(crate::m68080::package_programs::shared_legacy_rejection_mode_selectors());
+        Ok(selectors)
     }
 
     fn diagnostics(&self) -> Vec<package::DiagnosticDescriptor> {

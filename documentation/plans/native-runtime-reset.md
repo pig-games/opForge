@@ -195,10 +195,13 @@ optional warm-start bypass was removed to simplify ownership;
 its historical eight-second warm result is not current behavior. Its benefit and
 requirements remain a [design reference](native-structural-evolution.md#warm-start-optimization-retained-as-a-design-reference).
 
-The maintained macro-heavy benchmark and private prepared-page eviction control
-remain unqualified after earlier reference/candidate failures; complete CPU and
-language parity does not follow from self-hosting. Geometry, lifecycle and
-stored-template controls cover their exact fixtures only.
+The maintained macro-heavy benchmark remains unqualified after earlier
+reference and candidate failures. The
+[prepared-page controls](../performance/apollo-68080-page-copies.md#prepared-page-controls)
+now distinguish ordinary eviction from private include publication. Both
+passed on the 8 MiB guest in ordinary and reference-module modes. These
+checks cover their exact fixtures only. Self-hosting does not establish
+complete CPU or language parity.
 
 Completion proves fit in this 8 MiB setup at unrestricted emulator CPU speed.
 The engineering budget remains **6.5 MiB process / 1.5 MiB OS**; physical 68020

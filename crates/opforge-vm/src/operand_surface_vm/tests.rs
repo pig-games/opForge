@@ -289,3 +289,57 @@ fn production_context_is_selected_by_package_metadata_not_mnemonic_code() {
         );
     }
 }
+
+#[test]
+fn directional_postfix_descriptors_preserve_original_prefix_and_signed_direction() {
+    let mut rows = wire::validate_plan(&plan(), 2, 0).unwrap();
+    rows[0].separator = wire::POSTFIX_DIRECTION;
+    let program = encode_plan(&rows).unwrap();
+    for (kinds, count, direction) in [
+        (&[0][..], 1, 0),
+        (&[0, 24][..], 1, 1),
+        (&[0, 25][..], 1, u32::MAX),
+    ] {
+        let d = &run(&program, &facets(kinds), 32, 100).unwrap()[0];
+        assert_eq!(d.flags, 2 | wire::DIRECTION_RESULT);
+        assert_eq!(d.aux, [1, count, direction]);
+        assert_eq!(d.token_end, kinds.len() as u32);
+    }
+    for kinds in [&[24][..], &[0, 24, 25], &[0, 24, 0], &[0, 4, 0]] {
+        assert_eq!(
+            run(&program, &facets(kinds), 32, 100).unwrap_err().status,
+            5
+        );
+    }
+}
+
+#[test]
+fn directional_source_plan_reaches_atomic_and_postfix_operands() {
+    use opcore::parser::{Expr, LineAst};
+    let model = model();
+    for (source, expected) in [
+        (" MAAC D1,D2,ACC0", "0"),
+        (" MAAC.L D1,D2<<,ACC0", "1"),
+        (" MAAAC D1,D2>>,ACC0,ACC1", "4294967295"),
+    ] {
+        let ast = crate::vm_opasm::parse_statement_line_with_model(
+            &model,
+            "m68080",
+            None,
+            source,
+            1,
+            &registry::register_checker_none(),
+        )
+        .unwrap()
+        .0;
+        let LineAst::Statement(ast) = ast else {
+            panic!("instruction: {source}")
+        };
+        assert!(
+            matches!(&ast.operands[1], Expr::Call { name, args, .. }
+            if name == ".direction" && matches!(&args[1], Expr::Number(value, _) if value == expected)),
+            "{source}: {:?}",
+            ast.operands
+        );
+    }
+}

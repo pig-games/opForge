@@ -1,5 +1,11 @@
 # Apollo 68080 compatibility
 
+**Historical comparison for Core 12895.** The status column below
+describes the assembler at the time of this review. For current
+encodings, see the [68080 instruction forms](../opForge-reference-manual.md#68080-instruction-forms).
+For execution results, see [Core 13020](../../scripts/hardware/68080/core13020.md)
+and [Core 13035](../../scripts/hardware/68080/core13035.md).
+
 The original [November 2026 PRM] is the reference for the PRM forms below.
 The [Core 12895 decoder] describes a development FPGA build and supplies
 the development MOVE16 encodings. The retail V4 core to qualify is still open.

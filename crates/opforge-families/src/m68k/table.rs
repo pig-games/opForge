@@ -156,9 +156,17 @@ pub enum M68020MnemonicKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum M68080MnemonicKind {
+    CurrentVectorThree,
+    CurrentMultiple,
+    CurrentVmove,
+    CurrentVectorUnary,
+    CurrentVectorMemory,
     Addiw,
     Cmpiw,
     Clrq,
+    ClearBlock,
+    CurrentMac,
+    Move3q,
     Move2,
     Movex,
     Moveh,
@@ -236,6 +244,10 @@ pub enum M68080MnemonicKind {
 pub enum FpuMnemonicKind {
     Fnop,
     Fmove,
+    Floadm,
+    Fstorem,
+    Fload,
+    Fstore,
     Floadi,
     Fstorei,
     Fmoverz,
@@ -716,15 +728,33 @@ fn m68020_base_kind(base: &str) -> Option<M68020MnemonicKind> {
 
 fn m68080_base_kind(base: &str) -> Option<M68080MnemonicKind> {
     match base {
+        "VAND" | "VOR" | "VEOR" | "VANDN" | "VNOR" | "VADD" | "VSUB" | "VADDUS" | "VSUBUS"
+        | "VMUL88" | "VMULA" | "VMULHW" | "VMULLW" | "VAVG" => {
+            Some(M68080MnemonicKind::CurrentVectorThree)
+        }
+        "VMOVE8" | "VMOVE16" | "VMOVE16C" | "VMOVE32" => Some(M68080MnemonicKind::CurrentVmove),
+        "VLOADM" | "VSTOREM" | "DATASTM" | "DATALDM" | "ADDRSTM" | "ADDRLDM" => {
+            Some(M68080MnemonicKind::CurrentMultiple)
+        }
+        "P2C" | "UNPACKPIX" | "UNPACKBUSW" | "MERGEB" | "MERGEW" | "MERGEL" => {
+            Some(M68080MnemonicKind::CurrentVectorThree)
+        }
+        "SPLATB" | "SPLATW" | "SPLATL" | "VLSR1" | "VLSL1" => {
+            Some(M68080MnemonicKind::CurrentVectorUnary)
+        }
+        "STOREMASK" | "PACKPIX" => Some(M68080MnemonicKind::CurrentVectorMemory),
         "ADDIW" => Some(M68080MnemonicKind::Addiw),
         "CMPIW" => Some(M68080MnemonicKind::Cmpiw),
         "EXTUB" => Some(M68080MnemonicKind::Extub),
         "EXTUW" => Some(M68080MnemonicKind::Extuw),
         "PERM" => Some(M68080MnemonicKind::Perm),
         "MOVE2" => Some(M68080MnemonicKind::Move2),
+        "CLR8" | "CLR16" | "CLR32" => Some(M68080MnemonicKind::ClearBlock),
+        "MAAC" | "MSAC" | "MAAAC" | "MASAC" | "MSSAC" => Some(M68080MnemonicKind::CurrentMac),
         "MOVEX" => Some(M68080MnemonicKind::Movex),
         "MOVEH" => Some(M68080MnemonicKind::Moveh),
         "MOVIW" => Some(M68080MnemonicKind::Moviw),
+        "MOVE3Q" => Some(M68080MnemonicKind::Move3q),
         "MOV3Q" => Some(M68080MnemonicKind::Mov3q),
         "MOVS" => Some(M68080MnemonicKind::Movs),
         "MOVZ" => Some(M68080MnemonicKind::Movz),
@@ -918,6 +948,10 @@ fn fpu_base_kind(base: &str) -> Option<FpuMnemonicKind> {
     match base {
         "FNOP" => Some(FpuMnemonicKind::Fnop),
         "FMOVE" => Some(FpuMnemonicKind::Fmove),
+        "FLOADM" => Some(FpuMnemonicKind::Floadm),
+        "FSTOREM" => Some(FpuMnemonicKind::Fstorem),
+        "FLOAD" => Some(FpuMnemonicKind::Fload),
+        "FSTORE" => Some(FpuMnemonicKind::Fstore),
         "FLOADI" => Some(FpuMnemonicKind::Floadi),
         "FSTOREI" => Some(FpuMnemonicKind::Fstorei),
         "FMOVERZ" => Some(FpuMnemonicKind::Fmoverz),

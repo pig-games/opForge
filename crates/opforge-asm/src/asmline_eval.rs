@@ -822,7 +822,7 @@ impl<'a> AsmLine<'a> {
 /// and symbol lookup to family and CPU handlers.
 impl<'a> AssemblerContext for AsmLine<'a> {
     fn eval_expr(&self, expr: &Expr) -> Result<i64, String> {
-        if self.expr_requires_host_eval(expr) {
+        if Self::expr_requires_host_eval(expr) {
             return self
                 .eval_signed_host_expr(expr)
                 .map_err(|e| e.error.message().to_string());
@@ -1170,28 +1170,28 @@ impl<'a> AsmLine<'a> {
             || message.starts_with("missing required field '")
     }
 
-    fn expr_requires_host_eval(&self, expr: &Expr) -> bool {
+    fn expr_requires_host_eval(expr: &Expr) -> bool {
         match expr {
             Expr::Call { .. } => true,
             Expr::Indirect(inner, _)
             | Expr::IndirectLong(inner, _)
             | Expr::Immediate(inner, _)
-            | Expr::Unary { expr: inner, .. } => self.expr_requires_host_eval(inner),
-            Expr::Tuple(items, _) => items.iter().any(|item| self.expr_requires_host_eval(item)),
+            | Expr::Unary { expr: inner, .. } => Self::expr_requires_host_eval(inner),
+            Expr::Tuple(items, _) => items.iter().any(Self::expr_requires_host_eval),
             Expr::Ternary {
                 cond,
                 then_expr,
                 else_expr,
                 ..
             } => {
-                self.expr_requires_host_eval(cond)
-                    || self.expr_requires_host_eval(then_expr)
-                    || self.expr_requires_host_eval(else_expr)
+                Self::expr_requires_host_eval(cond)
+                    || Self::expr_requires_host_eval(then_expr)
+                    || Self::expr_requires_host_eval(else_expr)
             }
             Expr::Binary { left, right, .. } => {
-                self.expr_requires_host_eval(left) || self.expr_requires_host_eval(right)
+                Self::expr_requires_host_eval(left) || Self::expr_requires_host_eval(right)
             }
-            Expr::Member { base, .. } => self.expr_requires_host_eval(base),
+            Expr::Member { base, .. } => Self::expr_requires_host_eval(base),
             Expr::List(_, _)
             | Expr::Index { .. }
             | Expr::StructLiteral { .. }

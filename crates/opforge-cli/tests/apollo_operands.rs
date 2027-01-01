@@ -21,14 +21,15 @@ fn assemble(cpu: &str, syntax: &str, source: &str) -> Result<Vec<u8>, String> {
 
 #[test]
 fn apollo_postincrement_store_and_address_clear() {
-    // ApolloCrossDev 96bd2d8, patched vasm 2.0g -Fbin -m68080 -m68881 -opt-speed.
-    let source = " store d1,(a0)+\n store d7,(sp)+\n store e1,(a0)+\n store e8,(a1)+\n store d1,(b0)+\n store e23,(b7)+\n clr.l a1\n clr.l sp\n";
+    // Current 128-bit VMOVE forms, independently derived from the current
+    // field layout, including both halves of the vector register bank.
+    let source = " vmove16 v1,(a0)+\n vmove16 v7,(sp)+\n vmove16 v9,(a0)+\n vmove16 v16,(a1)+\n vmove16 v8,(a2)+\n vmove16 v31,(a7)+\n clr.l a1\n clr.l sp\n";
     for syntax in ["mot", "opforge"] {
         assert_eq!(
             assemble("68080", syntax, source).unwrap(),
             [
-                0xfe, 0x18, 0x10, 0x04, 0xfe, 0x1f, 0x70, 0x04, 0xfe, 0x18, 0x90, 0x04, 0xfe, 0x99,
-                0x00, 0x04, 0xff, 0x18, 0x10, 0x04, 0xff, 0x9f, 0xf0, 0x04, 0x42, 0x89, 0x42, 0x8f,
+                0x0e, 0xc1, 0x54, 0x18, 0x0e, 0xc7, 0x54, 0x1f, 0x0e, 0xc1, 0x55, 0x18, 0x0e, 0xc0,
+                0x56, 0x19, 0x0e, 0xc0, 0x55, 0x1a, 0x0e, 0xc7, 0x57, 0x1f, 0x42, 0x89, 0x42, 0x8f,
             ]
         );
     }
@@ -36,10 +37,16 @@ fn apollo_postincrement_store_and_address_clear() {
 
 #[test]
 fn apollo_forms_are_cpu_and_operand_specific() {
-    for source in [" clr.l a1\n", " store d1,(a0)+\n"] {
+    for source in [" clr.l a1\n", " vmove16 v1,(a0)+\n"] {
         assert!(assemble("68040", "mot", source).is_err(), "{source}");
     }
-    for source in [" clr.l b1\n", " store a1,(a0)+\n", " store d1,(d0)+\n"] {
+    for source in [
+        " clr.l b1\n",
+        " vmove16 a1,(a0)+\n",
+        " vmove16 v1,(d0)+\n",
+        " store d1,(a0)+\n",
+        " store e23,(b7)+\n",
+    ] {
         assert!(assemble("68080", "opforge", source).is_err(), "{source}");
     }
 }

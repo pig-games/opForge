@@ -1545,9 +1545,11 @@ impl<'a> AsmLine<'a> {
     ) -> bool {
         match operand {
             M68KFamilyOperand::DataRegister { .. }
+            | M68KFamilyOperand::DirectionalRegister { .. }
             | M68KFamilyOperand::AddressRegister { .. }
             | M68KFamilyOperand::SpecialRegister { .. }
             | M68KFamilyOperand::ControlRegister { .. }
+            | M68KFamilyOperand::VectorRegister { .. }
             | M68KFamilyOperand::FpuDataRegister { .. }
             | M68KFamilyOperand::FpuControlRegister { .. }
             | M68KFamilyOperand::AddressIndirect { .. }

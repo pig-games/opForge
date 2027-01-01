@@ -2574,3 +2574,10 @@ on the merged build. With 8 MiB the full 62,848-name stress case still
 returns 20 on both builds. A smaller test using the last two IDs checks
 owner-relative hits and misses at 8 MiB. The two positive packed-range cases
 described above also retain their original failures.
+
+## AmigaOS instruction selection, binding and layout
+
+The [A6000 comparison](amigaos-selection-and-layout.md) follows the
+instruction selector, lexical table, tokenizer, source translation and
+sizing changes from the preceding build. It separates release timings
+from diagnostic counts and emulator memory measurements.

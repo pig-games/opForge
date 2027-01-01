@@ -1,4 +1,4 @@
-; AB fixture: 68080 MOV3Q basic immediates
+; AB fixture: 68080 retired Line-A MOV3Q remains unavailable with Apollo mode
 
     .apollo on
 

@@ -33,7 +33,7 @@ const CASES: &[(&str, &str)] = &[
     ),
     (
         "m68080",
-        ".cpu m68080\non = 42\n fnop\n.apollo on\n mov3q #1,d0\n movs.b d0,d1\n.apollo off\n nop\n.apollo 1\n mov3q #-1,d2\n.byte on\n",
+        ".cpu m68080\non = 42\n fnop\n.apollo on\n moveq #1,d0\n movs.b d0,d1\n.apollo off\n nop\n.apollo 1\n moveq #-1,d2\n.byte on\n",
     ),
     (
         "m68020",
@@ -56,6 +56,7 @@ const REJECTIONS: &[(&str, &str)] = &[
     ("m68000", ".cpu m68000\n.fpu 68881\n nop\n"),
     ("m68020", ".cpu m68020\n.apollo on\n nop\n"),
     ("m68080", ".cpu m68080\n mov3q #1,d0\n"),
+    ("m68080", ".cpu m68080\n.apollo on\n mov3q #1,d0\n"),
     (
         "m68080",
         ".cpu m68080\n.apollo on\n.apollo off\n mov3q #1,d0\n",

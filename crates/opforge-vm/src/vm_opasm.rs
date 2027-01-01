@@ -419,6 +419,18 @@ pub(crate) fn parse_operand_expr_range(
             expression_tokens.first().map(|token| &token.kind),
             Some(TokenKind::Hash)
         );
+    if matches!(hints.syntax, OperandExprSyntax::Instruction) {
+        if let Some(expr) = parse_package_operand_surface(
+            expression_tokens,
+            hints,
+            expr_end_span,
+            boundary.end_token_text.as_deref(),
+            expr_parse_ctx,
+        )? {
+            operands.push(expr);
+            return Ok(());
+        }
+    }
     if core_expression || shared_atom {
         types::vm_work::event("operand.shared_expression_calls", 1);
         let expr = crate::vm_opcore::parse_expr_with_authoritative_exvm_contract_and_boundary(
@@ -431,18 +443,6 @@ pub(crate) fn parse_operand_expr_range(
         .unwrap_or_else(|err| Expr::Error(err.message, err.span));
         operands.push(expr);
         return Ok(());
-    }
-    if matches!(hints.syntax, OperandExprSyntax::Instruction) {
-        if let Some(expr) = parse_package_operand_surface(
-            expression_tokens,
-            hints,
-            expr_end_span,
-            boundary.end_token_text.as_deref(),
-            expr_parse_ctx,
-        )? {
-            operands.push(expr);
-            return Ok(());
-        }
     }
     let mut parse_inner =
         |inner_tokens: &[Token], inner_end_span: Span, inner_end_token_text: Option<String>| {
@@ -546,7 +546,68 @@ fn parse_package_operand_surface(
         .map_err(|err| {
             crate::runtime_parse_utils::runtime_bridge_error_to_parse_error(err, end_span)
         })?;
-    let surface = &route.operand_source;
+    let Some((result, callee)) = recognize_operand_surface(
+        &route.operand_source,
+        tokens,
+        mnemonic,
+        operand,
+        end_span,
+        false,
+    )?
+    else {
+        return Ok(None);
+    };
+    let separator = result.aux[1] as usize;
+    let postfix = result.flags & types::operand_surface::DIRECTION_RESULT != 0;
+    let boundary = tokens.get(separator).map_or(end_span, |token| token.span);
+    let left = parse_wrapped_operand_or_expr(
+        context,
+        &tokens[..separator],
+        boundary,
+        if postfix {
+            end_token_text.map(str::to_string)
+        } else {
+            Some(":".into())
+        },
+    )?;
+    let right = if postfix {
+        // A synthesized scalar carries the entire original modifier's extent.
+        Expr::Number(
+            result.aux[2].to_string(),
+            tokens
+                .get(separator)
+                .unwrap_or_else(|| tokens.last().expect("nonempty directional operand"))
+                .span,
+        )
+    } else {
+        parse_wrapped_operand_or_expr(
+            context,
+            &tokens[separator + 1..],
+            end_span,
+            end_token_text.map(str::to_string),
+        )?
+    };
+    let first = opcore::expression::expr_span(&left);
+    let last = opcore::expression::expr_span(&right);
+    Ok(Some(Expr::Call {
+        name: callee,
+        args: vec![left, right],
+        span: Span {
+            line: first.line,
+            col_start: first.col_start,
+            col_end: last.col_end,
+        },
+    }))
+}
+
+fn recognize_operand_surface(
+    surface: &crate::execution_model::OperandSourceRoute,
+    tokens: &[Token],
+    mnemonic: &str,
+    operand: u8,
+    end_span: Span,
+    directional_only: bool,
+) -> Result<Option<(opcore::macro_lexical::Descriptor, String)>, ParseError> {
     let (base, suffix) = mnemonic
         .split_once('.')
         .map_or((mnemonic, None), |(base, qualifier)| {
@@ -559,6 +620,19 @@ fn parse_package_operand_surface(
     else {
         return Ok(None);
     };
+    if (directional_only || tokens.len() == 1)
+        && !surface.program[4..surface.program.len() - 2]
+            .as_chunks::<{ types::operand_surface::ROW_BYTES }>()
+            .0
+            .iter()
+            .any(|row| {
+                row[6] == types::operand_surface::POSTFIX_DIRECTION
+                    && u16::from_be_bytes([row[0], row[1]]) == mnemonic as u16
+                    && row[3] == operand
+            })
+    {
+        return Ok(None);
+    }
     let qualifier = match suffix {
         None => 0,
         Some(suffix) => {
@@ -597,6 +671,12 @@ fn parse_package_operand_surface(
             TokenKind::CloseBrace => 13,
             TokenKind::OpenParen => 14,
             TokenKind::CloseParen => 15,
+            TokenKind::Operator(OperatorKind::Shl) => {
+                u16::from(types::operand_surface::POSTFIX_DIRECTION)
+            }
+            TokenKind::Operator(OperatorKind::Shr) => {
+                u16::from(types::operand_surface::SHIFT_RIGHT)
+            }
             _ => 0, // Nonstructural tokens, including literal payloads, are opaque.
         };
         let begin = u32::try_from(
@@ -644,34 +724,83 @@ fn parse_package_operand_surface(
             end_span
         },
     })?;
-    let Some(result) = results.first() else {
+    let Some(result) = results.into_iter().next() else {
         return Ok(None);
     };
-    let separator = result.aux[1] as usize;
-    let left = parse_wrapped_operand_or_expr(
-        context,
-        &tokens[..separator],
-        tokens[separator].span,
-        Some(":".into()),
-    )?;
-    let right = parse_wrapped_operand_or_expr(
-        context,
-        &tokens[separator + 1..],
+    if directional_only && result.flags & types::operand_surface::DIRECTION_RESULT == 0 {
+        return Ok(None);
+    }
+    let callee = &surface.names[result.aux[0] as usize];
+    let callee = format!(
+        "{}{callee}",
+        if result.flags & u16::from(types::operand_surface::DOTTED_CALLEE) != 0 {
+            "."
+        } else {
+            ""
+        }
+    );
+    Ok(Some((result, callee)))
+}
+
+/// Compatibility parser entry: run the same package recognition service, but
+/// parse its original operand prefix using the independent Rust grammar.
+#[allow(clippy::too_many_arguments)]
+pub fn rust_directional_operand_surface(
+    model: &HierarchyExecutionModel,
+    cpu_id: &str,
+    dialect_override: Option<&str>,
+    mnemonic: Option<&str>,
+    operand: usize,
+    tokens: &[Token],
+    end_span: Span,
+    end_token_text: Option<&str>,
+) -> Result<Option<Expr>, ParseError> {
+    let Some(mnemonic) = mnemonic else {
+        return Ok(None);
+    };
+    let Ok(operand) = u8::try_from(operand) else {
+        return Ok(None);
+    };
+    if operand > 2 {
+        return Ok(None);
+    }
+    let route = model
+        .resolve_parser_vm_route_for_assembler(cpu_id, dialect_override)
+        .map_err(|err| {
+            crate::runtime_parse_utils::runtime_bridge_error_to_parse_error(err, end_span)
+        })?;
+    let Some((result, name)) = recognize_operand_surface(
+        &route.operand_source,
+        tokens,
+        mnemonic,
+        operand,
         end_span,
+        true,
+    )?
+    else {
+        return Ok(None);
+    };
+    let prefix = result.aux[1] as usize;
+    let boundary = tokens.get(prefix).map_or(end_span, |token| token.span);
+    let left = opcore::parser::Parser::parse_compat_operand_base_from_tokens(
+        &tokens[..prefix],
+        boundary,
         end_token_text.map(str::to_string),
-    )?;
+    );
+    if let Expr::Error(message, span) = left {
+        return Err(ParseError { message, span });
+    }
+    let right = Expr::Number(
+        result.aux[2].to_string(),
+        tokens
+            .get(prefix)
+            .unwrap_or_else(|| tokens.last().expect("nonempty directional operand"))
+            .span,
+    );
     let first = opcore::expression::expr_span(&left);
     let last = opcore::expression::expr_span(&right);
-    let callee = &surface.names[result.aux[0] as usize];
     Ok(Some(Expr::Call {
-        name: format!(
-            "{}{callee}",
-            if result.flags & u16::from(types::operand_surface::DOTTED_CALLEE) != 0 {
-                "."
-            } else {
-                ""
-            }
-        ),
+        name,
         args: vec![left, right],
         span: Span {
             line: first.line,

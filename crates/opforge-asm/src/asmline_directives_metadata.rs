@@ -768,6 +768,10 @@ impl<'a> AsmLine<'a> {
     }
 
     pub fn expr_text_value(&self, expr: &Expr) -> Option<String> {
+        Self::expr_text_value_impl(expr)
+    }
+
+    fn expr_text_value_impl(expr: &Expr) -> Option<String> {
         match expr {
             Expr::Identifier(value, _) | Expr::Register(value, _) | Expr::Number(value, _) => {
                 Some(value.clone())
@@ -780,8 +784,8 @@ impl<'a> AsmLine<'a> {
                 ..
             } => Some(format!(
                 "{}-{}",
-                self.expr_text_value(left)?,
-                self.expr_text_value(right)?
+                Self::expr_text_value_impl(left)?,
+                Self::expr_text_value_impl(right)?
             )),
             _ => None,
         }

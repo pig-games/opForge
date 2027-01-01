@@ -5,7 +5,7 @@
 	.cpu 68020
 	.pub
 
-MAGIC = $42533534; BS54
+MAGIC = $42533535; BS55
 TARGET_PRESERVE_WRAPPERS = 1
 TARGET_NESTED_PATHS = 2
 TARGET_ADDITIVE_PATHS = 4
@@ -47,6 +47,7 @@ SHAPE_REGISTER_PREFIX_PAIR = 14
 SHAPE_REGISTER_VALUE_TRIPLE = 15
 SHAPE_REGISTER_TRIPLE = 16
 SHAPE_PREFIXED_REGISTER_QUAD = 17
+SHAPE_VALUE_QUAD = 18
 OPERAND_LIMIT = 4
 DictionaryEntry	.struct
 Length	.word ?
@@ -64,6 +65,8 @@ DICTIONARY_REFERENCE_MASK = $7fff
 DICTIONARY_REFERENCE_LIMIT = $8000
 CAPSULE_COMMON_POINTER = -4
 CAPSULE_SHARED_PREFIX = 8
+; CPU capsule allocation is independently bounded, not a general block limit.
+CAPSULE_LIMIT = 2*1024*1024
 SharedDictionary	.struct
 CommonBytes	.long ?
 DigestFirst	.long ?
@@ -162,8 +165,20 @@ NameDomainLow	.long ?
 DictionaryCapacity	.long ?
 ErrorDirective	.word ?  ; shared source diagnostic with one decoded literal string
 WarningDirective	.word ?  ; nonfatal final-pass source diagnostic with one literal string
+; Candidate dictionaries and consecutive windows of big-endian word IDs.
+; All offsets are absolute from the capsule base. Counts are records.
+Details	.long ?
+DetailCount	.long ?
+Stages	.long ?
+StageCount	.long ?
+Projections	.long ?
+ProjectionCount	.long ?
+StageLinks	.long ?
+ProjectionLinks	.long ?
+Exclusions	.long ?
+ExclusionEnd	.long ?
 	.endstruct
-HEADER_BYTES = Header.WarningDirective+2
+HEADER_BYTES = Header.ExclusionEnd+4
 
 ; Adjacent preparation-program fields share this bounded offset/extent pair.
 PreparationProgram	.struct
@@ -220,41 +235,51 @@ High	.long ?
 PARAMETER_BYTES = Parameter.High+4
 PARAMETER_LIMIT = 512
 
+; The first long remains the direct search key. Identity is the original
+; row ordinal, even when two rows share every immutable descriptor.
 Row	.struct
 Name	.word ?
 Qualifier	.byte ?
 Shape	.byte ?
 Owner	.byte ?
 Recipe	.byte ?
+Detail	.word ?  ; zero-based Detail ID
+Inputs	.long ?  ; StageLinks for a sequence, otherwise ProjectionLinks
+RoleInputs	.long ?  ; ProjectionLinks used during operand binding
+	.endstruct
+ROW_BYTES = Row.RoleInputs+4
+
+Detail	.struct
 Priority	.word ?
 Program	.word ?
 InputCount	.word ?
-Inputs	.long ?
 WidthRank	.byte ?
 Unstable	.byte ?
 MemberExcluded	.byte ?
 RequiredForms	.byte ?
 Mode	.word ?
-TupleClasses	.word ?  ; operand bytes: zero or required register class + 1
+TupleClasses	.word ?
 Exclusions	.long ?
 TableProgram	.word ?
-StateGuard	.word ?  ; one-based package state guard; zero means unguarded
-RequiredForm2	.byte ?  ; low nibble: third operand wrapper predicate
-TupleClass2	.byte ?  ; third operand register class + 1
-Diagnostic	.word ?  ; one-based offset in DiagnosticPool
-RoleCount	.word ?  ; complete independent numeric operand-role projections
+StateGuard	.word ?
+RequiredForm2	.byte ?
+TupleClass2	.byte ?
+Diagnostic	.word ?
+RoleCount	.word ?
 RoleReserved	.word ?
-RoleInputs	.long ?  ; flat Projection table; zero when RoleCount is zero
-.endstruct
-ROW_BYTES = Row.RoleInputs+4
+	.endstruct
+DETAIL_BYTES = Detail.RoleReserved+2
+LINK_BYTES = 2
+RECIPE_SEQUENCE = 9
+REGISTER_BYTES = 6; name, class and value words
 
 ; Each value diagnostic stores lengths for two literal/decimal/literal templates.
 DIAGNOSTIC_LENGTHS = 4
 DIAGNOSTIC_LITERAL_BIT = 15
 RECIPE_DIAGNOSTIC = 10
 DIAGNOSTIC_SHAPE = 254
-DIAGNOSTIC_ARITY_INVERT_BIT = 0; high byte of Row.Program
-DIAGNOSTIC_SPELLING_BIT = 7; high byte of Row.TableProgram
+DIAGNOSTIC_ARITY_INVERT_BIT = 0; high byte of Detail.Program
+DIAGNOSTIC_SPELLING_BIT = 7; high byte of Detail.TableProgram
 DIAGNOSTIC_ROOT = 0
 DIAGNOSTIC_PAREN = 1
 DIAGNOSTIC_TUPLE_FIRST = 2
@@ -295,12 +320,14 @@ PROJECTION_HASH_SCALAR = 25
 PROJECTION_PATH = 26
 PATH_STEP_BYTES = 4
 PATH_UNWRAP_PAREN = 1
+PATH_TUPLE_CHILD = 3
 PATH_REGISTER_VALUE = 4
 PATH_NAMED_REGISTER = 10
 PATH_ADDITIVE_LEFT = 11
 PATH_ADDITIVE_RIGHT = 12
 PATH_SIGNED_WORD = 13
 PATH_TUPLE_ARITY = 14
+PATH_PLACEHOLDER = 15
 PROJECTION_CALL_WRAPPED_REGISTER = 27
 PROJECTION_NAME_UNIQUENESS = 28
 PROJECTION_REGISTER_INDEX = 29
@@ -308,7 +335,12 @@ PROJECTION_WHOLE_REGISTER_LIST = 30
 PROJECTION_DEFAULT_SCALAR = 31
 PROJECTION_BARE_REGISTER_UPDATE = 32
 PROJECTION_CALL_INDEX = 33
+CALL_INDEX_DISTINCT_CHOICE = $fe
+CALL_INDEX_DISTINCT = $ff
 PROJECTION_BOUNDED_REGISTER = 34
+PROJECTION_CALL_REGISTER_CHOICE = 35
+PROJECTION_CALL_VALUE = 36
+PROJECTION_TUPLE_MEMBER = 37
 SCALAR_EXACT_SIGNED_BIT = 1
 
 Projection	.struct
@@ -320,15 +352,17 @@ ValueProgram	.word ?
 Reserved	.word ?
 .endstruct
 
+PROJECTION_BYTES = Projection.Reserved+2
+
 CallIndexProjection	.struct
 Kind	.byte ?
 Operand	.byte ?
 Class	.word ?
-Alignment	.byte ?  ; zero selects a single argument
+Alignment	.byte ?  ; zero selects a single argument, CALL_INDEX_DISTINCT selects distinct indices; choice uses Mask as alternate class
 Shift	.byte ?
 Mask	.word ?
 ValueProgram	.word ?
-Selector	.word ?  ; argument index or exact callee ID for an aligned pair
+Selector	.word ?  ; argument index or exact callee ID for a constrained pair
 	.endstruct
 
 BoundedRegisterProjection	.struct
@@ -343,6 +377,7 @@ Reserved	.word ?
 
 ; Projection kind 29 carries the optional second exact register requirement
 ; and an unsigned right shift and mask. FF/FFFF denotes a unary projection.
+; FF plus a non-FFFF OtherClass is an alternative class for the same operand.
 RegisterIndexProjection	.struct
 Kind	.byte ?
 Operand	.byte ?
@@ -386,8 +421,9 @@ Reserved	.byte ?
 Program	.word ?
 InputCount	.word ?
 Reserved2	.word ?
-Inputs	.long ?
+Inputs	.long ?  ; ProjectionLinks
 .endstruct
+STAGE_BYTES = SequenceStage.Inputs+4
 
 ; Program families are package kinds, never VM revision selectors.
 PROGRAM_FIXED = 1

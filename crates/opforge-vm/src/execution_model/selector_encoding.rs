@@ -2,8 +2,9 @@ use crate::binary_source_package::{
     indirect_value_source, value_projection_source, ValueProgramContext,
 };
 use crate::selector_encoding_utils::{
-    encode_fixed_width_value, encode_relative_offset, mode_key_operand_size, parse_register_index,
-    parse_register_index_projection, parse_register_index_xor, project_register_index,
+    encode_fixed_width_value, encode_relative_offset, mode_key_operand_size,
+    parse_register_class_choice, parse_register_index, parse_register_index_projection,
+    parse_register_index_xor, project_register_index,
 };
 use families::m65816::encode_runtime_operand_plan as encode_m65816_runtime_operand_plan;
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
@@ -860,6 +861,9 @@ fn project_expr_path(
         };
     }
 
+    if *terminal == "p" {
+        return Ok(matches!(current, Expr::Placeholder(_)).then_some(0));
+    }
     if let Some((negate, width)) = terminal
         .strip_prefix('w')
         .map(|width| (false, width))
@@ -965,7 +969,10 @@ fn project_expr_path(
         };
         return Ok((register.class == class).then_some(i64::from(register.index)));
     }
-    if *terminal == "s" {
+    if matches!(*terminal, "s" | "si") {
+        if *terminal == "si" && !matches!(current, Expr::Binary { .. }) {
+            return Ok(Some(0));
+        }
         let Expr::Binary {
             op: BinaryOp::Multiply,
             left,
@@ -1171,9 +1178,15 @@ fn project_source(
         Source::Indirect {
             index,
             class,
+            alternative,
             unary,
         } => Ok(project_indirect_register(
-            index, class, unary, input, expr_ctx,
+            index,
+            class,
+            alternative,
+            unary,
+            input,
+            expr_ctx,
         )),
         Source::Register {
             index,
@@ -1392,6 +1405,41 @@ fn project_runtime_input(
         }
         return Ok(Some(0));
     }
+    if let Some(rest) = source.strip_prefix("indirect_tuple_member") {
+        let Some((index, rest)) = rest.split_once(".item") else {
+            return Ok(None);
+        };
+        let Some((item, field)) = rest.split_once(".field") else {
+            return Ok(None);
+        };
+        let (Ok(index), Ok(item)) = (index.parse::<usize>(), item.parse::<usize>()) else {
+            return Ok(None);
+        };
+        let Some(expr) = input
+            .indirect_tuple(index)
+            .and_then(|items| items.get(item))
+        else {
+            return Ok(None);
+        };
+        let matched = match expr {
+            Expr::Member { field: actual, .. } => actual.eq_ignore_ascii_case(field),
+            // An exact declaration is a scalar tuple item. A forward name
+            // can otherwise change from a field projection to a scalar
+            // after sizing, leaving later labels at provisional offsets.
+            Expr::Identifier(name, _) => name.rsplit_once('.').is_some_and(|(_, actual)| {
+                let ctx = expr_ctx.assembler_ctx;
+                if !actual.eq_ignore_ascii_case(field) || ctx.has_symbol(name) {
+                    return false;
+                }
+                if ctx.pass() == 1 {
+                    ctx.request_layout_stabilization();
+                }
+                true
+            }),
+            _ => false,
+        };
+        return Ok(matched.then_some(0));
+    }
     if let Some(spec) = source.strip_prefix(MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX) {
         let scalar = if signed_source.is_some() {
             ExprPathScalar::Exact
@@ -1483,10 +1531,13 @@ fn project_runtime_input(
                 "semantic call-argument register-sequence source '{source}' requires a register class"
             ));
         };
-        let Some((class, alignment)) = rest.split_once(".align") else {
-            return Err(format!(
-                "semantic call-argument register-sequence source '{source}' requires an alignment"
-            ));
+        let distinct = rest.split_once(".distinct.callee=");
+        let (class, alignment) = if let Some((class, _)) = distinct {
+            (class, "1")
+        } else {
+            rest.split_once(".align").ok_or_else(|| format!(
+                "semantic call-argument register-sequence source '{source}' requires an alignment or distinct relation"
+            ))?
         };
         let index = index.parse::<usize>().map_err(|_| {
             format!(
@@ -1503,7 +1554,19 @@ fn project_runtime_input(
                 "semantic call-argument register-sequence source '{source}' has an invalid second argument"
             )
         })?;
-        let (class, projection) = parse_register_index_projection(class, source)?;
+        let (class, other_class, projection) = if class.starts_with("es") {
+            let (_, first, second, transform) =
+                parse_register_class_choice(&format!("0.class{class}"), source)?;
+            if distinct.is_none() || transform.shift != 0 || transform.mask != u16::MAX {
+                return Err(format!(
+                    "invalid alternate-class distinct call-pair source '{source}'"
+                ));
+            }
+            (first, Some(second), transform)
+        } else {
+            let (class, transform) = parse_register_index_projection(class, source)?;
+            (class, None, transform)
+        };
         let (alignment, expected_violation) = alignment
             .split_once(".violation-")
             .map_or((alignment, None), |(alignment, violation)| {
@@ -1512,6 +1575,7 @@ fn project_runtime_input(
         let (alignment, callee) = alignment
             .split_once(".callee=")
             .map_or((alignment, None), |(n, name)| (n, Some(name)));
+        let callee = distinct.map(|(_, name)| name).or(callee);
         let alignment = alignment.parse::<u16>().map_err(|_| {
             format!(
                 "semantic call-argument register-sequence source '{source}' has an invalid alignment"
@@ -1548,12 +1612,15 @@ fn project_runtime_input(
         let Some(second) = resolve_arg(second_arg) else {
             return Ok(None);
         };
-        if first.class != class || second.class != class {
+        if (first.class != class && Some(first.class) != other_class)
+            || (second.class != class && Some(second.class) != other_class)
+        {
             return Ok(None);
         }
         let aligned = first.index % alignment == 0;
         let consecutive = second.index == first.index.saturating_add(1);
         let matches_relation = match expected_violation {
+            None if distinct.is_some() => first.index != second.index,
             None => aligned && consecutive,
             Some("alignment") => !aligned && consecutive,
             Some("sequence") => aligned && !consecutive,
@@ -1570,6 +1637,29 @@ fn project_runtime_input(
             first.index,
             projection,
         ))));
+    }
+    if let Some(rest) = source
+        .strip_prefix(MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX)
+        .filter(|rest| rest.contains(".classes"))
+    {
+        let (operand, rest) = rest
+            .split_once(".arg")
+            .ok_or_else(|| format!("invalid call register choice '{source}'"))?;
+        let operand = operand
+            .parse::<usize>()
+            .map_err(|_| format!("invalid call register choice '{source}'"))?;
+        let (argument, first, second, transform) = parse_register_class_choice(rest, source)?;
+        let Some(Expr::Call { args, .. }) = input.expr(operand) else {
+            return Ok(None);
+        };
+        let Some(Expr::Register(id, _) | Expr::Identifier(id, _)) = args.get(argument) else {
+            return Ok(None);
+        };
+        let Some(register) = expr_ctx.register(id) else {
+            return Ok(None);
+        };
+        return Ok(matches!(register.class, c if c == first || c == second)
+            .then(|| i64::from(project_register_index(register.index, transform))));
     }
     let call_arg_register = source
         .strip_prefix(MODE_SELECTOR_PLAN_CALL_ARG_INDIRECT_REGISTER_PREFIX)
@@ -1900,8 +1990,10 @@ fn project_runtime_input(
         let index = index.parse::<usize>().map_err(|_| {
             format!("semantic immediate source '{source}' has an invalid expression")
         })?;
-        let Some(Expr::Immediate(inner, _)) = input.expr(index) else {
-            return Ok(None);
+        let inner = match input.expr(index) {
+            Some(Expr::Immediate(inner, _)) => inner.as_ref(),
+            Some(inner) if input.shape_key.split('_').nth(index) == Some("immediate") => inner,
+            _ => return Ok(None),
         };
         return Ok(Some(scalar_encoding_input(inner, expr_ctx)?));
     }
@@ -1984,6 +2076,41 @@ fn project_runtime_input(
                 return Ok(None);
             };
             Some(value)
+        } else if let Some(spec) = projected_source
+            .strip_prefix(MODE_SELECTOR_PLAN_EXPR_PATH_PREFIX)
+            .filter(|spec| {
+                value_program.context.is_none()
+                    && spec.rsplit_once('/').is_some_and(|(_, terminal)| {
+                        terminal
+                            .strip_prefix('r')
+                            .is_some_and(|class| class.parse::<u16>().is_ok())
+                    })
+            })
+        {
+            // The existing v1 native projection ABI applies a value program
+            // to a resolved register-expression path just as it does to a
+            // direct register. Keep the desktop evaluator in lockstep.
+            project_expr_path(spec, ExprPathScalar::Exact, input, expr_ctx)?
+        } else if value_program.context.is_none()
+            && matches!(
+                Source::decode(projected_source),
+                Ok(Source::Indirect { .. } | Source::Tuple { .. })
+            )
+        {
+            // The native projection record already supports applying a value program
+            // to wrapped or tuple register observations. Keep the desktop evaluator
+            // aligned without assigning any CPU-specific meaning to register indices.
+            let Some(value) = project_source(
+                &Source::decode(projected_source)?,
+                input,
+                expr_ctx,
+                diagnostic,
+            )?
+            else {
+                // Structural register mismatch is not an unresolved scalar.
+                return Ok(None);
+            };
+            Some(value)
         } else if let Some((index, bracketed)) = indirect_value_source(projected_source) {
             let index = index
                 .parse::<usize>()
@@ -2055,6 +2182,35 @@ fn project_runtime_input(
                 return Ok(None);
             }
             project_value(item)?
+        } else if let Some(spec) =
+            projected_source.strip_prefix(MODE_SELECTOR_PLAN_CALL_ARG_VALUE_PREFIX)
+        {
+            let (index, argument) = spec
+                .split_once(".arg")
+                .ok_or_else(|| format!("invalid call value-program source '{source}'"))?;
+            let index = index
+                .parse::<usize>()
+                .map_err(|_| format!("invalid call value-program source '{source}'"))?;
+            let argument = argument
+                .parse::<usize>()
+                .map_err(|_| format!("invalid call value-program argument '{source}'"))?;
+            let Some(Expr::Call { args, .. }) = input.expr(index) else {
+                return Ok(None);
+            };
+            let Some(expr) = args.get(argument) else {
+                return Ok(None);
+            };
+            project_value(expr)?
+        } else if value_program.context.is_none()
+            && projected_source.starts_with(MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX)
+        {
+            // Register identity projections are complete observations, not
+            // provisional scalar expressions. Never fabricate a value when
+            // either register has the wrong class or cannot be resolved.
+            let Some(value) = project_register_input(projected_source, "", input, expr_ctx)? else {
+                return Ok(None);
+            };
+            Some(value)
         } else {
             return Err(format!(
                 "semantic value-program source '{source}' uses an unsupported v1 projection"
@@ -2417,6 +2573,17 @@ fn project_register_input(
             projection,
         ))));
     }
+    if register_spec.contains(".classes") {
+        let (index, first, second, transform) = parse_register_class_choice(register_spec, source)?;
+        let Some(register) = input
+            .expr(index)
+            .and_then(|expr| semantic_resolved_register(expr, expr_ctx))
+        else {
+            return Ok(None);
+        };
+        return Ok((register.class == first || register.class == second)
+            .then(|| i64::from(project_register_index(register.index, transform))));
+    }
     let ((index, class), projection) = parse_register_index(register_spec, source)?;
     Ok(resolved_register_index(
         index, class, projection, input, expr_ctx,
@@ -2437,6 +2604,7 @@ fn resolved_register_index(
 fn project_indirect_register(
     index: usize,
     class: u16,
+    alternative: Option<u16>,
     unary: Option<UnaryOp>,
     input: &SelectorInput<'_>,
     expr_ctx: &SelectorExprContext<'_>,
@@ -2450,7 +2618,7 @@ fn project_indirect_register(
         return None;
     };
     semantic_resolved_register(inner, expr_ctx)
-        .filter(|register| register.class == class)
+        .filter(|register| register.class == class || alternative == Some(register.class))
         .map(|register| i64::from(register.index))
 }
 
@@ -2662,6 +2830,39 @@ fn semantic_fixup_plan_inputs(
                 return Ok(None);
             }
             Some(Cow::Borrowed(base.as_ref()))
+        } else if let Some(rest) = source.strip_prefix("indirect_tuple_member") {
+            let Some((index, rest)) = rest.split_once(".item") else {
+                return Ok(None);
+            };
+            let Some((item, field)) = rest.split_once(".field") else {
+                return Ok(None);
+            };
+            let (Ok(index), Ok(item)) = (index.parse::<usize>(), item.parse::<usize>()) else {
+                return Ok(None);
+            };
+            let Some(expr) = input
+                .indirect_tuple(index)
+                .and_then(|items| items.get(item))
+            else {
+                return Ok(None);
+            };
+            match expr {
+                Expr::Member {
+                    base,
+                    field: actual,
+                    ..
+                } if actual.eq_ignore_ascii_case(field) => Some(Cow::Borrowed(base.as_ref())),
+                Expr::Identifier(name, span) => {
+                    let Some((base, actual)) = name.rsplit_once('.') else {
+                        return Ok(None);
+                    };
+                    if !actual.eq_ignore_ascii_case(field) {
+                        return Ok(None);
+                    }
+                    Some(Cow::Owned(Expr::Identifier(base.to_string(), *span)))
+                }
+                _ => return Ok(None),
+            }
         } else if let Some(tuple_spec) =
             source.strip_prefix(MODE_SELECTOR_PLAN_INDIRECT_TUPLE_VALUE_PREFIX)
         {

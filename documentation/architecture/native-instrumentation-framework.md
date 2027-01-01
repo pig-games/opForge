@@ -366,6 +366,13 @@ unchanged.
 assembly gate when memory telemetry is active. `MEMORY_INPUT_BEGIN/END` measure
 physical line collection alone, before lowering or parsing, and
 `MEMORY_INPUT_READ` counts DOS refills within that scope, including EOF reads.
+The [physical reader](../../native/motorola68000/amigaos/assembler/source/acquisition_reader.i)
+brackets `lines.next` and updates `State.SourceBytes` before closing the clock.
+This covers successful, rejected and unterminated final lines. The separate
+[discovery scan](../../native/motorola68000/amigaos/assembler/source/acquisition_scan.i)
+does not enter the clock. Run the `compact_physical_line_` guest tests with
+`OPFORGE_COMPARE_MEMORY=1 OPFORGE_INPUT_DETAIL=1` to check the measured byte
+counts and error handling.
 At byte 2260, a u64 E-clock total is followed by u32 collection-call, consumed-byte
 and refill counts. Consumed bytes include LF and any rejected overflow byte;
 discovery scans and reads outside collection are excluded. Error bit 512 indicates

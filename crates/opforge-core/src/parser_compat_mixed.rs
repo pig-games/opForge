@@ -10,10 +10,10 @@ fn is_m68k_cas2_mnemonic(name: &str) -> bool {
     base_mnemonic_name(name).eq_ignore_ascii_case("CAS2")
 }
 
-fn is_m68k_long_divide_pair_mnemonic(name: &str) -> bool {
+fn is_m68k_long_arithmetic_pair_mnemonic(name: &str) -> bool {
     matches!(
         base_mnemonic_name(name).to_ascii_uppercase().as_str(),
-        "DIVS" | "DIVU" | "DIVSL" | "DIVUL"
+        "DIVS" | "DIVU" | "DIVSL" | "DIVUL" | "MULS" | "MULU"
     )
 }
 
@@ -335,7 +335,7 @@ fn parse_m68k_predecrement_operand(tokens: &[Token]) -> Option<Expr> {
     })
 }
 
-fn parse_statement_operand_base(
+pub(super) fn parse_statement_operand_base(
     tokens: &[Token],
     end_span: Span,
     end_token_text: Option<String>,
@@ -424,7 +424,7 @@ fn parse_m68k_statement_operand_tokens(
     }
 
     if (mnemonic.is_some_and(is_m68k_cas2_mnemonic) && operand_index <= 2)
-        || (mnemonic.is_some_and(is_m68k_long_divide_pair_mnemonic) && operand_index == 1)
+        || (mnemonic.is_some_and(is_m68k_long_arithmetic_pair_mnemonic) && operand_index == 1)
     {
         if let Some(colon_index) = find_top_level_token(tokens, TokenKind::Colon) {
             let colon_span = tokens[colon_index].span;
@@ -520,8 +520,18 @@ fn parse_m68k_statement_operand(
     parser: &mut Parser,
     mnemonic: Option<&str>,
     operand_index: usize,
+    surface: &mut CompatOperandSurface<'_>,
 ) -> Result<Expr, ParseError> {
     let (tokens, end_span, end_token_text) = take_statement_operand_tokens(parser);
+    if let Some(expr) = surface(
+        mnemonic,
+        operand_index,
+        &tokens,
+        end_span,
+        end_token_text.as_deref(),
+    )? {
+        return Ok(expr);
+    }
     Ok(parse_m68k_statement_operand_tokens(
         &tokens,
         end_span,
@@ -531,7 +541,10 @@ fn parse_m68k_statement_operand(
     ))
 }
 
-pub(super) fn parse_compat_mixed_line(parser: &mut Parser) -> Result<LineAst, ParseError> {
+pub(super) fn parse_compat_mixed_line(
+    parser: &mut Parser,
+    surface: &mut CompatOperandSurface<'_>,
+) -> Result<LineAst, ParseError> {
     if parser.tokens.is_empty() {
         return Ok(LineAst::Empty);
     }
@@ -806,7 +819,8 @@ pub(super) fn parse_compat_mixed_line(parser: &mut Parser) -> Result<LineAst, Pa
             span,
         }) => {
             let mut name = name;
-            if name.to_ascii_uppercase().ends_with(".S")
+            if (name.to_ascii_uppercase().ends_with(".S")
+                || name.to_ascii_uppercase().ends_with(".B"))
                 && matches!(
                     parser.tokens.get(parser.index),
                     Some(Token {
@@ -834,42 +848,14 @@ pub(super) fn parse_compat_mixed_line(parser: &mut Parser) -> Result<LineAst, Pa
         if parser.consume_comma() {
             let comma_span = parser.prev_span();
             operands.push(Expr::Number("0".to_string(), comma_span));
-            match parse_m68k_statement_operand(parser, mnemonic.as_deref(), operands.len()) {
-                Ok(expr) => operands.push(expr),
-                Err(err) => {
-                    operands.push(Expr::Error(err.message, err.span));
-                    return Ok(LineAst::Statement(StatementAst {
-                        label,
-                        mnemonic,
-                        operands,
-                    }));
-                }
-            }
-        } else {
-            match parse_m68k_statement_operand(parser, mnemonic.as_deref(), operands.len()) {
-                Ok(expr) => operands.push(expr),
-                Err(err) => {
-                    operands.push(Expr::Error(err.message, err.span));
-                    return Ok(LineAst::Statement(StatementAst {
-                        label,
-                        mnemonic,
-                        operands,
-                    }));
-                }
-            }
         }
+        let expr =
+            parse_m68k_statement_operand(parser, mnemonic.as_deref(), operands.len(), surface)?;
+        operands.push(expr);
         while parser.consume_comma() {
-            match parse_m68k_statement_operand(parser, mnemonic.as_deref(), operands.len()) {
-                Ok(expr) => operands.push(expr),
-                Err(err) => {
-                    operands.push(Expr::Error(err.message, err.span));
-                    return Ok(LineAst::Statement(StatementAst {
-                        label,
-                        mnemonic,
-                        operands,
-                    }));
-                }
-            }
+            let expr =
+                parse_m68k_statement_operand(parser, mnemonic.as_deref(), operands.len(), surface)?;
+            operands.push(expr);
         }
     }
 

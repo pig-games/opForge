@@ -18,9 +18,9 @@ SourceStart	.long ?
 SourceEnd	.long ?
 Callee	.long ?
 Separator	.long ?
-Reserved	.long ?
+Direction	.long ?
 	.endstruct
-DESCRIPTOR_BYTES = Descriptor.Reserved+4
+DESCRIPTOR_BYTES = Descriptor.Direction+4
 	.priv
 Work	.struct
 Record	.long ?
@@ -190,6 +190,10 @@ facet
 	beq.w facetKind
 	cmpi.w #abi.PRVM_TOKEN_KIND_COLON, d0
 	beq.w facetKind
+	cmpi.w #abi.PRVM_OPERAND_SURFACE_POSTFIX_DIRECTION, d0
+	beq.w facetKind
+	cmpi.w #abi.PRVM_OPERAND_SURFACE_SHIFT_RIGHT, d0
+	beq.w facetKind
 	cmpi.w #abi.PRVM_TOKEN_KIND_OPEN_BRACKET, d0
 	blo.w opaque
 	cmpi.w #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, d0
@@ -229,15 +233,29 @@ invoke
 	beq.w nextOperand
 	movea.l abi.PRVM_FRAME_RESULT_PTR(a4), a0
 	move.l Descriptor.Separator(a0), d0
+	cmp.l Work.Count(a5), d0
+	bne.w facetOffset
+	move.l Descriptor.SourceEnd(a0), d1
+	bra.w saveOffset
+facetOffset
 	mulu.w #abi.PRVM_TOKEN_RECORD_SIZE, d0
 	lea Work.Facets(a5), a0
 	adda.l d0, a0
+	move.l abi.TokenRecord.SourceStart(a0), d1
+saveOffset
 	move.l Work.Ordinal(a5), d0
 	lsl.l #2, d0
 	lea Work.Separators(a5), a1
-	move.l abi.TokenRecord.SourceStart(a0), 0(a1, d0.l)
+	move.l d1, 0(a1, d0.l)
 	addq.l #7, Work.Growth(a5)
 	movea.l abi.PRVM_FRAME_RESULT_PTR(a4), a0
+	btst #2, Descriptor.Flags+1(a0)
+	beq.w dottedGrowth
+	addq.l #6, Work.Growth(a5)
+	cmp.l Descriptor.SourceEnd(a0), d1
+	beq.w dottedGrowth
+	subq.l #1, Work.Growth(a5)
+dottedGrowth
 	btst #1, Descriptor.Flags+1(a0)
 	bne.w nextOperand
 	; An undotted envelope adds six bytes; the dotted form adds seven.
@@ -298,10 +316,19 @@ callee
 	adda.l 0(a6, d0.l), a1
 	bsr.w copy
 	move.b #abi.PRVM_TOKEN_KIND_COMMA, (a3)+
+	btst #2, Descriptor.Flags+1(a2)
+	beq.w separated
+	move.b #abi.PRVM_TOKEN_KIND_NUMBER, (a3)+
+	move.l Descriptor.Direction(a2), (a3)+
+	movea.l Work.Record(a5), a0
+	adda.l Descriptor.SourceEnd(a2), a0
+	bra.w closeCall
+separated
 	addq.l #1, a0
 	movea.l Work.Record(a5), a1
 	adda.l Descriptor.SourceEnd(a2), a1
 	bsr.w copy
+closeCall
 	move.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, (a3)+
 nextStage
 	addq.l #1, d6
@@ -347,7 +374,11 @@ notify	.block
 	lsl.l #2, d1
 	lea Work.Separators(a5), a6
 	move.l 0(a6, d1.l), d1
-	bra.w invoke
+	btst #2, Descriptor.Flags+1(a2)
+	beq.w invoke
+	movea.l Work.Record(a5), a1
+	adda.l d1, a1
+	bra.w ordinary
 ordinary
 	suba.l a2, a2
 	moveq #-1, d1

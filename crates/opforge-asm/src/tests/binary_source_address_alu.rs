@@ -1,5 +1,6 @@
 //! Package-owned address ALU sources and their live Hunk relocations.
 use super::*;
+use crate::native_runtime_package::inspect;
 
 const FORMS: [(&str, u16); 6] = [
     ("adda.w", 0xd0f9),
@@ -208,23 +209,20 @@ fn compact_address_alu_memory_packet_sequences() {
                         == candidate.mnemonic
                         && packet[row + 2] == candidate.qualifier.unwrap() as u8 + 1
                         && packet[row + 3] == 6
-                        && u16::from_be_bytes(packet[row + 6..row + 8].try_into().unwrap()) == 9
+                        && inspect::detail_word(&packet, row, 0).unwrap() == 9
                 })
                 .expect("exported bare-memory candidate");
             assert_eq!(packet[row + 5], 9);
+            assert_eq!(inspect::detail_word(&packet, row, 4).unwrap(), 3);
+            let stages = inspect::inputs(&packet, row).unwrap();
             assert_eq!(
-                u16::from_be_bytes(packet[row + 10..row + 12].try_into().unwrap()),
-                3
-            );
-            let stages = long(&packet, row + 12);
-            assert_eq!(
-                [packet[stages], packet[stages + 12], packet[stages + 24]],
+                [packet[stages[0]], packet[stages[1]], packet[stages[2]]],
                 [0, 1, 2]
             );
-            let inputs = long(&packet, stages + 8);
-            assert_eq!(&packet[inputs..inputs + 4], &[1, 1, 0, 1]);
-            assert_eq!(&packet[inputs + 12..inputs + 16], &[15, 0, 0, 0]);
-            let fixup_inputs = long(&packet, stages + 24 + 8);
+            let inputs = inspect::stage_inputs(&packet, stages[0]).unwrap();
+            assert_eq!(&packet[inputs[0]..inputs[0] + 4], &[1, 1, 0, 1]);
+            assert_eq!(&packet[inputs[1]..inputs[1] + 4], &[15, 0, 0, 0]);
+            let fixup_inputs = inspect::stage_inputs(&packet, stages[2]).unwrap()[0];
             assert_eq!(&packet[fixup_inputs..fixup_inputs + 4], &[15, 0, 0, 0]);
         }
     }
@@ -305,32 +303,29 @@ fn compact_address_alu_member_packet_sequences() {
                 u16::from_be_bytes(packet[row..row + 2].try_into().unwrap()) == name
                     && packet[row + 2] == qualifier
                     && packet[row + 3] == 6
-                    && u16::from_be_bytes(packet[row + 6..row + 8].try_into().unwrap()) == 5
+                    && inspect::detail_word(&packet, row, 0).unwrap() == 5
                     && packet[row + 5] == 9
                     && {
                         // An indexed-address sequence also has priority 5.
                         // Select the package's member-shape match explicitly.
-                        let stages = long(&packet, row + 12);
-                        let inputs = long(&packet, stages + 8);
-                        packet[stages] == 0 && packet[inputs..inputs + 2] == [19, 0]
+                        let stages = inspect::inputs(&packet, row).unwrap();
+                        let inputs = inspect::stage_inputs(&packet, stages[0]).unwrap();
+                        packet[stages[0]] == 0 && packet[inputs[0]..inputs[0] + 2] == [19, 0]
                     }
             })
             .expect("explicit member candidate must be exported");
         assert_eq!(packet[row + 5], 9);
+        assert_eq!(inspect::detail_word(&packet, row, 4).unwrap(), 3);
+        let stages = inspect::inputs(&packet, row).unwrap();
         assert_eq!(
-            u16::from_be_bytes(packet[row + 10..row + 12].try_into().unwrap()),
-            3
-        );
-        let stages = long(&packet, row + 12);
-        assert_eq!(
-            [packet[stages], packet[stages + 12], packet[stages + 24]],
+            [packet[stages[0]], packet[stages[1]], packet[stages[2]]],
             [0, 1, 2]
         );
-        let inputs = long(&packet, stages + 8);
-        assert_eq!(&packet[inputs..inputs + 2], &[19, 0]);
-        assert_eq!(&packet[inputs + 2..inputs + 4], &field.to_be_bytes());
-        assert_eq!(&packet[inputs + 12..inputs + 16], &[1, 1, 0, 1]);
-        let fixup = long(&packet, stages + 24 + 8);
+        let inputs = inspect::stage_inputs(&packet, stages[0]).unwrap();
+        assert_eq!(&packet[inputs[0]..inputs[0] + 2], &[19, 0]);
+        assert_eq!(&packet[inputs[0] + 2..inputs[0] + 4], &field.to_be_bytes());
+        assert_eq!(&packet[inputs[1]..inputs[1] + 4], &[1, 1, 0, 1]);
+        let fixup = inspect::stage_inputs(&packet, stages[2]).unwrap()[0];
         assert_eq!(&packet[fixup..fixup + 2], &[16, 0]);
         assert_eq!(&packet[fixup + 2..fixup + 4], &field.to_be_bytes());
     }

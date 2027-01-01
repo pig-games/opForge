@@ -2037,10 +2037,10 @@ aliasLoop
 	bne.w templateAlias
 	moveq #0, d0
 	move.w Item.Qualifier(a1), d0
-	bsr.w entryPath
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.entryPath
 	bne.w bad
 	move.l d1, d0
-	lea layout.LEXICAL_STATE(a6), a0
 	jsr lexical.lastComponent
 	bne.w bad
 	cmp.l RESOLVE_FIRST+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d1
@@ -2072,10 +2072,10 @@ aliasFound
 	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
 	bne.w aliasProvider
 	move.l d0, d7
-	bsr.w entryPath
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.entryPath
 	bne.w bad
 	move.l d1, d3
-	lea layout.LEXICAL_STATE(a6), a0
 	move.l RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d0
 	move.l d5, d2
 	jsr lexical.prefixAt
@@ -2142,12 +2142,12 @@ fullLoop
 	move.w Item.Target(a1), d0
 	btst #RESOLVE_TEMPLATE_CHECK_BIT, RESOLVE_MODE+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES+3(sp)
 	bne.w templateFullPath
-	bsr.w entryPath
+	lea layout.LEXICAL_STATE(a6), a0
+	jsr lexical.entryPath
 	bne.w bad
 	cmp.l d6, d2
 	bhs.w fullNext
 	move.l RESOLVE_PATH+RESOLVE_SAVED_BYTES+PROXY_FLAGS_BYTES(sp), d0
-	lea layout.LEXICAL_STATE(a6), a0
 	jsr lexical.hasPrefix
 	beq.w matchedFullPath
 	cmpi.l #1, d0
@@ -3487,26 +3487,6 @@ loadQualifiedSpelling	.block
 	movem.l (sp)+, d1/a0
 	rts
 	.bend  ; loadQualifiedSpelling
-
-; D0=entry index,A6=scope. D0/CCR=status,D1=path,D2=length. Other regs kept.
-entryPath	.block
-	movem.l a0-a1, -(sp)
-	suba.w #records.ENTRY_BYTES, sp
-	andi.l #$ffff, d0
-	lea layout.LEXICAL_STATE(a6), a0
-	movea.l sp, a1
-	jsr lexical.readEntry
-	bne.w done
-	moveq #0, d2
-	move.w records.Entry.Length(a1), d2
-	move.l records.Entry.Name(a1), d0
-	jsr lexical.namePath
-done
-	adda.w #records.ENTRY_BYTES, sp
-	movem.l (sp)+, a0-a1
-	tst.l d0
-	rts
-	.bend  ; entryPath
 
 ; D0=entry index,A1=caller NAME_BYTES buffer,A6=scope state.
 ; A0/D0=owned full bytes; D1/A1 scratch.

@@ -45,7 +45,7 @@ semantic replay confirm the selections before output is published.
 ## Sequential pipeline activation
 
 The native package builder lowers every target in a catalog with one ordered
-name seed. BS43 records its domain identity and a shared dictionary capacity.
+name seed. BS55 records its domain identity and a shared dictionary capacity.
 Each package supplies its own grammar, qualifiers and candidate rows. A CPU
 argument has a dedicated dictionary role, so accepting catalog aliases does
 not change ordinary statement and value binding.
@@ -693,7 +693,7 @@ actual measurement; image reservation alone cannot establish peak memory.
 
 ### Text integration checkpoint
 
-The current BS40 container has a 246-byte header. TextPlan/TextPlanBytes are at
+The [BS55 header](../architecture/native-package-candidates.md) stores TextPlan/TextPlanBytes at
 bytes 212/216, followed by the DS directive ID and shared statement compiler,
 matcher and head programs. Generated macro calls reuse the ordinary call program:
 one TKVM pass feeds both packing and VM-selected argument descriptors. The

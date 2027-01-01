@@ -4,6 +4,69 @@
 
 	.pub
 
+; A0/D0=complete spelling, A1=scope. D0/CCR=0 for a visible declaration
+; or known configuration value, 1 otherwise. No identities are allocated.
+; Other registers preserved.
+probeDeclaration	.block
+	movem.l d1-d3/a0-a3/a6, -(sp)
+	movea.l a1, a6
+	.VIEW_ENTER a6
+	bsr.w declaredName
+	.VIEW_LEAVE a6
+	movem.l (sp)+, d1-d3/a0-a3/a6
+	tst.l d0
+	rts
+	.bend  ; probeDeclaration
+
+; A0/D0=complete spelling, A1=scope, D1=already bound candidate base.
+; Return an occurrence ID until later declarations are known. The base is
+; optional since a declaration for the full spelling takes precedence.
+; D0/CCR=status, D1=ID. Other registers preserved.
+deferTupleMember	.block
+	movem.l d2-d5/a0-a4/a6, -(sp)
+	movea.l a1, a6
+	.VIEW_ENTER a6
+	move.l d1, d5
+	cmp.w layout.State.Base(a6), d1
+	blo.w unchanged
+	tst.w layout.State.PreviewBinding(a6)
+	bne.w unchanged
+	bsr.w bindOrigin
+	bne.w bad
+	move.l d1, d0
+	bsr.w createBindingProxy
+	bne.w bad
+	move.l d1, d4
+	move.l d5, d0
+	sub.w layout.State.Base(a6), d0
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	ori.w #OPTIONAL_REFERENCED, records.Entry.Flags(a3)
+	.VIEW_WRITE a6, a3, bad
+	lea MODULE_STATE(a6), a0
+	move.l d5, d0
+	sub.w layout.State.Base(a6), d0
+	jsr modules.reference
+	move.l d4, d0
+	sub.w layout.State.Base(a6), d0
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	move.w #records.PROXY_TUPLE_MEMBER, records.Entry.ScopeKind(a3)
+	addq.w #1, d5
+	beq.w bad
+	move.w d5, records.Entry.MemberBase(a3)
+	.VIEW_WRITE a6, a3, bad
+	move.l d4, d1
+unchanged
+	moveq #0, d0
+	bra.w done
+bad
+	moveq #1, d0
+done
+	.VIEW_LEAVE a6
+	movem.l (sp)+, d2-d5/a0-a4/a6
+	tst.l d0
+	rts
+	.bend  ; deferTupleMember
+
 ; A0=scope,A1=configured values Owner. Publish finalized immutable numeric plans;
 ; unchanged bytes may reuse this destination owner's validated installation.
 ; D0/CCR=status; others preserved. Names and preparation storage never escape.
@@ -408,6 +471,8 @@ scan
 	bne.w fallback
 	moveq #0, d1
 	move.w records.Entry.Target(a3), d1
+	cmpi.w #records.PROXY_TUPLE_MEMBER, records.Entry.ScopeKind(a4)
+	beq.w completeDeclaration
 	move.l d1, d0
 	sub.w layout.State.Base(a6), d0
 	.VIEW_READ a6, d0, a2, ViewFrame.Entry2, a6, bad
@@ -437,6 +502,21 @@ completeDeclaration
 	bne.w done
 	bra.w next
 fallback
+	cmpi.w #records.PROXY_TUPLE_MEMBER, records.Entry.ScopeKind(a4)
+	bne.w valueProxy
+	; No exact field. Resolve the saved base and retain the package suffix.
+	clr.w records.Entry.ScopeKind(a4)
+	moveq #0, d0
+	move.w records.Entry.MemberBase(a4), d0
+	beq.w bad
+	subq.w #1, d0
+	sub.w layout.State.Base(a6), d0
+	bcs.w bad
+	.VIEW_READ a6, d0, a3, ViewFrame.Entry3, a6, bad
+	moveq #0, d1
+	move.w records.Entry.Target(a3), d1
+	bra.w completeDeclaration
+valueProxy
 	moveq #0, d0
 	move.w layout.State.Base(a6), d0
 	add.l d7, d0

@@ -1,6 +1,15 @@
 #[path = "tests/tkvm_abi_wire.rs"]
 mod tkvm_abi_wire;
 
+#[path = "tests/m68080_address_integer.rs"]
+mod m68080_address_integer;
+
+#[path = "tests/m68080_long_counter.rs"]
+mod m68080_long_counter;
+
+#[path = "tests/m68080_short_branch.rs"]
+mod m68080_short_branch;
+
 #[path = "tests/conditional_short_circuit.rs"]
 mod conditional_short_circuit;
 #[path = "tests/native_api_surface.rs"]
@@ -2323,7 +2332,7 @@ fn assemble_example_with_base_and_defines_in_mode(
 
     if let Err(err) = &result {
         if !allow_error_outputs {
-            return Err(err.to_string());
+            return Err(format!("{err}: {:?}", err.diagnostics()));
         }
     }
     if let Ok(report) = &result {
@@ -3995,11 +4004,11 @@ fn m68080_integer_slice() {
         "    MOVEX.L D0,D1",
         "    MOVEH (A0),D3",
         "    MOVE2.W (A0),.pair(D2,D3)",
-        "    MOVZ2.W (A0),.pair(D4,D5)",
-        "    TOUCH (A1)",
+        "    CLR8 (A1)",
+        "    CLR16 (A2)+",
         "    MOVIW.L #$1122,D2",
         "    .apollo on",
-        "    MOV3Q #7,D3",
+        "    MOVEQ #7,D3",
         "    MOVS.B D0,D1",
         "    MOVZ.W (A0),D2",
     ];
@@ -4016,8 +4025,9 @@ fn m68080_integer_slice() {
         bytes,
         vec![
             0x70, 0x01, 0x06, 0xC0, 0x12, 0x34, 0x4E, 0x01, 0x01, 0x02, 0x0E, 0x80, 0x10, 0x10,
-            0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x20, 0xD1, 0x0E, 0x50, 0x41, 0x52, 0xF6, 0x11,
-            0x34, 0x3D, 0x11, 0x22, 0xAE, 0x43, 0xA3, 0x00, 0xA5, 0xD0,
+            0x0E, 0x50, 0x30, 0x13, 0x0E, 0x50, 0x24, 0x03, 0x0E, 0x11, 0x08, 0x1E, 0x0E, 0x5A,
+            0x08, 0x1E, 0x34, 0x3D, 0x11, 0x22, 0x76, 0x07, 0x0E, 0x00, 0x10, 0x14, 0x0E, 0x50,
+            0x20, 0x16,
         ]
     );
 
@@ -4035,22 +4045,24 @@ fn m68080_integer_slice() {
         "unexpected default-off MOVIW diagnostics: {diagnostics:?}"
     );
 
-    let gated_line_a_source = [".cpu 68080", "    MOVS.B D0,D1"];
+    let gated_line_a_source = [".cpu 68080", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) =
         assemble_source_entries_with_runtime_mode(&gated_line_a_source, false)
-            .expect("m68080 line-A slice should report deterministic Apollo gating diagnostics");
+            .expect("retired Line-A form should report current decoder rejection");
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.contains("MOVS is Apollo-gated on m68080; enable .apollo on")),
+            .any(|diag| diag.contains("not part of the current m68080 decoder")),
         "unexpected default-off line-A diagnostics: {diagnostics:?}"
     );
 
-    let enabled_source = [".cpu 68080", "    .apollo on", "    MOVS.B D0,D1"];
+    let enabled_source = [".cpu 68080", "    .apollo on", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
-        .expect("Apollo-enabled m68080 integer forms should assemble");
+        .expect("Apollo mode must not re-enable a retired instruction");
     assert!(
-        diagnostics.is_empty(),
+        diagnostics
+            .iter()
+            .any(|d| d.contains("not part of the current m68080 decoder")),
         "unexpected Apollo-enabled integer diagnostics: {diagnostics:?}"
     );
 }
@@ -4114,14 +4126,14 @@ fn m68080_moviw_default_encoding_is_not_apollo_gated() {
     let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
     assert_eq!(bytes, vec![0x34, 0x3D, 0x11, 0x22]);
 
-    let gated_line_a_source = [".cpu 68080", "    MOVS.B D0,D1"];
+    let gated_line_a_source = [".cpu 68080", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) =
         assemble_source_entries_with_runtime_mode(&gated_line_a_source, false)
-            .expect("m68080 line-A slice should report deterministic Apollo gating diagnostics");
+            .expect("retired Line-A form should report current decoder rejection");
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.contains("MOVS is Apollo-gated on m68080; enable .apollo on")),
+            .any(|diag| diag.contains("not part of the current m68080 decoder")),
         "unexpected default-off line-A diagnostics: {diagnostics:?}"
     );
 }
@@ -4142,10 +4154,8 @@ fn m68080_moviw_accepts_high_bit_word_patterns() {
 }
 
 #[test]
-fn m68080_ammx_full_extension_matrix() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+fn m68080_ammx_full_extension_matrix_legacy_forms_are_rejected() {
+    let instructions = [
         "    LOAD (A0),E0",
         "    LOADI (A0),D1",
         "    STORE D0,(A1)",
@@ -4175,198 +4185,16 @@ fn m68080_ammx_full_extension_matrix() {
         "    PACKUSWB D0,D1,(A2)",
         "    UNPACK1632 D0,.pair(D2,D3)",
         "    VPERM #$3210AB78,D0,E1,E6",
-    ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("full m68080 AMMX family matrix should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x10, 0x08, 0x01, 0xFE, 0x10, 0x11, 0x01, 0xFE, 0x11, 0x00, 0x04, 0xFF, 0x11,
-            0x01, 0x04, 0xFE, 0x12, 0x01, 0x24, 0xFF, 0xD2, 0x01, 0x25, 0xFE, 0x08, 0x9A, 0x10,
-            0xFF, 0xC0, 0x12, 0x13, 0xFE, 0x00, 0x12, 0x18, 0xFE, 0x00, 0x12, 0x1A, 0xFE, 0x00,
-            0x12, 0x1B, 0xFE, 0x00, 0x12, 0x19, 0xFE, 0x00, 0x12, 0x08, 0xFE, 0x00, 0x12, 0x09,
-            0xFE, 0x00, 0x12, 0x0A, 0xFE, 0x00, 0x12, 0x0B, 0xFE, 0x00, 0x12, 0x29, 0xFE, 0x00,
-            0x12, 0x20, 0xFE, 0x00, 0x12, 0x22, 0xFE, 0x00, 0x12, 0x2C, 0xFE, 0x00, 0x12, 0x2E,
-            0xFE, 0x00, 0x12, 0x21, 0xFE, 0x00, 0x12, 0x23, 0xFE, 0x00, 0x12, 0x2D, 0xFE, 0x00,
-            0x12, 0x2F, 0xFE, 0x0A, 0x01, 0x07, 0xFE, 0x12, 0x01, 0x06, 0xFE, 0x00, 0x02, 0x1E,
-            0xFE, 0x3F, 0x9E, 0x00, 0x32, 0x10, 0xAB, 0x78,
-        ]
-    );
-
-    for line in [
-        "    LOADI (A0),D1",
         "    STOREI D0,(A1)",
-        "    PAND D0,D1,D2",
-        "    UNPACK1632 D0,.pair(D2,D3)",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
-        );
-        let message = message.expect("expected unsupported-cpu diagnostic for AMMX line");
-        assert!(
-            message.contains("m68080"),
-            "expected m68080-specific diagnostic for `{line}`: {message}"
-        );
-    }
-
-    let default_off_source = [".cpu 68080", "    PAND D0,D1,D2"];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&default_off_source, false)
-            .expect("m68080 AMMX slice should assemble without Apollo mode");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected default-off AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let default_off_loadi_source = [".cpu 68080", "    LOADI (A0),D1"];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&default_off_loadi_source, false)
-            .expect("m68080 LOADI should assemble without Apollo mode");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected default-off LOADI diagnostics: {diagnostics:?}"
-    );
-
-    let default_off_line_a_source = [".cpu 68080", "    MOVS.B D0,D1"];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&default_off_line_a_source, false)
-            .expect("m68080 line-A gating regression should produce diagnostics");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diag.contains("MOVS is Apollo-gated on m68080; enable .apollo on")),
-        "unexpected default-off line-A diagnostics in WI-1 regression: {diagnostics:?}"
-    );
-
-    let enabled_source = [".cpu 68080", "    .apollo on", "    PAND D0,D1,D2"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
-        .expect("Apollo-enabled m68080 AMMX forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected Apollo-enabled AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let alias_source = [".cpu 68080", "    .apollo on", "    PACKUSBW D0,D1,(A2)"];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&alias_source, false)
-        .expect("PACKUSBW alias should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected alias diagnostics: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xFE, 0x12, 0x01, 0x06]);
-
-    let invalid_shape = [".cpu 68080", "    .apollo on", "    PACKUSWB D0,D1,A2"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&invalid_shape, false)
-        .expect("assembly should complete with AMMX operand-shape diagnostics");
-    let shape = diagnostics
-        .iter()
-        .find(|diag| diag.contains("vector effective address"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX shape diagnostic: {diagnostics:?}"));
-    assert!(shape.contains("PACKUSWB"));
-    assert_eq!(
-        diagnostics
-            .iter()
-            .filter(|diag| diag.contains("vector effective address"))
-            .count(),
-        1,
-        "expected AMMX shape diagnostic to be deduplicated: {diagnostics:?}"
-    );
-
-    let invalid_even_pair = [
-        ".cpu 68080",
-        "    .apollo on",
+        "    PACKUSBW D0,D1,(A2)",
+        "    PACKUSWB D0,D1,A2",
         "    UNPACK1632 D0,.pair(D1,D2)",
-    ];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&invalid_even_pair, false)
-            .expect("assembly should complete with AMMX pair diagnostics");
-    let even_pair = diagnostics
-        .iter()
-        .find(|diag| diag.contains("must start at an even register"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX even-pair diagnostic: {diagnostics:?}"));
-    assert!(even_pair.contains("UNPACK1632"));
-
-    let invalid_consecutive_pair = [
-        ".cpu 68080",
-        "    .apollo on",
         "    UNPACK1632 D0,.pair(D2,D4)",
-    ];
-    let (_entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&invalid_consecutive_pair, false)
-            .expect("assembly should complete with AMMX pair diagnostics");
-    let consecutive = diagnostics
-        .iter()
-        .find(|diag| diag.contains("must be consecutive"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX consecutive-pair diagnostic: {diagnostics:?}"));
-    assert!(consecutive.contains("UNPACK1632"));
-
-    let invalid_size = [".cpu 68080", "    .apollo on", "    LOADI.W (A0),D1"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&invalid_size, false)
-        .expect("assembly should complete with AMMX size diagnostics");
-    let size = diagnostics
-        .iter()
-        .find(|diag| diag.contains("does not accept a size suffix"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX size diagnostic: {diagnostics:?}"));
-    assert!(size.contains("LOADI"));
-
-    let selector_bytes_source = [
-        ".cpu 68080",
-        "    .apollo on",
-        "    LOADI (A0),D1",
+        "    LOADI.W (A0),D1",
         "    LOADI (A0),E7",
-        "    STOREI D0,(A1)",
         "    STOREI E8,(B1)",
-    ];
-    let (entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&selector_bytes_source, false)
-            .expect("selector-carrier AMMX LOADI/STOREI forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected selector-carrier diagnostics: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x10, 0x11, 0x01, 0xFE, 0x10, 0x1F, 0x01, 0xFE, 0x11, 0x01, 0x04, 0xFF, 0x91,
-            0x01, 0x04,
-        ]
-    );
-
-    for line in ["    LOADI (A0),A1", "    STOREI B0,(A1)"] {
-        let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-            &[".cpu 68080", "    .apollo on", line],
-            false,
-        )
-        .expect("assembly should complete with selector-register diagnostics");
-        let selector = diagnostics
-            .iter()
-            .find(|diag| diag.contains("selector register must be D0-D7 or E0-E23"))
-            .cloned()
-            .unwrap_or_else(|| {
-                panic!("missing selector-register diagnostic for `{line}`: {diagnostics:?}")
-            });
-        assert!(selector.contains("modulo 64 to D/A/B/E banks"));
-    }
-
-    let expanded_vea_source = [
-        ".cpu 68080",
-        "    .apollo on",
+        "    LOADI (A0),A1",
+        "    STOREI B0,(A1)",
         "    LOAD 6(A0),E0",
         "    LOAD 4(B1),E1",
         "    LOAD 0(A2,D3.W),E2",
@@ -4378,29 +4206,26 @@ fn m68080_ammx_full_extension_matrix() {
         "    STORE E8,4(B2)",
         "    STORE E9,0(A0,D1.W)",
         "    STORE E10,$4321.W",
-        "target:",
+        "    VPERM D0,E1,E6",
     ];
-    let (entries, diagnostics) =
-        assemble_source_entries_with_runtime_mode(&expanded_vea_source, false)
-            .expect("expanded AMMX vector effective-address forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected expanded AMMX VEA diagnostics: {diagnostics:?}"
-    );
-    assert!(
-        !entries.is_empty(),
-        "expected emitted bytes for expanded AMMX vector effective-address forms"
-    );
-
-    let invalid_vperm = [".cpu 68080", "    .apollo on", "    VPERM D0,E1,E6"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&invalid_vperm, false)
-        .expect("assembly should complete with AMMX operand-shape diagnostics");
-    let vperm = diagnostics
-        .iter()
-        .find(|diag| diag.contains("expects four operands"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing AMMX VPERM diagnostic: {diagnostics:?}"));
-    assert!(vperm.contains("VPERM"));
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
+        );
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -4416,41 +4241,31 @@ fn m68080_package_preserves_apollo_transition_ammx_vea_and_diagnostic_parity() {
     assert!(
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.contains("MOV3Q is Apollo-gated on m68080")),
+            .any(|diagnostic| diagnostic.contains("not part of the current m68080 decoder")),
         "unexpected Apollo-off diagnostics: {diagnostics:?}"
     );
 
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-        &[".cpu 68080", "    .apollo on", "    PACK3216 D2,D3,E10"],
+        &[".cpu 68080", "    .apollo on", "    PACKPIX V2,V3,(A0)"],
         false,
     )
-    .expect("PACK3216 E-bank destination should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected PACK3216 diagnostics: {diagnostics:?}"
-    );
+    .unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
         entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
-        [0xFF, 0x02, 0x23, 0x07]
+        [0xfe, 0x10, 0x23, 0x07]
     );
-
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
         &[".cpu 68080", "    .apollo on", "    PADD.B A0,E1,E2"],
         false,
     )
-    .expect("invalid PADD first operand should finish with diagnostics");
-    assert!(
-        diagnostics.iter().any(|diagnostic| diagnostic
-            .contains("AMMX PADD first operand must be a vector effective address")),
-        "unexpected PADD diagnostics: {diagnostics:?}"
-    );
+    .unwrap();
+    assert!(entries.is_empty() && !diagnostics.is_empty());
 }
 
 #[test]
-fn m68080_ammx_alias_and_saturated_arithmetic_slice() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+fn m68080_ammx_alias_and_saturated_arithmetic_slice_legacy_forms_are_rejected() {
+    let instructions = [
         "    PADDB D0,D1,D2",
         "    PADDW D0,D1,D2",
         "    PADDUSB D0,D1,D2",
@@ -4460,64 +4275,32 @@ fn m68080_ammx_alias_and_saturated_arithmetic_slice() {
         "    PSUBUSB D0,D1,D2",
         "    PSUBUSW D0,D1,D2",
         "    PAVGB D0,D1,D2",
+        "    PADDB.B D0,D1,D2",
+        "    PAVGB.B D0,D1,D2",
     ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 AMMX alias and saturated arithmetic slice should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected AMMX alias diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x00, 0x12, 0x10, 0xFE, 0x00, 0x12, 0x11, 0xFE, 0x00, 0x12, 0x14, 0xFE, 0x00,
-            0x12, 0x15, 0xFE, 0x00, 0x12, 0x12, 0xFE, 0x00, 0x12, 0x13, 0xFE, 0x00, 0x12, 0x16,
-            0xFE, 0x00, 0x12, 0x17, 0xFE, 0x00, 0x12, 0x0C,
-        ]
-    );
-
-    for line in [
-        "    PADDB D0,D1,D2",
-        "    PADDUSB D0,D1,D2",
-        "    PSUBUSB D0,D1,D2",
-        "    PAVGB D0,D1,D2",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
-        );
-        let message = message.expect("expected unsupported-cpu diagnostic for AMMX alias line");
-        assert!(message.contains("m68080"), "{message}");
-    }
-
-    for line in ["    PADDB.B D0,D1,D2", "    PAVGB.B D0,D1,D2"] {
-        let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-            &[".cpu 68080", "    .apollo on", line],
-            false,
-        )
-        .expect("assembly should complete with AMMX alias size diagnostics");
-        let message = diagnostics
-            .iter()
-            .find(|diag| diag.contains("does not accept a size suffix"))
-            .cloned()
-            .unwrap_or_else(|| panic!("missing AMMX alias size diagnostic: {diagnostics:?}"));
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
         assert!(
-            message.contains("does not accept a size suffix"),
-            "{message}"
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
         );
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
     }
 }
 
 #[test]
-fn m68080_ammx_fixed_opcode_compare_and_shift_slice() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+fn m68080_ammx_fixed_opcode_compare_and_shift_slice_legacy_forms_are_rejected() {
+    let instructions = [
         "    PMINSB D0,D1,D2",
         "    PMINSW D0,D1,D2",
         "    PMINUB D0,D1,D2",
@@ -4529,115 +4312,84 @@ fn m68080_ammx_fixed_opcode_compare_and_shift_slice() {
         "    LSLQ D0,D1,D2",
         "    LSRQ D0,D1,D2",
     ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 fixed-opcode AMMX compare and shift slice should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected WI-3 AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x00, 0x12, 0x30, 0xFE, 0x00, 0x12, 0x31, 0xFE, 0x00, 0x12, 0x32, 0xFE, 0x00,
-            0x12, 0x33, 0xFE, 0x00, 0x12, 0x34, 0xFE, 0x00, 0x12, 0x35, 0xFE, 0x00, 0x12, 0x36,
-            0xFE, 0x00, 0x12, 0x37, 0xFE, 0x00, 0x12, 0x38, 0xFE, 0x00, 0x12, 0x39,
-        ]
-    );
-
-    for line in [
-        "    PMINSB D0,D1,D2",
-        "    PMAXUW D0,D1,D2",
-        "    LSLQ D0,D1,D2",
-        "    LSRQ D0,D1,D2",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
         );
-        let message = message.expect("expected unsupported-cpu diagnostic for WI-3 AMMX line");
-        assert!(message.contains("m68080"), "{message}");
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
     }
 }
 
 #[test]
-fn m68080_ammx_pair_and_group_slice() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+fn m68080_ammx_pair_and_group_slice_legacy_forms_are_rejected() {
+    let instructions = [
         "    BFLYB D0,D1,.pair(D2,D3)",
         "    BFLYW D0,D1,.pair(D2,D3)",
         "    C2P D0,D2",
         "    MINTERM D0-D3,D4",
         "    TRANSHI D0-D3,.pair(D4,D5)",
         "    TRANSLO D0-D3,.pair(D4,D5)",
+        "    BFLYB D0,D1,.pair(D1,D2)",
+        "    TRANSHI D0-D3,.pair(D4,D6)",
+        "    MINTERM D1-D4,D4",
+        "    TRANSLO D0-D2,.pair(D4,D5)",
     ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 AMMX pair/group slice should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected WI-4 AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xFE, 0x00, 0x12, 0x1C, 0xFE, 0x00, 0x12, 0x1D, 0xFE, 0x00, 0x08, 0xA8, 0xFE, 0x00,
-            0x10, 0xAA, 0xFE, 0x00, 0x10, 0x02, 0xFE, 0x00, 0x10, 0x03,
-        ]
-    );
-
-    for line in [
-        "    BFLYB D0,D1,.pair(D2,D3)",
-        "    C2P D0,D2",
-        "    MINTERM D0-D3,D4",
-        "    TRANSHI D0-D3,.pair(D4,D5)",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
         );
-        let message = message.expect("expected unsupported-cpu diagnostic for WI-4 AMMX line");
-        assert!(message.contains("m68080"), "{message}");
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
     }
+}
 
-    for (line, expected) in [
-        (
-            "    BFLYB D0,D1,.pair(D1,D2)",
-            "destination pair must start at an even register",
-        ),
-        (
-            "    TRANSHI D0-D3,.pair(D4,D6)",
-            "destination pair must be consecutive",
-        ),
-        (
-            "    MINTERM D1-D4,D4",
-            "source group must start at a multiple-of-four register",
-        ),
-        (
-            "    TRANSLO D0-D2,.pair(D4,D5)",
-            "source group must cover four consecutive registers",
-        ),
-    ] {
-        let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-            &[".cpu 68080", "    .apollo on", line],
-            false,
-        )
-        .expect("assembly should complete with WI-4 shape diagnostics");
-        let message = diagnostics
-            .iter()
-            .find(|diag| diag.contains(expected))
-            .cloned()
-            .unwrap_or_else(|| panic!("missing WI-4 shape diagnostic: {diagnostics:?}"));
-        assert!(message.contains(expected), "{message}");
+#[test]
+fn m68080_rejects_retired_texture_and_line_a_forms() {
+    for lockstep in [false, true] {
+        for mode in ["", ".apollo on", ".apollo off"] {
+            for instruction in [
+                "MOV3Q #7,D3",
+                "MOV3Q #-1,(A0)",
+                "TEX8.512 (A0,(A1,A2)),D0",
+                "TEX16.256 (A0,(A1,A2)),D1",
+                "TEX24.64 (A0,(A1,A2))*D0,D2",
+                "TEX.B (A0,A1*D3,A2),D4",
+            ] {
+                let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+                    &[".cpu 68080", mode, instruction],
+                    lockstep,
+                )
+                .unwrap();
+                assert!(entries.is_empty(), "{instruction}: {entries:?}");
+                assert!(
+                    diagnostics.iter().any(|d| d.starts_with("3:")),
+                    "{instruction} emitted no diagnostic"
+                );
+            }
+        }
     }
 }
 
@@ -4650,7 +4402,7 @@ fn m68080_prm_texture_transfers_and_moveh_store() {
         "    TEX (A7,A5,A6*D2),D1",
         "    REX D7,(A2,A0,A3*D6)",
         "    MOVEH D3,(A1)+",
-        "    MOVEH A3,-(A4)",
+        "    MOVEH.W D3,-(A4)",
     ];
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
         .expect("68080 PRM texture transfers and MOVEH stores should assemble");
@@ -4659,9 +4411,9 @@ fn m68080_prm_texture_transfers_and_moveh_store() {
     assert_eq!(
         bytes,
         [
-            0xFE, 0x30, 0x34, 0x3E, 0x90, 0x0A, 0xFE, 0x30, 0x34, 0x3F, 0x90, 0x0A, 0xFE, 0x37,
-            0x21, 0x3E, 0xE0, 0x0D, 0xFE, 0x32, 0x67, 0x3F, 0xB0, 0x08, 0x0E, 0x59, 0x38, 0x13,
-            0x0E, 0x64, 0xB8, 0x13,
+            0xFE, 0x30, 0x34, 0x3E, 0x10, 0x02, 0xFE, 0x30, 0x34, 0x3F, 0x10, 0x02, 0xFE, 0x37,
+            0x21, 0x3E, 0x60, 0x05, 0xFE, 0x32, 0x67, 0x3F, 0x30, 0x00, 0x0E, 0x59, 0x38, 0x13,
+            0x0E, 0x64, 0x38, 0x13,
         ]
     );
 
@@ -4669,7 +4421,6 @@ fn m68080_prm_texture_transfers_and_moveh_store() {
         "    TEX (A0,A2,A1+D3),D4",
         "    TEX (A0,A2,A1*D3,A3),D4",
         "    REX D4,(A0,A2,A1/D3)",
-        "    REX D4,(B0,A2,A1*D3)",
         "    MOVEH D3,D1",
     ] {
         let (status, message) = assemble_line_status(m68080_cpu_id, line);
@@ -4726,87 +4477,33 @@ fn m68080_development_move16_forms() {
 
 #[test]
 fn m68080_ammx_special_memory_slice() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
+    let retired = [
         "    STOREM D0,D1,(A2)",
         "    STOREILM D0,D1,(A2)",
         "    STOREM3 D0,#1,(A2)",
         "    STOREM3 D0,D2,(A0)",
-        "    TEX8.512 (A0,(A1,A2)),D0",
-        "    TEX16.256 (A0,(A1,A2)),D1",
-        "    TEX24.64 (A0,(A1,A2))*D0,D2",
-        "    TEX.B (A0,A1*D3,A2),D4",
+        "    STOREM3 D0,#4,(A0)",
+        "    STOREM3 D0,D4,(A0)",
     ];
-
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 AMMX special memory slice should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected WI-5 AMMX diagnostics: {diagnostics:?}"
-    );
-
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            // The PRM assigns distinct opcodes even when the operand fields coincide.
-            0xFE, 0x12, 0x01, 0x05, 0xFE, 0x12, 0x01, 0x25, 0xFE, 0x12, 0x01, 0x26, 0xFE, 0x10,
-            0x02, 0x26, 0xFE, 0x30, 0x20, 0x3E, 0x98, 0x60, 0xFE, 0x30, 0x21, 0x3E, 0x9A, 0x51,
-            0xFE, 0x30, 0x22, 0x3E, 0x9E, 0x82, 0xFE, 0x30, 0x24, 0x3E, 0x90, 0x30,
-        ]
-    );
-
-    for line in [
-        "    STOREM D0,D1,(A0)",
-        "    STOREM3 D0,#3,(A0)",
-        "    TEX8.512 (A0,(A1,A2)),D0",
-        "    TEX.B (A0,A1*D3,A2),D4",
-    ] {
-        let (status, message) = assemble_line_status(m68040_cpu_id, line);
-        assert_eq!(
-            status,
-            LineStatus::Error,
-            "expected unsupported-cpu diagnostic for `{line}`"
+    for line in retired {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], false).unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
         );
-        let message = message.expect("expected unsupported-cpu diagnostic for WI-5 AMMX line");
-        assert!(message.contains("m68080"), "{message}");
     }
-
-    for (line, expected) in [
-        (
-            "    STOREM3 D0,#4,(A0)",
-            "STOREM3 mode must be in range 0-3",
-        ),
-        (
-            "    STOREM3 D0,D4,(A0)",
-            "STOREM3 mode must be in range 0-3",
-        ),
-        (
-            "    TEX8.512 (A0,A1,A2),D0",
-            "TEX8.512 source must use (An,(Av,Au)) syntax",
-        ),
-        (
-            "    TEX24.64 (A0,(A1,A2))*D1,D0",
-            "TEX24.64 source must use (An,(Av,Au))*D0 syntax",
-        ),
-        (
-            "    TEX.B (A0,(A1,A2)),D0",
-            "TEX.B source must use (An,Av*Dm,Au) syntax",
-        ),
-    ] {
-        let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-            &[".cpu 68080", "    .apollo on", line],
-            false,
-        )
-        .expect("assembly should complete with WI-5 shape diagnostics");
-        let message = diagnostics
-            .iter()
-            .find(|diag| diag.contains(expected))
-            .cloned()
-            .unwrap_or_else(|| panic!("missing WI-5 shape diagnostic: {diagnostics:?}"));
-        assert!(message.contains(expected), "{message}");
-    }
+    let source = [
+        ".cpu 68080",
+        "    STOREMASK V3,D17,(A2)",
+        "    VSTOREM V31,#1,(A2)+",
+    ];
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false).unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        [0xfe, 0x52, 0x31, 0x04, 0xfe, 0x9a, 0xf1, 0x05]
+    );
 }
 
 #[test]
@@ -4818,9 +4515,6 @@ fn m68080_b_register_integer_slice() {
         "    CMP.L B2,D3",
         "    LEA 1(A0),B1",
         "    LEA (B2),A3",
-        "    MOVE.L B0,D1",
-        "    MOVE.L D0,B4",
-        "    MOVEA.L D0,B5",
     ];
 
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
@@ -4833,10 +4527,7 @@ fn m68080_b_register_integer_slice() {
     let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
     assert_eq!(
         bytes,
-        vec![
-            0x52, 0x08, 0x51, 0x0F, 0xC7, 0x82, 0x43, 0x68, 0x00, 0x01, 0x47, 0xCA, 0x12, 0x08,
-            0x18, 0x40, 0x1A, 0x40,
-        ]
+        vec![0x52, 0x08, 0x51, 0x0F, 0xC7, 0x82, 0x43, 0x68, 0x00, 0x01, 0x47, 0xCA,]
     );
 
     for line in [
@@ -4868,11 +4559,11 @@ fn m68080_b_register_integer_slice() {
         ("    LEA (B0),B1", "LEA (Bn),Bm is not supported on m68080"),
         (
             "    MOVE.L B0,B1",
-            "MOVE does not support Bn-to-Bn transfers on m68080",
+            "MOVE/MOVEA involving A8-A15 (B0-B7) is not supported by the current m68080 decoder",
         ),
         (
             "    MOVEA.L B0,B1",
-            "MOVEA.L Bn,Bm is not supported on m68080",
+            "MOVE/MOVEA involving A8-A15 (B0-B7) is not supported by the current m68080 decoder",
         ),
     ] {
         let (status, message) = assemble_line_status(m68080_cpu_id, line);
@@ -4891,7 +4582,7 @@ fn m68080_integer_extension_slice() {
     let source = [
         ".cpu 68080",
         "    .apollo on",
-        "    CLR.Q D2",
+        "    CLR8 (A2)",
         "    EXTUB.L E8",
         "    EXTUW.L D1",
         "    PERM #$ABC,D0,E1",
@@ -4914,9 +4605,9 @@ fn m68080_integer_extension_slice() {
     assert_eq!(
         bytes,
         vec![
-            0xAE, 0x02, 0x71, 0x0A, 0x4B, 0xC0, 0x4D, 0xC1, 0x71, 0x01, 0x4C, 0xC0, 0x1A, 0xBC,
-            0x4E, 0x7A, 0x08, 0x08, 0x4E, 0x7B, 0x10, 0x0E, 0x4E, 0x7A, 0x20, 0x0C, 0x4E, 0x7B,
-            0x30, 0x0C, 0x71, 0x05, 0x40, 0xC0, 0xF6, 0x19, 0x00, 0x00, 0x12, 0x34,
+            0x0E, 0x12, 0x08, 0x1E, 0x71, 0x0A, 0x4B, 0xC0, 0x4D, 0xC1, 0x71, 0x01, 0x4C, 0xC0,
+            0x1A, 0xBC, 0x4E, 0x7A, 0x08, 0x08, 0x4E, 0x7B, 0x10, 0x0E, 0x4E, 0x7A, 0x20, 0x0C,
+            0x4E, 0x7B, 0x30, 0x0C, 0x71, 0x05, 0x40, 0xC0, 0xF6, 0x19, 0x00, 0x00, 0x12, 0x34,
         ]
     );
 
@@ -5125,6 +4816,1835 @@ fn m68080_branch_extension_slice() {
 }
 
 #[test]
+fn m68080_current_oracle_fixtures_match_local_expectations() {
+    // These are local assembler expectations only. The historical vasm
+    // comparison is independently opt-in and requires its executable.
+    let root = workspace_root().join("examples/ab/motorola68000/vasm/68080/documented_divergence");
+    for (name, accepts) in [
+        ("68080_ammx_load_word_immediate.asm", false),
+        ("68080_touch_indexed_core.asm", false),
+        ("68080_touch_core.asm", false),
+        ("68080_move2_core.asm", true),
+        ("68080_fpu_immediate_core.asm", true),
+        ("68080_fpu_core.asm", true),
+        ("68080_ammx_core.asm", true),
+    ] {
+        let source = fs::read_to_string(root.join(name)).unwrap();
+        let mut lines = vec![".cpu 68080"];
+        lines.extend(source.lines());
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&lines, false).unwrap();
+        if accepts {
+            assert!(
+                diagnostics.is_empty() && !entries.is_empty(),
+                "{name}: {diagnostics:?}"
+            );
+        } else {
+            assert!(!diagnostics.is_empty(), "{name}: unexpectedly accepted");
+            if name == "68080_touch_core.asm" {
+                assert_eq!(
+                    crate::normalization::normalize_opforge_diagnostics(&diagnostics.join("\n")),
+                    crate::normalization::NormalizedErrorClass::UnsupportedCpuFeature
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn m68080_current_long_arithmetic_single_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MULU.L D17,D19", &[0x4c, 1, 0x32, 0x80]),
+        ("    MULS.L D31,D8", &[0x4c, 7, 0x0b, 0x40]),
+        ("    DIVU.L D17,D19", &[0x4c, 0x41, 0x32, 0x80]),
+        ("    DIVS.L #5,D31", &[0x4c, 0x7c, 0x78, 0xc0, 0, 0, 0, 5]),
+        (
+            "    MULU.L 6(A3,D2.L*4),D27",
+            &[0x4c, 0x33, 0x30, 0xc0, 0x2c, 6],
+        ),
+        ("    DIVS.L (A4),D2", &[0x4c, 0x54, 0x28, 0]),
+    ];
+    let mut source = vec![".cpu 68080"];
+    source.extend(cases.iter().map(|(line, _)| *line));
+    let expected = cases
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let classic = [".cpu 68020", "    MULU.L D1,D3", "    DIVS.L (A4),D2"];
+    let (entries, diagnostics) =
+        assemble_source_entries_with_runtime_mode(&classic, false).unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        [0x4c, 1, 0x30, 3, 0x4c, 0x54, 0x28, 2]
+    );
+}
+
+#[test]
+fn m68080_current_long_arithmetic_pairs() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MULU.L D1,D3:D2", &[0x4c, 1, 0x24, 3]),
+        ("    MULU.L D17,D31:D19", &[0x4c, 1, 0x36, 0x9f]),
+        ("    MULU.L D6,.pair(D8,D7)", &[0x4c, 6, 0x74, 8]),
+        ("    MULU.L (A4),D16:D7", &[0x4c, 0x14, 0x74, 0x10]),
+        (
+            "    MULU.L #3,D26:D19",
+            &[0x4c, 0x3c, 0x34, 0x9a, 0, 0, 0, 3],
+        ),
+        ("    MULS.L D17,D26:D19", &[0x4c, 1, 0x3e, 0x9a]),
+        ("    DIVU.L D17,D26:D19", &[0x4c, 0x41, 0x36, 0x9a]),
+        ("    DIVUL.L D1,D3:D2", &[0x4c, 0x41, 0x20, 0x03]),
+        ("    DIVSL.L D1,D3:D2", &[0x4c, 0x41, 0x28, 0x03]),
+        ("    DIVUL.L D17,D26:D19", &[0x4c, 0x41, 0x32, 0x9a]),
+        ("    DIVSL.L D17,D26:D19", &[0x4c, 0x41, 0x3a, 0x9a]),
+        ("    DIVSL.L (A8),.pair(D5,D6)", &[0x4c, 0x50, 0x69, 0x05]),
+        (
+            "    DIVSL.L 6(A3,D2.L*4),D6:D3",
+            &[0x4c, 0x73, 0x38, 0x06, 0x2c, 0x06],
+        ),
+        ("    DIVUL.L D1,D8:D0", &[0x4c, 0x41, 0x00, 0x08]),
+        ("    DIVSL.L D1,D0:D8", &[0x4c, 0x41, 0x08, 0x40]),
+        (
+            "    DIVS.L #5,D4:D31",
+            &[0x4c, 0x7c, 0x7c, 0xc4, 0, 0, 0, 5],
+        ),
+        ("    DIVS.L (A4),D31:D2", &[0x4c, 0x54, 0x2c, 0x1f]),
+        (
+            "    DIVU.L 6(A3,D2.L*4),D6:D3",
+            &[0x4c, 0x73, 0x34, 6, 0x2c, 6],
+        ),
+    ];
+    for (line, expected) in cases {
+        for lockstep in [false, true] {
+            let (status, msg, bytes) =
+                assemble_line_with_runtime_mode(m68080_cpu_id, line, lockstep);
+            assert_eq!(
+                status,
+                LineStatus::Ok,
+                "{line} lockstep={lockstep}: {msg:?}"
+            );
+            assert_eq!(&bytes, expected, "{line}");
+        }
+    }
+    let mut source = vec![".cpu 68080"];
+    source.extend(cases.iter().map(|(line, _)| *line));
+    let expected = cases
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    for line in [
+        "    DIVU.L D1,D3:D3",
+        "    DIVS.L (A1),D17:E9",
+        "    MULS.L D2,D8:E0",
+        "    MULU.L D1,D3:D3",
+        "    MULU.L (A0),D17:E9",
+        "    MULU.L D1,D32:D2",
+        "    MULU.L D1,A1:D2",
+        "    DIVUL.L D1,D3:D3",
+        "    DIVSL.L D1,D8:E0",
+        "    DIVUL.L D1,D2",
+        "    DIVSL.L (A0),D1",
+    ] {
+        let (status, msg, _) = assemble_line_with_runtime_mode(m68080_cpu_id, line, true);
+        assert_eq!(status, LineStatus::Error, "{line}: {msg:?}");
+    }
+}
+
+#[test]
+fn m68080_current_mac_long_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MAAC D1,D2,ACC0", &[0x4c, 1, 0x20, 0x20]),
+        ("    MAAC D1,D2<<,ACC0", &[0x4c, 1, 0x20, 0x24]),
+        ("    MSAC.L D31,D16>>,ACC1", &[0x4c, 7, 0x0f, 0xbd]),
+        ("    MAAAC D8,D9<<,ACC0,ACC1", &[0x4c, 0, 0x11, 0x74]),
+        (
+            "    MASAC.L (A3)+,D17>>,ACC1,ACC0",
+            &[0x4c, 0x1b, 0x14, 0xad],
+        ),
+        ("    MSSAC D3,D4<<,ACC1,ACC1", &[0x4c, 3, 0x4c, 0x35]),
+        ("    MSAC.L D31,D16,ACC1", &[0x4c, 7, 0x0f, 0xb1]),
+        ("    MAAAC D8,D9,ACC0,ACC1", &[0x4c, 0, 0x11, 0x70]),
+        ("    MASAC.L (A3)+,D17,ACC1,ACC0", &[0x4c, 0x1b, 0x14, 0xa1]),
+        ("    MSSAC D3,D4,ACC1,ACC1", &[0x4c, 3, 0x4c, 0x31]),
+        ("    MAAC 4(A3),D9,ACC0", &[0x4c, 0x2b, 0x10, 0x60, 0, 4]),
+        ("    MSAC D0,D1<<,ACC0", &[0x4c, 0, 0x1c, 0x24]),
+        ("    MSAC D2,D1<<,ACC1", &[0x4c, 2, 0x1c, 0x35]),
+        ("    MSAC D5,D1<<,ACC0", &[0x4c, 5, 0x1c, 0x24]),
+        ("    MSAC D6,D1<<,ACC1", &[0x4c, 6, 0x1c, 0x35]),
+        (
+            "    MAAC.L 6(A0,D2.L*4),D17,ACC0",
+            &[0x4c, 0x30, 0x10, 0xa0, 0x2c, 6],
+        ),
+        ("    MAAC.L 6(A8),D17,ACC0", &[0x4c, 0x28, 0x11, 0xa0, 0, 6]),
+        (
+            "    MAAC.L #$12345678,D2,ACC0",
+            &[0x4c, 0x3c, 0x20, 0x20, 0x12, 0x34, 0x56, 0x78],
+        ),
+        ("    MOVEC ACC0,D0", &[0x4e, 0x7a, 0x08, 0x1c]),
+        ("    MOVEC D1,ACC1", &[0x4e, 0x7b, 0x18, 0x1d]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MASAC D0,D1,ACC0,ACC0",
+            "    MAAC D0,D1<<>>,ACC0",
+            "    MAAC D0,D1<<2,ACC0",
+            "    MAAC D0,A1>>,ACC0",
+            "    MAAC D0,<<,ACC0",
+            "    MAAC.W D0,D1,ACC0",
+            "    MAAC D0,D1,V0",
+            "    MAAC D0,A1,ACC0",
+            "    MAAC D0,D1,PCR",
+            "    MAAAC D0,D1,ACC0",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                !diagnostics.is_empty() && entries.is_empty(),
+                "{line}: {entries:?}, {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_block_clear_and_planned_rejections() {
+    for lockstep in [false, true] {
+        for (line, wanted) in [
+            ("    CLR8 (A0)+", &[0x0e, 0x18, 0x08, 0x1e][..]),
+            ("    CLR16 4(A2)", &[0x0e, 0x6a, 0x08, 0x1e, 0, 4][..]),
+            (
+                "    CLR8 $1234.W",
+                &[0x0e, 0x38, 0x08, 0x1e, 0x12, 0x34][..],
+            ),
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    TOUCH (A0)",
+            "    TOUCH 4(A2,D1.W)",
+            "    CLR.Q D0",
+            "    CLR32 (A0)",
+            "    MOVZ2.B (A0),.pair(D1,D2)",
+            "    MOVZ2.W (A0),.pair(D1,D2)",
+            "    CLR8 D0",
+            "    CLR16 #1",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_scalar_transfer_words() {
+    let cases: &[(&str, &[u8])] = &[
+        (
+            "    MOVEX.L 4(A2,D3.W),D17",
+            &[0x0e, 0xb2, 0x10, 0x90, 0x30, 0x04],
+        ),
+        ("    MOVEX.W D1,D8", &[0x0e, 0x41, 0x00, 0x50]),
+        ("    MOVEX.W D31,D17", &[0x0e, 0x47, 0x13, 0x90]),
+        ("    MOVEX.L D27,(A2)+", &[0x0e, 0x9a, 0x38, 0xd0]),
+        ("    MOVEH.W (A0),D31", &[0x0e, 0x50, 0x70, 0xd3]),
+        ("    MOVEH.W D17,(A2)+", &[0x0e, 0x5a, 0x18, 0x93]),
+        ("    MOVS.B D31,D8", &[0x0e, 0x07, 0x03, 0x54]),
+        ("    MOVZ.W 4(A2),D27", &[0x0e, 0x6a, 0x30, 0xd6, 0, 4]),
+        ("    MOVZ.B #$ff,D31", &[0x0e, 0x3c, 0x70, 0xd6, 0, 0xff]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MOVEX.L D1,A1",
+            "    MOVEH.W A3,-(A4)",
+            "    MOVZ.W (A0),A1",
+            "    MOVS.B V1,D2",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_upper_address_nea_words() {
+    // The current nEA's AA field and the pair's BB/CC are independent.
+    let cases: &[(&str, &[u8])] = &[
+        ("    MOVEX.L A8,D25", &[0x0e, 0x88, 0x11, 0xd0]),
+        ("    MOVEX.W (A9),D17", &[0x0e, 0x51, 0x11, 0x90]),
+        ("    MOVEX.W D17,(A9)", &[0x0e, 0x51, 0x19, 0x90]),
+        ("    MOVEH.W D19,(A9)+", &[0x0e, 0x59, 0x39, 0x93]),
+        ("    MOVS.W D25,(A10)", &[0x0e, 0x52, 0x19, 0xd4]),
+        ("    MOVZ.W D27,4(A12)", &[0x0e, 0x6c, 0x39, 0xd6, 0, 4]),
+        ("    CLR8 (A8)+", &[0x0e, 0x18, 0x09, 0x1e]),
+        ("    CLR16 16(A9)", &[0x0e, 0x69, 0x09, 0x1e, 0, 16]),
+        ("    MAAC (A8)+,D18,ACC0", &[0x4c, 0x18, 0x21, 0xa0]),
+        (
+            "    MOVE2.W (A8)+,.pair(D10,D25)",
+            &[0x0e, 0x58, 0x25, 0x71],
+        ),
+        (
+            "    MOVE2.L .pair(D18,A12),(A9)+",
+            &[0x0e, 0x99, 0x2d, 0x9c],
+        ),
+        (
+            "    MOVE2.L 16(A11),.pair(A13,A14)",
+            &[0x0e, 0xab, 0xd5, 0x5e, 0, 16],
+        ),
+        (
+            "    MOVE2.L 16(B3),.pair(B5,B6)",
+            &[0x0e, 0xab, 0xd5, 0x5e, 0, 16],
+        ),
+        ("    MULS.L (A8),D20", &[0x4c, 0x10, 0x49, 0x80]),
+        ("    DIVS.L 4(A9),D22", &[0x4c, 0x69, 0x69, 0x80, 0, 4]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MOVEX.L D1,A8",
+            "    MOVZ.W D27,A12",
+            "    MOVS.B D25,#3",
+            "    MOVEA.L (A0)+,A8",
+            "    CLR8 A8",
+            "    MOVE2.L (A8),.pair(V1,A9)",
+            "    DIVSL.L (A8),.pair(D5,D5)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_banked_move2_and_texture_words() {
+    // Word 2 AA,BB,CC are independent two-bit bank selectors.
+    // TEX/REX split the pixel register across two words. WIDTH is D0-D7.
+    let cases: &[(&str, &[u8])] = &[
+        // AMMX 69/70. The final word is yyyy 0000 0000 xxxx. For A1/A3 the
+        // low nibble must be 1, the high nibble must be 3.
+        (
+            "    REX D5,(A0,A1,A3*D4)",
+            &[0xfe, 0x30, 0x45, 0x3f, 0x30, 0x01],
+        ),
+        (
+            "    TEX (A0,A1,A3*D4),D5",
+            &[0xfe, 0x30, 0x45, 0x3e, 0x30, 0x01],
+        ),
+        (
+            "    REX D5,(A0,A9,A3*D4)",
+            &[0xfe, 0x30, 0x45, 0x3f, 0x30, 0x09],
+        ),
+        (
+            "    REX D5,(A0,A1,A11*D4)",
+            &[0xfe, 0x30, 0x45, 0x3f, 0xb0, 0x01],
+        ),
+        (
+            "    REX D5,(A0,A9,A11*D4)",
+            &[0xfe, 0x30, 0x45, 0x3f, 0xb0, 0x09],
+        ),
+        (
+            "    TEX (A15,A15,A15*D7),D31",
+            &[0xff, 0x77, 0x7f, 0x3e, 0xf0, 0x0f],
+        ),
+        (
+            "    REX E23,(B7,B7,B7*D7)",
+            &[0xff, 0x77, 0x7f, 0x3f, 0xf0, 0x0f],
+        ),
+        (
+            "    REX D0,(A0,A0,A0*D0)",
+            &[0xfe, 0x30, 0x00, 0x3f, 0x00, 0x00],
+        ),
+        (
+            "    TEX (A2,A3,A4*D5),D1",
+            &[0xfe, 0x32, 0x51, 0x3e, 0x40, 0x03],
+        ),
+        (
+            "    TEX (A0,A1,A3*D4),D17",
+            &[0xfe, 0x70, 0x41, 0x3e, 0x30, 0x01],
+        ),
+        (
+            "    TEX (A10,A3,A4*D5),D1",
+            &[0xff, 0x32, 0x51, 0x3e, 0x40, 0x03],
+        ),
+        (
+            "    TEX (A10,A4,A3*D5),D1",
+            &[0xff, 0x32, 0x51, 0x3e, 0x30, 0x04],
+        ),
+        (
+            "    TEX (A10,A3,A12*D5),D11",
+            &[0xff, 0x32, 0x5b, 0x3e, 0xc0, 0x03],
+        ),
+        (
+            "    REX D19,(A10,A11,A4*D5)",
+            &[0xff, 0x72, 0x53, 0x3f, 0x40, 0x0b],
+        ),
+        (
+            "    TEX (A2,A3,A4*D5),D17",
+            &[0xfe, 0x72, 0x51, 0x3e, 0x40, 0x03],
+        ),
+        (
+            "    REX D1,(A2,A3,A4*D5)",
+            &[0xfe, 0x32, 0x51, 0x3f, 0x40, 0x03],
+        ),
+        (
+            "    REX D17,(A0,A1,A3*D4)",
+            &[0xfe, 0x70, 0x41, 0x3f, 0x30, 0x01],
+        ),
+        (
+            "    REX D1,(A10,A3,A4*D5)",
+            &[0xff, 0x32, 0x51, 0x3f, 0x40, 0x03],
+        ),
+        (
+            "    REX D17,(A2,A3,A4*D5)",
+            &[0xfe, 0x72, 0x51, 0x3f, 0x40, 0x03],
+        ),
+        (
+            "    MOVE2.L (A2)+,.pair(D17,D27)",
+            &[0x0e, 0x9a, 0x14, 0xb3],
+        ),
+        (
+            "    MOVE2.L .pair(D17,D27),(A2)+",
+            &[0x0e, 0x9a, 0x1c, 0xb3],
+        ),
+        ("    MOVE2.W (A0),.pair(A1,D8)", &[0x0e, 0x50, 0x94, 0x10]),
+        ("    MOVE2.L (A1),.pair(D31,A7)", &[0x0e, 0x91, 0x74, 0xcf]),
+        (
+            "    TEX (A2,A3,A4*D2),D19",
+            &[0xfe, 0x72, 0x23, 0x3e, 0x40, 0x03],
+        ),
+        (
+            "    TEX (A8,A9,A2*D4),D25",
+            &[0xff, 0x70, 0x49, 0x3e, 0x20, 0x09],
+        ),
+        (
+            "    REX D25,(A9,A3,A12*D5)",
+            &[0xff, 0x71, 0x59, 0x3f, 0xc0, 0x03],
+        ),
+        (
+            "    REX D4,(B0,A2,A1*D3)",
+            &[0xff, 0x30, 0x34, 0x3f, 0x10, 0x02],
+        ),
+        (
+            "    REX D19,(A2,A3,A4*D2)",
+            &[0xfe, 0x72, 0x23, 0x3f, 0x40, 0x03],
+        ),
+        (
+            "    TEX (A0,A1,A2*D7),D15",
+            &[0xfe, 0x30, 0x7f, 0x3e, 0x20, 0x01],
+        ),
+        (
+            "    REX D31,(A7,A0,A1*D0)",
+            &[0xfe, 0x77, 0x0f, 0x3f, 0x10, 0x00],
+        ),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MOVE2.L (A2)+,.pair(V17,D27)",
+            "    TEX (A0,A1,A2*V8),D15",
+            "    TEX (A8,A9,A2*D20),D25",
+            "    TEX (A10,A3,A16*D5),D1",
+            "    REX D1,(A10,A16,A4*D5)",
+            "    TEX (A0,A1,A2*D8),D15",
+            "    REX D19,(A10,A3,A4*D13)",
+            "    TEX (A2,A3,A4*D18),D19",
+            "    REX D1,(A2,A3,A4*D21)",
+            "    TEX (A2,A3,A4*D29),D1",
+            "    REX D1,(A2,A3,A4*E0)",
+            "    REX D25,(A9,A3,A12*D21)",
+            "    REX V31,(A7,A0,A1*D0)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_classic_bank_prefix_words() {
+    let cases: &[(&str, &[u8])] = &[
+        // INT 250 and 285/287/289. EOR encodes the source in REG,
+        // destination in EA. The BANK fields remain in source order.
+        ("    EOR.B D23,D24", &[0x71, 0x0b, 0xbf, 0x00]),
+        ("    EOR.W D31,D0", &[0x71, 0x0c, 0xbf, 0x40]),
+        ("    EOR.L D7,D8", &[0x71, 0x01, 0xbf, 0x80]),
+        ("    EOR.L D15,D16", &[0x71, 0x06, 0xbf, 0x80]),
+        ("    EOR.L D16,D15", &[0x71, 0x09, 0xb1, 0x87]),
+        ("    EOR.L E8,E7", &[0x71, 0x09, 0xb1, 0x87]),
+        ("    EOR.L D7,D0", &[0xbf, 0x80]),
+        ("    MOVE.L D10,D27", &[0x71, 0x07, 0x26, 0x02]),
+        ("    MOVE.L E2,E19", &[0x71, 0x07, 0x26, 0x02]),
+        ("    MOVE.L D18,(A1)", &[0x71, 0x08, 0x22, 0x82]),
+        ("    MOVE.L (A2),D30", &[0x71, 0x03, 0x2c, 0x12]),
+        ("    MOVEQ #6,D19", &[0x71, 0x0a, 0x76, 0x06]),
+        ("    CLR.L D27", &[0x71, 0x0f, 0x42, 0x83]),
+        ("    SWAP D25", &[0x71, 0x0f, 0x48, 0x41]),
+        ("    EXT.W D20", &[0x71, 0x0a, 0x48, 0x84]),
+        ("    EXT.L D25", &[0x71, 0x0f, 0x48, 0xc1]),
+        ("    EXTB.L D30", &[0x71, 0x0f, 0x49, 0xc6]),
+        ("    ADD.L D0,D2,D3", &[0x73, 0x00, 0xd4, 0x80]),
+        (
+            "    ADD.L #121,D11,D21",
+            &[0x7d, 0x31, 0x06, 0x83, 0x00, 0x00, 0x00, 0x79],
+        ),
+        ("    SUB.L D10,D19,D26", &[0x73, 0x16, 0x96, 0x82]),
+        ("    LSL.L #3,D1,D18", &[0x77, 0x20, 0xe7, 0x89]),
+        (
+            "    ADDIW.L #$8002,D21",
+            &[0x71, 0x0a, 0x06, 0xc5, 0x80, 0x02],
+        ),
+        (
+            "    CMPIW.L #$1235,D22",
+            &[0x71, 0x0a, 0x4e, 0x06, 0x12, 0x35],
+        ),
+        (
+            "    MOVIW.L #$8124,D23",
+            &[0x71, 0x0a, 0x3e, 0x3d, 0x81, 0x24],
+        ),
+        ("    MOVE.L D0,D1", &[0x22, 0x00]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{line} lockstep={lockstep}: {diagnostics:?}"
+            );
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line} lockstep={lockstep}"
+            );
+        }
+        for line in [
+            "    MOVEQ #128,D19",
+            "    MOVEQ #-129,D19",
+            "    LSL.L #9,D1,D18",
+            "    ADD.L D0,D1,A0",
+            "    EOR.L D9,A0",
+            "    EOR.W A1,D19",
+            "    EOR.B D32,D16",
+            "    EOR.L D15,D16,D17",
+            "    MOV3Q #7,D0",
+        ] {
+            let (_, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(!diagnostics.is_empty(), "{line} lockstep={lockstep}");
+        }
+    }
+}
+
+#[test]
+fn m68080_current_address_alias_and_control_register_separation() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    LEA 6(A1),A10", &[0x45, 0x69, 0x00, 0x06]),
+        ("    LEA (A10),A3", &[0x47, 0xca]),
+        ("    ADDQ.L #2,A11", &[0x54, 0x0b]),
+        ("    CMP.L A10,D3", &[0xc7, 0x82]),
+        ("    MOVE SR,D0", &[0x40, 0xc0]),
+        ("    MOVE SR,D8", &[0x71, 0x05, 0x40, 0xc0]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{line} lockstep={lockstep}: {diagnostics:?}"
+            );
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        // Control register names must never masquerade as an extended data or address bank.
+        for line in [
+            "    MOVEQ #1,USP",
+            "    ADDQ.L #1,SR",
+            "    VAND (SR),V0,V1",
+            "    VLOADM (A0),USP,#1",
+            "    DATASTM USP,#0,(A0)",
+            "    MOVE.L D0,USP",
+            "    MOV3Q #7,D0",
+            "    DIVSL.L D3,D5:SR",
+            "    MOVEA.L D1,A10",
+            "    MOVEA.L D1,B2",
+            "    MOVE.L A9,D2",
+            "    MOVEA.L (A0)+,A8",
+            "    MOVE.L (A0),A8",
+            "    MOVE.L A8,(A1)",
+            "    MOVE.L A8,A2",
+        ] {
+            let (_, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(!diagnostics.is_empty(), "{line} lockstep={lockstep}");
+        }
+    }
+}
+
+#[test]
+fn m68080_current_full_indexed_words() {
+    let labeled = run_passes(&[
+        ".cpu 68080",
+        ".org $1000",
+        "    VAND target.W(PC,D1.W*2),V1,V2",
+        "target:",
+        "    NOP",
+    ]);
+    assert_eq!(labeled.symbols().lookup("target"), Some(0x1008));
+    // Core 13020 takes PC from the format word after both AMMX opcode words.
+    let bytes = labeled.image().entries().unwrap();
+    assert_eq!(
+        bytes.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        [0xfe, 0x3b, 0x12, 0x08, 0x13, 0x20, 0, 4, 0x4e, 0x71]
+    );
+    let cases: &[(&str, &[u8])] = &[
+        (
+            "    VAND (,A2,D1.W*2),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x13, 0x10],
+        ),
+        (
+            "    VAND (4.W,,D1.L*2),V1,V2",
+            &[0xfe, 0x30, 0x12, 0x08, 0x1b, 0xa0, 0, 4],
+        ),
+        (
+            "    VAND (4.W,A2,),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x01, 0x60, 0, 4],
+        ),
+        (
+            "    VAND (,A2,),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x01, 0x50],
+        ),
+        (
+            "    VAND 4.W(A2,D1.W*2),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    VAND 4.W(PC,D1.W*2),V1,V2",
+            &[0xfe, 0x3b, 0x12, 0x08, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    VMOVE16C 6.L(A0,D1.W*4),V31,D16",
+            &[0x04, 0xf0, 0x0c, 0xc7, 0x15, 0x30, 0, 0, 0, 6],
+        ),
+        (
+            "    FADD.L 6.W(A3,D2.L*4),FP4,FP5",
+            &[0xfc, 0x33, 0x45, 0x08, 0x2d, 0x20, 0, 6],
+        ),
+        (
+            "    FSTORE.S FP15,4.L(A2,A1.L*8)",
+            &[0xfc, 0x32, 0xf0, 0x22, 0x9f, 0x30, 0, 0, 0, 4],
+        ),
+        (
+            "    MOVE2.W .pair(D17,A4),6.W(A3,D2.L*4)",
+            &[0x0e, 0x73, 0x1c, 0x8c, 0x2d, 0x20, 0, 6],
+        ),
+        (
+            "    MULU.L 6.W(A3,D2.L*4),D27",
+            &[0x4c, 0x33, 0x30, 0xc0, 0x2d, 0x20, 0, 6],
+        ),
+        (
+            "    CLR16 (-4).W(A3,D2.L)",
+            &[0x0e, 0x73, 0x08, 0x1e, 0x29, 0x20, 0xff, 0xfc],
+        ),
+        (
+            "    VLOADM 4.W(A2,D1.W*2),V16,#31",
+            &[0xfe, 0xf2, 0x0f, 0x03, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    DATASTM D31,#31,4.W(A2,D1.W*2)",
+            &[0xfe, 0xf2, 0xff, 0x00, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    DATALDM 4.W(A2,D1.W*2),D31,#2",
+            &[0xfe, 0xb2, 0xf2, 0x02, 0x13, 0x20, 0, 4],
+        ),
+        (
+            "    VSTOREM V31,#1,(,A2,)",
+            &[0xfe, 0xb2, 0xf1, 0x05, 0x01, 0x50],
+        ),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{line} lockstep={lockstep}: {diagnostics:?}"
+            );
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+            &[
+                ".cpu 68080",
+                ".org $1000",
+                "    VAND target.W(PC,D1.W*2),V1,V2",
+                "target:",
+                "    NOP",
+            ],
+            lockstep,
+        )
+        .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            [0xfe, 0x3b, 0x12, 0x08, 0x13, 0x20, 0, 4, 0x4e, 0x71],
+            "PC-relative at {entries:?}, lockstep={lockstep}"
+        );
+        for line in [
+            "    VAND 32768.W(A2,D1.W*2),V1,V2",
+            "    VAND (4.W,,),V1,V2",
+            "    VAND ([4.W,A0,D1.L],8.W),V1,V2",
+            "    FSTORE.S FP15,4.L(PC,A1.L*8)",
+            "    VMOVE16 V1,4.W(A0,D1.L)",
+            "    MAAC ([4.W,A0,D1.L],8.W),D1,ACC0",
+            "    MOVEX.L ([4.W,A0,D1.L],8.W),D1",
+            "    CLR16 ([4.W,A0,D1.L],8.W)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_high_address_vector_memory_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    VOR (A8)+,V10,V20", &[0xff, 0x58, 0xa4, 0x09]),
+        (
+            "    VANDN 16(A9),V14,V28",
+            &[0xff, 0x69, 0xec, 0x0b, 0, 0x10],
+        ),
+        ("    VLOADM (A8)+,V10,#7", &[0xff, 0x18, 0xa7, 0x03]),
+        ("    VSTOREM V30,#3,(A11)", &[0xff, 0x93, 0xe3, 0x05]),
+        ("    DATASTM D8,#23,(A8)", &[0xff, 0x50, 0x87, 0]),
+        ("    STOREMASK V12,D25,(A8)", &[0xff, 0x50, 0xc9, 0x04]),
+        ("    PACKUSWB V2,V3,(A9)+", &[0xff, 0x19, 0x23, 0x06]),
+        ("    VLSL1 (A9),V31", &[0xff, 0x51, 0x1f, 0x31]),
+        ("    SPLATW (A8)+,V15", &[0xff, 0x18, 0xcf, 0x01]),
+        ("    MERGEW (A8),V10,V18", &[0xff, 0x50, 0xa2, 0x23]),
+        ("    VOR (B0)+,V10,V20", &[0xff, 0x58, 0xa4, 0x09]),
+        ("    VAND -(A15),V0,V1", &[0xff, 0x27, 0x01, 0x08]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{line} lockstep={lockstep}: {diagnostics:?}"
+            );
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MERGEW (A8),V10,V19",
+            "    VOR (SR),V0,V1",
+            "    VOR (A16),V0,V1",
+            "    VOR #$1234,V0,V1",
+        ] {
+            let (_, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(!diagnostics.is_empty(), "{line} lockstep={lockstep}");
+        }
+    }
+}
+
+#[test]
+fn m68080_current_extended_vector_memory_and_splat_immediate_words() {
+    let cases: &[(&str, &[u8])] = &[
+        (
+            "    VAND (A2,D1.W*2),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x12, 0],
+        ),
+        (
+            "    VAND (PC,D1.W*2),V1,V2",
+            &[0xfe, 0x3b, 0x12, 0x08, 0x12, 0],
+        ),
+        (
+            "    VMOVE16C (A0,D1.W*4),V31,D16",
+            &[0x04, 0xf0, 0x0c, 0xc7, 0x14, 0],
+        ),
+        (
+            "    STOREMASK V3,D17,(A2,A1.L*8)",
+            &[0xfe, 0x72, 0x31, 0x04, 0x9e, 0],
+        ),
+        (
+            "    FADD.L (A3,D2.L*4),FP4,FP5",
+            &[0xfc, 0x33, 0x45, 0x08, 0x2c, 0],
+        ),
+        (
+            "    FLOAD.D (A2,D1.W*2),FP31",
+            &[0xfc, 0xb2, 0xf0, 0x41, 0x12, 0],
+        ),
+        (
+            "    FSTORE.S FP15,(A2,A1.L*8)",
+            &[0xfc, 0x32, 0xf0, 0x22, 0x9e, 0],
+        ),
+        (
+            "    FINT.L (A2,D1.L*8),FP18",
+            &[0xfc, 0x72, 0x52, 0x0d, 0x1e, 0],
+        ),
+        (
+            "    MAAC (A3,D2.L*4),D1,ACC0",
+            &[0x4c, 0x33, 0x10, 0x20, 0x2c, 0],
+        ),
+        ("    CLR16 (A3,D2.L*4)", &[0x0e, 0x73, 0x08, 0x1e, 0x2c, 0]),
+        (
+            "    MOVEX.L (A2,D3.W),D17",
+            &[0x0e, 0xb2, 0x10, 0x90, 0x30, 0],
+        ),
+        (
+            "    MULU.L (A3,D2.L*4),D27",
+            &[0x4c, 0x33, 0x30, 0xc0, 0x2c, 0],
+        ),
+        (
+            "    MOVE2.W .pair(D17,A4),(A3,D2.L*4)",
+            &[0x0e, 0x73, 0x1c, 0x8c, 0x2c, 0],
+        ),
+        (
+            "    VMOVE16 $1234.L,V17",
+            &[0x0e, 0xf9, 0x54, 0x81, 0, 0, 0x12, 0x34],
+        ),
+        ("    VMOVE16 4(A2),(A3)+", &[0x0e, 0xea, 0x54, 0x1b, 0, 4]),
+        (
+            "    VMOVE16C 6(A0,D1.W),V31,D16",
+            &[0x04, 0xf0, 0x0c, 0xc7, 0x10, 6],
+        ),
+        (
+            "    VMOVE16C 6(A0,D1.W*4),V31,D16",
+            &[0x04, 0xf0, 0x0c, 0xc7, 0x14, 6],
+        ),
+        (
+            "    VAND 4(A2,D1.W*2),V1,V2",
+            &[0xfe, 0x32, 0x12, 0x08, 0x12, 4],
+        ),
+        (
+            "    STOREMASK V3,D17,4(A2,A1.L*8)",
+            &[0xfe, 0x72, 0x31, 0x04, 0x9e, 4],
+        ),
+        (
+            "    FADD.L 6(A3,D2.L*4),FP4,FP5",
+            &[0xfc, 0x33, 0x45, 0x08, 0x2c, 6],
+        ),
+        (
+            "    FLOAD.D 8(A2,D1.W*2),FP31",
+            &[0xfc, 0xb2, 0xf0, 0x41, 0x12, 8],
+        ),
+        (
+            "    FSTORE.S FP15,4(A2,A1.L*8)",
+            &[0xfc, 0x32, 0xf0, 0x22, 0x9e, 4],
+        ),
+        (
+            "    FINT.L 3(A2,D1.L*8),FP18",
+            &[0xfc, 0x72, 0x52, 0x0d, 0x1e, 3],
+        ),
+        (
+            "    MAAC 6(A3,D2.L*4),D1,ACC0",
+            &[0x4c, 0x33, 0x10, 0x20, 0x2c, 6],
+        ),
+        ("    CLR16 6(A3,D2.L*4)", &[0x0e, 0x73, 0x08, 0x1e, 0x2c, 6]),
+        ("    VAND 4(A2),V1,V2", &[0xfe, 0x2a, 0x12, 0x08, 0, 4]),
+        (
+            "    STOREMASK V3,D17,4(A2)",
+            &[0xfe, 0x6a, 0x31, 0x04, 0, 4],
+        ),
+        (
+            "    VLOADM $1234.W,V16,#31",
+            &[0xfe, 0xf8, 0x0f, 0x03, 0x12, 0x34],
+        ),
+        ("    DATALDM 4(A2),D31,#2", &[0xfe, 0xaa, 0xf2, 0x02, 0, 4]),
+        ("    SPLATB #$ff,V31", &[0xfe, 0x7c, 0x4f, 0x01, 0, 0xff]),
+        ("    SPLATB #-1,V0", &[0xfe, 0x3c, 0x40, 0x01, 0, 0xff]),
+        ("    SPLATW #-1,V0", &[0xfe, 0x3c, 0xc0, 0x01, 0xff, 0xff]),
+        (
+            "    SPLATL #$12345678,V0",
+            &[0xfe, 0x3c, 0x80, 0x01, 0x12, 0x34, 0x56, 0x78],
+        ),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for (line, wanted) in [
+            (
+                "    FADD.L target(PC,D1.W*2),FP1,FP2",
+                [0xfc, 0x3b, 0x12, 0x08, 0x12, 2],
+            ),
+            (
+                "    VAND target(PC,D1.W*2),V1,V2",
+                [0xfe, 0x3b, 0x12, 0x08, 0x12, 2],
+            ),
+        ] {
+            let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+                &[".cpu 68080", ".org $1000", line, "target:"],
+                lockstep,
+            )
+            .unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    FADD.L 6(A3,D2.L*3),FP4,FP5",
+            "    FLOAD.D ([4,A2,D1.W],8),FP31",
+            "    VMOVE16C 6(A0,D1.W*3),V31,D16",
+            "    VAND ([4,A2,D1.W],8),V1,V2",
+            "    SPLATB #256,V0",
+            "    SPLATW #65536,V0",
+            "    VAND #1,V0,V1",
+            "    VMOVE16 V1,4(A0)",
+            "    VSTOREM V0,#0,4(PC)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_vector_pair_mask_splat_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    BSEL V31,V16,V8", &[0xff, 0x8f, 0x08, 0x0d]),
+        ("    C2P V0,V1,V2", &[0xfe, 0x00, 0x12, 0x0e]),
+        ("    P2C V31,V16,V8", &[0xff, 0x8f, 0x08, 0x0f]),
+        ("    UNPACKPIX V16,V1,V30", &[0xff, 0x40, 0x1e, 0x20]),
+        ("    UNPACKBUSW V0,V1,V2", &[0xfe, 0x00, 0x12, 0x21]),
+        ("    MERGEB (A2),V17,V30", &[0xfe, 0xd2, 0x1e, 0x22]),
+        ("    MERGEW V31,V2,V0", &[0xff, 0x0f, 0x20, 0x23]),
+        ("    MERGEL V0,V2,V4", &[0xfe, 0x00, 0x24, 0x24]),
+        ("    STOREMASK V3,D17,(A2)", &[0xfe, 0x52, 0x31, 0x04]),
+        ("    STOREMASK V17,D3,(A1)+", &[0xfe, 0x99, 0x13, 0x04]),
+        ("    UNPACKBUSW (A0),V0,V30", &[0xfe, 0x50, 0x0e, 0x21]),
+        ("    MERGEB (A0),V17,V30", &[0xfe, 0xd0, 0x1e, 0x22]),
+        ("    MERGEW (A0),V17,V30", &[0xfe, 0xd0, 0x1e, 0x23]),
+        ("    MERGEL (A0),V17,V30", &[0xfe, 0xd0, 0x1e, 0x24]),
+        ("    PACKUSWB V17,V30,(A0)+", &[0xfe, 0xd8, 0x1e, 0x06]),
+        ("    PACKUSWB V16,V31,(A2)+", &[0xfe, 0xda, 0x0f, 0x06]),
+        ("    PACKPIX V31,V0,-(A0)", &[0xfe, 0xa0, 0xf0, 0x07]),
+        ("    SPLATB D17,V31", &[0xff, 0x41, 0x4f, 0x01]),
+        ("    SPLATW (A0),V16", &[0xfe, 0x50, 0xc0, 0x01]),
+        ("    SPLATL D8,V1", &[0xfe, 0x08, 0x81, 0x01]),
+        ("    VLSR1 V31,V2", &[0xff, 0x0f, 0x12, 0x30]),
+        ("    VLSL1 (A2),V16", &[0xfe, 0x52, 0x10, 0x31]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MERGEB V0,V1,V3",
+            "    UNPACKPIX (A0),V0,V31",
+            "    STOREMASK V1,V2,(A0)",
+            "    PACKPIX V1,D2,(A0)",
+            "    SPLATB V0,V1",
+            "    VLSR1 D0,V1",
+            "    MERGEW V0,D1,V2",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_movec_banked_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    MOVEC IEP2,D18", &[0x4e, 0x7a, 0x2a, 0x0b]),
+        ("    MOVEC CCC,A14", &[0x4e, 0x7a, 0xe9, 0x09]),
+        ("    MOVEC IEP3,D31", &[0x4e, 0x7a, 0x73, 0x0c]),
+        ("    MOVEC ACC0,D8", &[0x4e, 0x7a, 0x09, 0x1c]),
+        ("    MOVEC ACC1,D24", &[0x4e, 0x7a, 0x0b, 0x1d]),
+        ("    MOVEC D9,ACC0", &[0x4e, 0x7b, 0x19, 0x1c]),
+        ("    MOVEC D25,ACC1", &[0x4e, 0x7b, 0x1b, 0x1d]),
+        ("    MOVEC A15,VBR", &[0x4e, 0x7b, 0xf9, 0x01]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    MOVEC CAAR,D18",
+            "    MOVEC A9,CAAR",
+            "    MOVEC VBR,V8",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_vmove_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    VMOVE16 (A0)+,(A1)+", &[0x0e, 0xd8, 0x54, 0x19]),
+        ("    VMOVE8 V31,V16", &[0x0e, 0xc7, 0x47, 0x80]),
+        ("    VMOVE8 16(A10),V17", &[0x0e, 0xea, 0x45, 0x81, 0, 16]),
+        (
+            "    VMOVE16.BM 16(A10),V17",
+            &[0x0e, 0xea, 0xc5, 0x81, 0, 16],
+        ),
+        (
+            "    VMOVE16.WM $123456.L,V31",
+            &[0x0e, 0xf9, 0xd4, 0xc7, 0, 0x12, 0x34, 0x56],
+        ),
+        ("    VMOVE16.BM V8,(A2)", &[0x0e, 0xc0, 0xc5, 0x12]),
+        ("    VMOVE16.WM -(A3),V31", &[0x0e, 0xe3, 0xd4, 0xc7]),
+        ("    VMOVE16C (A0)+,(A1)+,D0", &[0x04, 0xd8, 0x04, 0x19]),
+        ("    VMOVE16C (A0)+,(A1)+,D2", &[0x04, 0xd8, 0x24, 0x19]),
+        ("    VMOVE16C (A0)+,(A1)+,D16", &[0x04, 0xd8, 0x0c, 0x19]),
+        ("    VMOVE16C (A0)+,(A1)+,D20", &[0x04, 0xd8, 0x4c, 0x19]),
+        ("    VMOVE16C (A0)+,(A1)+,D31", &[0x04, 0xd8, 0xfc, 0x19]),
+        ("    VMOVE16C (A6),(A7),D3", &[0x04, 0xd6, 0x34, 0x17]),
+        ("    VMOVE16C (A0)+,(A1)+,D3", &[0x04, 0xd8, 0x34, 0x19]),
+        ("    VMOVE16C.BM (A0)+,(A1)+,D3", &[0x0a, 0xd8, 0x34, 0x19]),
+        ("    VMOVE16C.WM (A0)+,(A1)+,D3", &[0x0c, 0xd8, 0x34, 0x19]),
+        ("    VMOVE16C.BM V16,V31,D31", &[0x0a, 0xc0, 0xfe, 0xc7]),
+        ("    VMOVE16C.WM (A0)+,V8,D8", &[0x0c, 0xd8, 0x84, 0x40]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    VMOVE32 V0,V1",
+            "    VMOVE8.BM V0,V1",
+            "    VMOVE16 #1,V0",
+            "    VMOVE16 V1,D2",
+            "    VMOVE16 V1,4(A0)",
+            "    VMOVE16 (A0,D3.W*4),(A1)",
+            "    VMOVE16 16(A2,D3.W*2),(A9)+",
+            "    VMOVE16 6.L(A0,D1.W*4),V31",
+            "    VMOVE16 $1234.W,V17",
+            "    VMOVE16 4(PC),V1",
+            "    VMOVE16 (PC,D1.W),V1",
+            "    VMOVE8 (A0,D1.W*4),V1",
+            "    VMOVE16.BM $1234.W,V1",
+            "    VMOVE16.WM 4(A0,D1.W*4),V1",
+            "    VMOVE16C V1,V2,A0",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_vector_and_data_multiple_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    VLOADM (A0)+,V0,#31", &[0xfe, 0x58, 0x0f, 0x03]),
+        ("    VSTOREM V31,#1,(A2)+", &[0xfe, 0x9a, 0xf1, 0x05]),
+        ("    DATALDM (A3)+,D16,#0", &[0xfe, 0x9b, 0x00, 0x02]),
+        ("    DATASTM D31,#31,(A1)+", &[0xfe, 0xd9, 0xff, 0x00]),
+        ("    DATASTM D8,#0,(A0)", &[0xfe, 0x10, 0x80, 0x00]),
+        ("    ADDRSTM A2,#1,(A0)+", &[0xfe, 0x18, 0x21, 0x80]),
+        ("    ADDRSTM A10,#1,(A1)+", &[0xfe, 0x19, 0xa1, 0x80]),
+        ("    ADDRLDM (A0)+,A2,#1", &[0xfe, 0x18, 0x21, 0x82]),
+        ("    ADDRLDM (A0)+,B2,#1", &[0xfe, 0x18, 0xa1, 0x82]),
+        ("    ADDRSTM A15,#0,(A0)", &[0xfe, 0x10, 0xf0, 0x80]),
+        ("    ADDRLDM 4(A3),A0,#31", &[0xfe, 0x6b, 0x0f, 0x82, 0, 4]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    VLOADM (A0)+,D0,#1",
+            "    DATASTM V0,#1,(A0)",
+            "    VSTOREM V1,#32,(A0)",
+            "    DATALDM (A0),D32,#0",
+            "    VLOADM (A0),V0,#-1",
+            "    DATASTM D0,D1,(A0)",
+            "    ADDRSTM D2,#1,(A0)+",
+            "    ADDRLDM (A0),V3,#0",
+            "    ADDRSTM A16,#1,(A0)",
+            "    ADDRLDM (A1),A4,#32",
+            "    ADDRSTM B0,#-1,(A2)",
+            "    ADDRSTM A3,#1,4(PC)",
+            "    ADDRLDM A3,#0,(A1)",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+        let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+            &[".cpu 68020", "    DATASTM D8,#0,(A0)"],
+            lockstep,
+        )
+        .unwrap();
+        assert!(entries.is_empty() && !diagnostics.is_empty());
+    }
+}
+
+#[test]
+fn m68080_current_fpu_unary_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    FSQRT FP31,FP16", &[0xfd, 0x4f, 0x00, 0xed]),
+        ("    FNEG FP8,FP24", &[0xfc, 0x48, 0x18, 0xed]),
+        ("    FABS FP16,FP15", &[0xfd, 0x00, 0x2f, 0xed]),
+        ("    FCMP FP7,FP31", &[0xfc, 0x47, 0x3f, 0xed]),
+        ("    FTST FP31", &[0xfd, 0x0f, 0x40, 0xed]),
+        ("    FINT.L D3,FP18", &[0xfc, 0x43, 0x52, 0x0d]),
+        ("    FINT.L (B0),FP1", &[0xfd, 0x10, 0x51, 0x0d]),
+        ("    FINTRZ.D (A2)+,FP31", &[0xfc, 0x5a, 0x6f, 0x4d]),
+        ("    FTST.S (A1)", &[0xfc, 0x11, 0x40, 0x2d]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    FABS.F (A0),FP1",
+            "    FNEG.D D0,FP1",
+            "    FTST FP32",
+            "    FCMP FP1,V0",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_behavioral_probes_build_hunk() {
+    for name in [
+        "indexed_upper_compare",
+        "banked_conditions",
+        "fp_transfer_roundtrip",
+        "fp_mul_high",
+        "fp_storem_wrap",
+        "vector_storem_wrap",
+        "data_stm_wrap",
+        "move2_banked",
+        "texture_banked",
+        "clear_blocks",
+        "mac_accumulators",
+        "vmove_masks",
+        "vector_pair_lanes",
+        "fp_data_banks",
+        "fp_pc_base",
+        "long_arithmetic_single",
+        "long_arithmetic_pairs",
+        "upper_address_ea",
+    ] {
+        let source = workspace_root().join(format!("scripts/hardware/68080/fixtures/{name}.asm"));
+        let content = fs::read_to_string(&source).expect("behavioral source");
+        let lines: Vec<_> = content.lines().collect();
+        let assembler = run_passes(&lines);
+        let output = assembler
+            .root_metadata
+            .linker_outputs
+            .first()
+            .expect("Hunk output");
+        let bytes = build_linker_output_payload(output, assembler.sections())
+            .expect("relocatable Hunk payload");
+        assert_eq!(&bytes[..4], &[0, 0, 3, 0xf3], "{name}");
+        assert!(
+            bytes.windows(4).any(|word| word == [0, 0, 3, 0xf2]),
+            "{name} missing HUNK_END"
+        );
+    }
+}
+
+#[test]
+fn m68080_current_upper_address_vmove_fpu_and_branch_aliases() {
+    let cases: &[(&str, &[u8])] = &[
+        // Lock the decoder words independently of Core 13020 bank behavior.
+        ("    VMOVE16 (A0)+,(A1)+", &[0x0e, 0xd8, 0x54, 0x19]),
+        ("    VMOVE16 (A8)+,(A1)+", &[0x0e, 0xd8, 0x55, 0x19]),
+        ("    VMOVE16 (A0)+,(A9)+", &[0x0e, 0xd8, 0x54, 0x59]),
+        ("    VMOVE16 (A8)+,(A9)+", &[0x0e, 0xd8, 0x55, 0x59]),
+        ("    FLOAD.D (A0)+,FP17", &[0xfc, 0x98, 0x10, 0x41]),
+        ("    FLOAD.D (A8)+,FP17", &[0xfd, 0x98, 0x10, 0x41]),
+        ("    FSTORE.D FP17,(A1)+", &[0xfc, 0x99, 0x10, 0x42]),
+        ("    FSTORE.D FP17,(A9)+", &[0xfd, 0x99, 0x10, 0x42]),
+        ("    VMOVE8 (A0)+,(A8)+", &[0x0e, 0xd8, 0x44, 0x58]),
+        ("    VMOVE8 (A9),V12", &[0x0e, 0xd1, 0x45, 0x44]),
+        ("    VMOVE8 V12,(A10)", &[0x0e, 0xc4, 0x45, 0x52]),
+        ("    VMOVE16 (A8)+,V20", &[0x0e, 0xd8, 0x55, 0x84]),
+        ("    VMOVE16 V20,-(A9)", &[0x0e, 0xc4, 0x56, 0x61]),
+        ("    VMOVE16.BM (A8)+,(A9)+", &[0x0e, 0xd8, 0xc5, 0x59]),
+        ("    VMOVE16.WM V14,(A10)+", &[0x0e, 0xc6, 0xd5, 0x5a]),
+        (
+            "    VMOVE16 16(A2),(A9)+",
+            &[0x0e, 0xea, 0x54, 0x59, 0, 0x10],
+        ),
+        // CoreTester D2 proves the PRM split count field; D20 is low4=4, high1=1.
+        ("    VMOVE16C (A8)+,(A9)+,D20", &[0x04, 0xd8, 0x4d, 0x59]),
+        ("    FLOAD.D (A8)+,FP27", &[0xfd, 0x98, 0xb0, 0x41]),
+        ("    FSTORE.S FP17,(A9)+", &[0xfd, 0x99, 0x10, 0x22]),
+        (
+            "    FSTORE.D FP27,16(A10)",
+            &[0xfd, 0xaa, 0xb0, 0x42, 0, 16],
+        ),
+        ("    FLOADM.D (A8)+,FP16,#7", &[0xfd, 0x98, 0x07, 0x45]),
+        ("    FLOADM.D (A9),FP30,#3", &[0xfd, 0x91, 0xe3, 0x45]),
+        ("    FSTOREM.D FP16,#7,-(A10)", &[0xfd, 0xa2, 0x07, 0x46]),
+        ("    FSTOREM.D FP0,#31,(A11)", &[0xfd, 0x53, 0x0f, 0x46]),
+        ("    FSUB.D (A8)+,FP18,FP24", &[0xfd, 0xd8, 0x28, 0x49]),
+        (
+            "    FDIV.D 8(A9),FP18,FP18",
+            &[0xfd, 0xe9, 0x22, 0x4c, 0, 8],
+        ),
+        ("    FSQRT.D (A8),FP29", &[0xfd, 0x50, 0x0d, 0x4d]),
+        ("    BRA.B+ $+130", &[0x60, 0x01]),
+        ("    BSR.B+ $+130", &[0x61, 0x01]),
+        ("    BNE.B+ $+132", &[0x66, 0x03]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    VMOVE16 V0,4(A8)",
+            "    VMOVE16.BM #1,(A8)",
+            "    FLOADM.D 4(A8),FP0,#2",
+            "    FLOAD.L D25,FP16",
+            "    FSTORE.D FP0,D0",
+            "    BRA.B+ $+4",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_fpu_multiple_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    FSTOREM.D FP18,#2,(A2)+", &[0xfc, 0x9a, 0x22, 0x46]),
+        ("    FLOADM.D (A2)+,FP1,#2", &[0xfc, 0x1a, 0x12, 0x45]),
+        ("    FSTOREM.D FP0,#31,(A2)+", &[0xfc, 0x5a, 0x0f, 0x46]),
+        ("    FLOADM.D (A2)+,FP0,#31", &[0xfc, 0x5a, 0x0f, 0x45]),
+        ("    FSTOREM.D FP31,#1,(A0)", &[0xfc, 0x90, 0xf1, 0x46]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    FLOADM.D (A0),FP1,#32",
+            "    FSTOREM.D FP0,#-1,(A0)",
+            "    FSTOREM.D FP0,D0,(A0)",
+            "    FLOADM.S (A0),FP1,#1",
+            "    FLOADM.D (A0),V1,#1",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_coprocessor_symbolic_pc_uses_ea_word_and_preserves_full_width() {
+    // Core 13020 measures the PC from byte 4. Branching over each instruction
+    // also checks the length chosen while its forward label is unresolved.
+    let cases: &[(&str, &[u8])] = &[
+        ("VAND after(PC),V1,V2", &[0xfe, 0x3a, 0x12, 8, 0, 2]),
+        (
+            "VAND before(PC,D1.W*4),V1,V2",
+            &[0xfe, 0x3b, 0x12, 8, 0x14, 0xf8],
+        ),
+        (
+            "VAND before.W(PC,D1.W*4),V1,V2",
+            &[0xfe, 0x3b, 0x12, 8, 0x15, 0x20, 0xff, 0xf8],
+        ),
+        (
+            "VAND after.L(PC,D1.L*4),V1,V2",
+            &[0xfe, 0x3b, 0x12, 8, 0x1d, 0x30, 0, 0, 0, 6],
+        ),
+        (
+            "VLOADM after.W(PC,D1.W*4),V2,#0",
+            &[0xfe, 0x3b, 0x20, 3, 0x15, 0x20, 0, 4],
+        ),
+        ("SPLATL before(PC),V2", &[0xfe, 0x3a, 0x82, 1, 0xff, 0xf8]),
+        ("VAND 12(PC),V1,V2", &[0xfe, 0x3a, 0x12, 8, 0, 12]),
+        (
+            "VAND before+135(PC,D1.W),V1,V2",
+            &[0xfe, 0x3b, 0x12, 8, 0x10, 0x7f],
+        ),
+        ("FLOAD.L after(PC),FP20", &[0xfc, 0xba, 0x40, 1, 0, 2]),
+        (
+            "FLOAD.L after(PC,D1.W*4),FP20",
+            &[0xfc, 0xbb, 0x40, 1, 0x14, 2],
+        ),
+        (
+            "FLOAD.L after.W(PC,D1.W*4),FP20",
+            &[0xfc, 0xbb, 0x40, 1, 0x15, 0x20, 0, 4],
+        ),
+        (
+            "FADD.L after.L(PC,D1.L*4),FP8,FP24",
+            &[0xfc, 0x7b, 0x88, 8, 0x1d, 0x30, 0, 0, 0, 6],
+        ),
+        (
+            "FADD.L before(PC),FP8,FP24",
+            &[0xfc, 0x7a, 0x88, 8, 0xff, 0xf8],
+        ),
+        (
+            "FLOAD.L before(PC,D1.W*4),FP20",
+            &[0xfc, 0xbb, 0x40, 1, 0x14, 0xf8],
+        ),
+        (
+            "FLOAD.L before.W(PC,D1.W*4),FP20",
+            &[0xfc, 0xbb, 0x40, 1, 0x15, 0x20, 0xff, 0xf8],
+        ),
+        (
+            "FLOAD.L before.L(PC,D1.L*4),FP20",
+            &[0xfc, 0xbb, 0x40, 1, 0x1d, 0x30, 0xff, 0xff, 0xff, 0xf8],
+        ),
+        (
+            "FLOAD.L 14(PC,D1.W*4),FP20",
+            &[0xfc, 0xbb, 0x40, 1, 0x14, 14],
+        ),
+        ("FLOAD.L -16(PC),FP20", &[0xfc, 0xba, 0x40, 1, 0xff, 0xf0]),
+        (
+            "FLOAD.L 4.L(PC,D1.L*4),FP20",
+            &[0xfc, 0xbb, 0x40, 1, 0x1d, 0x30, 0, 0, 0, 4],
+        ),
+        // The instruction starts at before+4, so the EA base is before+8.
+        (
+            "FLOAD.L before+135(PC,D1.W),FP20",
+            &[0xfc, 0xbb, 0x40, 1, 0x10, 0x7f],
+        ),
+        (
+            "FLOAD.L before-120(PC,D1.W),FP20",
+            &[0xfc, 0xbb, 0x40, 1, 0x10, 0x80],
+        ),
+        (
+            "FLOAD.L before+32775(PC),FP20",
+            &[0xfc, 0xba, 0x40, 1, 0x7f, 0xff],
+        ),
+        (
+            "FLOAD.L before-32760(PC),FP20",
+            &[0xfc, 0xba, 0x40, 1, 0x80, 0],
+        ),
+    ];
+    for lockstep in [false, true] {
+        for (line, words) in cases {
+            let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+                &[
+                    ".cpu 68080",
+                    ".org $1000",
+                    "before:",
+                    "    BRA.W after",
+                    &format!("    {line}"),
+                    "after:",
+                    "    NOP",
+                ],
+                lockstep,
+            )
+            .unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{line} lockstep={lockstep}: {diagnostics:?}"
+            );
+            let mut expected = vec![0x60, 0, 0, 2 + words.len() as u8];
+            expected.extend_from_slice(words);
+            expected.extend([0x4e, 0x71]);
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                expected,
+                "{line} lockstep={lockstep}"
+            );
+        }
+        for ea in [
+            "here+132(PC,D1.W)",
+            "here-125(PC,D1.W)",
+            "here+32772(PC)",
+            "here-32765(PC)",
+        ] {
+            for line in [
+                format!("    FLOAD.L {ea},FP20"),
+                format!("    VAND {ea},V1,V2"),
+            ] {
+                let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+                    &[".cpu 68080", ".org $1000", "here:", &line],
+                    lockstep,
+                )
+                .unwrap();
+                assert!(
+                    entries.is_empty() && !diagnostics.is_empty(),
+                    "{line} lockstep={lockstep}: {diagnostics:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn m68080_current_fload_fstore_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    FLOAD FP0,FP2", &[0xfc, 0x00, 0x20, 0xe1]),
+        ("    FLOAD.D FP18,FP31", &[0xfd, 0x82, 0xf0, 0xe1]),
+        ("    FLOAD FP31,FP0", &[0xfd, 0x0f, 0x00, 0xe1]),
+        ("    FLOAD.D FP15,FP16", &[0xfc, 0x8f, 0x00, 0xe1]),
+        ("    FLOAD.S (A0)+,FP16", &[0xfc, 0x98, 0x00, 0x21]),
+        ("    FLOAD.S (B0),FP1", &[0xfd, 0x10, 0x10, 0x21]),
+        ("    FSTORE.S FP24,(A1)+", &[0xfc, 0x99, 0x80, 0x22]),
+        ("    FLOAD.D (A2)+,FP18", &[0xfc, 0x9a, 0x20, 0x41]),
+        ("    FSTORE.D FP20,(A2)", &[0xfc, 0x92, 0x40, 0x42]),
+        ("    FSTORE.L FP18,D1", &[0xfc, 0x81, 0x20, 0x02]),
+        ("    FSTORERZ.L FP18,D1", &[0xfc, 0x81, 0x20, 0x82]),
+        ("    FSTOREURZ.L FP20,D2", &[0xfc, 0x82, 0x40, 0xe2]),
+        ("    FSTORERZ.L FP19,(A8)", &[0xfd, 0x90, 0x30, 0x82]),
+        ("    FSTOREURZ.L FP21,(A9)+", &[0xfd, 0x99, 0x50, 0xe2]),
+        ("    FLOAD.L D3,FP7", &[0xfc, 0x03, 0x70, 0x01]),
+        ("    FLOAD.L D1,FP20", &[0xfc, 0x81, 0x40, 0x01]),
+        ("    FSTORE.L FP20,D1", &[0xfc, 0x81, 0x40, 0x02]),
+        ("    FLOAD.S D5,FP20", &[0xfc, 0x85, 0x40, 0x21]),
+        ("    FSTORE.S FP8,D5", &[0xfc, 0x05, 0x80, 0x22]),
+        (
+            "    FLOAD.L #42,FP0",
+            &[0xfc, 0x3c, 0x00, 0x01, 0, 0, 0, 42],
+        ),
+        ("    FLOAD.D 8(A2),FP31", &[0xfc, 0xaa, 0xf0, 0x41, 0, 8]),
+        (
+            "    FSTORE.S FP15,$1234.W",
+            &[0xfc, 0x38, 0xf0, 0x22, 0x12, 0x34],
+        ),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    FLOAD.D D0,FP16",
+            "    FSTORE.D FP1,D7",
+            "    FLOAD.S D8,FP1",
+            // The putative high-D selectors access low Dn or An on Core 13020.
+            "    FLOAD.L D9,FP20",
+            "    FLOAD.L D17,FP20",
+            "    FSTORE.L FP20,D25",
+            "    FSTORE.S FP8,D13",
+            "    FSTORE.L FP1,#3",
+            "    FLOAD.L (A0),E0",
+            "    FLOAD (A0),FP1",
+            "    FLOAD.L FP0,FP1",
+            "    FLOAD.S FP0,FP1",
+            "    FSTORE.D FP0,FP1",
+            "    FLOAD D0,FP1",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+        let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+            &[".cpu 68020", ".fpu 68881", "    FLOAD.D (A0),FP0"],
+            lockstep,
+        )
+        .unwrap();
+        assert!(entries.is_empty() && !diagnostics.is_empty());
+    }
+}
+
+#[test]
+fn m68080_current_fpu_control_transfer_exception() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    FMOVE.L D0,FPCR", &[0xf2, 0, 0x90, 0]),
+        ("    FMOVE.L FPSR,D1", &[0xf2, 1, 0xa8, 0]),
+        ("    FMOVE.L (A0)+,FPIAR", &[0xf2, 0x18, 0x84, 0]),
+        ("    FMOVE.L FPCR,-(A7)", &[0xf2, 0x27, 0xb0, 0]),
+        ("    FMOVE.L #1,FPSR", &[0xf2, 0x3c, 0x88, 0, 0, 0, 0, 1]),
+    ];
+    for lockstep in [false, true] {
+        for (line, wanted) in cases {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(diagnostics.is_empty(), "{line}: {diagnostics:?}");
+            assert_eq!(
+                entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+                *wanted,
+                "{line}"
+            );
+        }
+        for line in [
+            "    FMOVE.L D0,FP0",
+            "    FMOVE.L FP0,D0",
+            "    FMOVE.L D8,FPCR",
+            "    FMOVE.L FPCR,D16",
+            "    FMOVEM.L (A0),FPCR/FPSR/FPIAR",
+        ] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                !diagnostics.is_empty() && entries.is_empty(),
+                "{line}: {entries:?}, {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m68080_current_decoder_fsave_is_rejected_without_affecting_68881() {
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", "    FSAVE (A0)"], lockstep)
+                .unwrap();
+        assert!(
+            entries.is_empty()
+                && diagnostics
+                    .iter()
+                    .any(|message| message.contains("FSAVE is not supported")),
+            "{diagnostics:?}"
+        );
+        let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(
+            &[".cpu 68020", ".fpu 68881", "    FSAVE (A0)"],
+            lockstep,
+        )
+        .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            [0xf3, 0x10]
+        );
+    }
+}
+
+#[test]
+fn m68080_current_fp_register_file_and_arithmetic_words() {
+    let cases: &[(&str, &[u8])] = &[
+        ("    FMUL FP8,FP16,FP24", &[0xfc, 0xc8, 0x08, 0xeb]),
+        ("    FADD FP31,FP0,FP16", &[0xfd, 0x4f, 0x00, 0xe8]),
+        ("    FSUB FP0,FP31,FP8", &[0xfc, 0x80, 0xf8, 0xe9]),
+        ("    FDIV FP16,FP0,FP7", &[0xfd, 0x00, 0x07, 0xec]),
+        ("    FADD.L D3,FP16,FP31", &[0xfc, 0xc3, 0x0f, 0x08]),
+        ("    FADD.L (B1),FP16,FP31", &[0xfd, 0xd1, 0x0f, 0x08]),
+        ("    FMUL.D (A2)+,FP8,FP24", &[0xfc, 0x5a, 0x88, 0x4b]),
+    ];
+    let mut lines = vec![".cpu 68080"];
+    lines.extend(cases.iter().map(|(line, _)| *line));
+    let expected = cases
+        .iter()
+        .flat_map(|(_, words)| words.iter().copied())
+        .collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&lines, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    for line in [
+        "    FADD FP32,FP0,FP1",
+        "    FADD V0,FP1,FP16",
+        "    FADD.D D1,FP16,FP31",
+    ] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], false).unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn m68080_current_vector_register_file_and_three_operand_words() {
+    // Independently derived fixed selector words: W2 bit 6 remains zero.
+    let opcodes = [
+        ("VAND", 0x08),
+        ("VOR", 0x09),
+        ("VEOR", 0x0a),
+        ("VANDN", 0x0b),
+        ("VNOR", 0x0c),
+        ("VADD.B", 0x10),
+        ("VADD.W", 0x11),
+        ("VSUB.B", 0x12),
+        ("VSUB.W", 0x13),
+        ("VADDUS.B", 0x14),
+        ("VADDUS.W", 0x15),
+        ("VSUBUS.B", 0x16),
+        ("VSUBUS.W", 0x17),
+        ("VMUL88", 0x18),
+        ("VMULA", 0x19),
+        ("VMULHW", 0x1a),
+        ("VMULLW", 0x1b),
+        ("VAVG.B", 0x28),
+    ];
+    let mut source = vec![".cpu 68080".to_string()];
+    let mut expected = Vec::new();
+    for (name, opcode) in opcodes {
+        source.push(format!("    {name} V16,V31,V8"));
+        expected.extend([0xff, 0x80, 0xf8, opcode]);
+    }
+    for (line, words) in [
+        ("    VAND (A2)+,V17,V31", [0xfe, 0xda, 0x1f, 0x08]),
+        ("    VOR V31,V16,V31", [0xff, 0xcf, 0x0f, 0x09]),
+        ("    VADD.B V0,V1,V2", [0xfe, 0x00, 0x12, 0x10]),
+    ] {
+        source.push(line.into());
+        expected.extend(words);
+    }
+    let lines = source.iter().map(String::as_str).collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&lines, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    for line in [
+        "    VAND D0,V1,V2",
+        "    VAND V0,FP1,V2",
+        "    VAND V0,V32,V2",
+        "    VADD.L V0,V1,V2",
+        "    VAND #1,V1,V2",
+    ] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], false).unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
+        );
+    }
+    let (entries, diagnostics) =
+        assemble_source_entries_with_runtime_mode(&[".cpu 68020", "    VAND V0,V1,V2"], false)
+            .unwrap();
+    assert!(entries.is_empty() && !diagnostics.is_empty());
+}
+
+#[test]
+fn m68080_current_move2_register_types_and_updates() {
+    // Current extension: B type/index, direction, fixed bit 10, banks, C type/index.
+    let cases: &[(&str, &[u8])] = &[
+        ("    MOVE2.W (A1),.pair(D2,D3)", &[0x0e, 0x51, 0x24, 0x03]),
+        ("    MOVE2.L (A2)+,.pair(A2,D1)", &[0x0e, 0x9a, 0xa4, 0x01]),
+        ("    MOVE2.W .pair(D3,A4),(A5)+", &[0x0e, 0x5d, 0x3c, 0x0c]),
+        // Predecrement encoding is defined; hardware behavior is undefined.
+        ("    MOVE2.L -(A1),.pair(A0,A7)", &[0x0e, 0xa1, 0x84, 0x0f]),
+        (
+            "    MOVE2.L 6(A3),.pair(D17,D27)",
+            &[0x0e, 0xab, 0x14, 0xb3, 0, 6],
+        ),
+        (
+            "    MOVE2.W .pair(D17,A4),6(A3,D2.L*4)",
+            &[0x0e, 0x73, 0x1c, 0x8c, 0x2c, 6],
+        ),
+        (
+            "    MOVE2.B $1234.W,.pair(A0,D31)",
+            &[0x0e, 0x38, 0x84, 0x37, 0x12, 0x34],
+        ),
+        (
+            "    MOVE2.L .pair(D16,D31),$00123456.L",
+            &[0x0e, 0xb9, 0x0c, 0xb7, 0, 0x12, 0x34, 0x56],
+        ),
+        (
+            "    MOVE2.W 4(PC),.pair(D2,D3)",
+            &[0x0e, 0x7a, 0x24, 0x03, 0, 4],
+        ),
+    ];
+    let mut source = vec![".cpu 68080"];
+    source.extend(cases.iter().map(|(line, _)| *line));
+    let expected = cases
+        .iter()
+        .flat_map(|(_, bytes)| bytes.iter().copied())
+        .collect::<Vec<_>>();
+    for lockstep in [false, true] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn m68080_integer_full_extension_matrix() {
     for line in [
         "    MOVE2.W (A0),.pair(D1,D2)",
@@ -5146,9 +6666,12 @@ fn m68080_integer_full_extension_matrix() {
     for (line, expected) in [
         ("    MOVE2 (A0),.pair(D1,D2)", "requires an explicit"),
         ("    MOVEX D0,D1", "requires an explicit .W or .L"),
-        ("    MOVEH.W (A0),D1", "does not accept a size suffix"),
-        ("    MOVZ2.L (A0),.pair(D1,D2)", "requires .B or .W"),
-        ("    TOUCH D0", "address-indirect or indexed"),
+        ("    MOVEH.L (A0),D1", "requires .W size"),
+        (
+            "    MOVZ2.L (A0),.pair(D1,D2)",
+            "not part of the current m68080 decoder",
+        ),
+        ("    TOUCH D0", "not part of the current m68080 decoder"),
         (
             "    MOVE2.W D0,.pair(D1,D2)",
             "invalid source effective address",
@@ -5164,22 +6687,24 @@ fn m68080_integer_full_extension_matrix() {
         );
     }
 
-    let default_off_source = [".cpu 68080", "    MOVS.B D0,D1"];
+    let default_off_source = [".cpu 68080", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) =
         assemble_source_entries_with_runtime_mode(&default_off_source, false)
-            .expect("m68080 integer form should report deterministic Apollo gating diagnostics");
+            .expect("retired Line-A form should report current decoder rejection");
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.contains("MOVS is Apollo-gated on m68080; enable .apollo on")),
+            .any(|diag| diag.contains("not part of the current m68080 decoder")),
         "unexpected default-off integer diagnostics: {diagnostics:?}"
     );
 
-    let enabled_source = [".cpu 68080", "    .apollo on", "    MOVS.B D0,D1"];
+    let enabled_source = [".cpu 68080", "    .apollo on", "    MOV3Q #7,D3"];
     let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
-        .expect("Apollo-enabled m68080 integer forms should assemble");
+        .expect("Apollo mode must not re-enable a retired instruction");
     assert!(
-        diagnostics.is_empty(),
+        diagnostics
+            .iter()
+            .any(|d| d.contains("not part of the current m68080 decoder")),
         "unexpected Apollo-enabled integer diagnostics: {diagnostics:?}"
     );
 }
@@ -5272,18 +6797,18 @@ fn m68k_fpu_mnemonics_fail_explicitly_when_fpu_is_disabled() {
 }
 
 #[test]
-fn m68080_fpu_defaults_to_integrated_target_and_encodes_legacy_surface() {
+fn m68080_fpu_defaults_to_integrated_target_and_encodes_current_surface_and_retained_operations() {
     let enabled_source = [
         ".cpu 68080",
         "    FNOP",
-        "    FMOVE FP0,FP1",
+        "    FLOAD.L D0,FP1",
         "    FMOVECR #11,FP0",
         "    FSIN FP0,FP1",
         "    FSINCOS FP0,.pair(FP1,FP2)",
         "    FETOX FP0,FP1",
     ];
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
-        .expect("68080 FPU legacy surface should assemble under plain .cpu 68080");
+        .expect("68080 FPU current surface should assemble under plain .cpu 68080");
     assert!(
         diagnostics.is_empty(),
         "unexpected diagnostics for 68080 FPU slice: {diagnostics:?}"
@@ -5292,7 +6817,7 @@ fn m68080_fpu_defaults_to_integrated_target_and_encodes_legacy_surface() {
     assert_eq!(
         bytes,
         vec![
-            0xF2, 0x80, 0x00, 0x00, 0xF2, 0x00, 0x00, 0x80, 0xF2, 0x00, 0x5C, 0x0B, 0xF2, 0x00,
+            0xF2, 0x80, 0x00, 0x00, 0xFC, 0x00, 0x10, 0x01, 0xF2, 0x00, 0x5C, 0x0B, 0xF2, 0x00,
             0x00, 0x8E, 0xF2, 0x00, 0x01, 0x31, 0xF2, 0x00, 0x00, 0x90,
         ]
     );
@@ -5327,21 +6852,16 @@ fn m68080_fpu_immediate_integer_literals_encode() {
     let source = [
         ".cpu 68080",
         ".fpu 68080",
-        "    FADD.D #1,FP0",
-        "    FMOVE.X #1,FP0",
+        "    FADD.D #1,FP0,FP0",
+        "    FLOAD.S #1,FP0",
     ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 FPU immediate literals should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 FPU immediate literals: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
+    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false).unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     assert_eq!(
-        bytes,
-        vec![
-            0xF2, 0x3C, 0x44, 0x22, 0x3F, 0x80, 0x00, 0x00, 0xF2, 0x3C, 0x44, 0x00, 0x3F, 0x80,
-            0x00, 0x00,
+        entries.iter().map(|(_, byte)| *byte).collect::<Vec<_>>(),
+        [
+            0xfc, 0x3c, 0x00, 0x48, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0xfc, 0x3c, 0, 0x21, 0x3f, 0x80,
+            0, 0
         ]
     );
 }
@@ -5390,97 +6910,70 @@ fn m68080_fdbcc_long_counter_slice() {
 }
 
 #[test]
-fn m68080_fpu_explicit_immediate_literal_suffixes_encode() {
-    let source = [
-        ".cpu 68080",
-        ".fpu 68080",
+fn m68080_fpu_superseded_literal_forms_are_rejected() {
+    for line in [
         "    FADD.D #1.d,FP0",
         "    FMOVE.S #1.s,FP0",
-    ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 explicit FPU literal suffixes should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for explicit 68080 FPU literal suffixes: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0xF2, 0x3C, 0x54, 0x22, 0x3F, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF2, 0x3C,
-            0x44, 0x00, 0x3F, 0x80, 0x00, 0x00,
-        ]
-    );
+        "    FMOVE.X #1.x,FP0",
+    ] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", ".fpu 68080", line], false)
+                .unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
+        );
+    }
 }
 
 #[test]
-fn m68080_fpu_extended_immediate_literal_suffix_is_still_documented_gap() {
-    let source = [".cpu 68080", ".fpu 68080", "    FMOVE.X #1.x,FP0"];
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("assembly should complete with extended FPU literal diagnostics");
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diag| {
-            diag.contains(
-                "extended floating-point immediate literals are not yet implemented on m68080",
-            )
-        })
-        .unwrap_or_else(|| {
-            panic!("missing explicit m68080 .X literal gap diagnostic: {diagnostics:?}")
-        });
-    assert!(diagnostic.contains("m68080"), "{diagnostic}");
+fn m68080_ammx_load_word_immediate_legacy_forms_are_rejected() {
+    let instructions = ["    LOAD.W #$1234,D1", "    LOAD #$1234,D1"];
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
+        );
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
 }
 
 #[test]
-fn m68080_ammx_load_word_immediate_encodes() {
-    let source = [".cpu 68080", "    .apollo on", "    LOAD.W #$1234,D1"];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("AMMX LOAD.W immediate should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for AMMX LOAD.W immediate: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xFF, 0x3C, 0x01, 0x01, 0x12, 0x34]);
-
-    let (_entries, diagnostics) = assemble_source_entries_with_runtime_mode(
-        &[".cpu 68080", "    .apollo on", "    LOAD #$1234,D1"],
-        false,
-    )
-    .expect("assembly should finish with AMMX LOAD immediate diagnostics");
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diag| diag.contains("requires .W size"))
-        .unwrap_or_else(|| panic!("missing LOAD.W size diagnostic: {diagnostics:?}"));
-    assert!(
-        diagnostic.contains("LOAD immediate source requires .W size"),
-        "{diagnostic}"
-    );
+fn m68080_ammx_generic_immediate_vea_legacy_forms_are_rejected() {
+    let instructions = ["    PADD.B #$1234,D1,D2", "    PADD.W #$1234,D1,D2"];
+    for lockstep in [false, true] {
+        let mut source = vec![".cpu 68080", "    .apollo on"];
+        source.extend(instructions);
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&source, lockstep).unwrap();
+        assert!(
+            entries.is_empty(),
+            "retired instructions emitted bytes: {entries:?}"
+        );
+        for (index, line) in instructions.iter().enumerate() {
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.starts_with(&format!("{}:", index + 3))),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
 }
 
 #[test]
-fn m68080_ammx_generic_immediate_vea_encodes() {
-    let source = [
-        ".cpu 68080",
-        "    .apollo on",
-        "    PADD.B #$1234,D1,D2",
-        "    PADD.W #$1234,D1,D2",
-    ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("AMMX generic immediate VEA forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for AMMX generic immediate VEA forms: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![0xFE, 0x3C, 0x12, 0x10, 0x12, 0x34, 0xFF, 0x3C, 0x12, 0x11, 0x12, 0x34,]
-    );
-}
-
-#[test]
-fn m68080_floadi_and_fstorei_encode_with_68080_only_gating() {
+fn m68080_floadi_and_fstorei_are_retired_with_classic_gating() {
     let enabled_source = [
         ".cpu 68080",
         ".fpu 68080",
@@ -5490,11 +6983,9 @@ fn m68080_floadi_and_fstorei_encode_with_68080_only_gating() {
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
         .expect("68080 FLOADI/FSTOREI should assemble");
     assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 FLOADI/FSTOREI: {diagnostics:?}"
+        entries.is_empty() && !diagnostics.is_empty(),
+        "{diagnostics:?}"
     );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xF2, 0x00, 0x54, 0x00, 0xF2, 0x01, 0x68, 0x80]);
 
     for source in [
         [".cpu 68020", ".fpu 68881", "    FLOADI.D D0,FP0"],
@@ -5515,28 +7006,30 @@ fn m68080_floadi_and_fstorei_encode_with_68080_only_gating() {
 fn m68080_prm_direct_fpu_forms_encode() {
     // Words are derived from the PRM coprocessor 6 fields.
     let cases: &[(&str, &[u8])] = &[
-        ("    FADD FP0,FP1,FP2", &[0xFC, 0x00, 0x12, 0x88]),
-        ("    FSUB FP7,FP6,FP5", &[0xFC, 0x07, 0x65, 0x89]),
+        ("    FADD FP0,FP1,FP2", &[0xFC, 0x00, 0x12, 0xE8]),
+        ("    FSUB FP7,FP6,FP5", &[0xFC, 0x07, 0x65, 0xE9]),
         ("    FMUL.L D3,FP4,FP5", &[0xFC, 0x03, 0x45, 0x0B]),
+        ("    FMUL.L D1,FP8,FP24", &[0xFC, 0x41, 0x88, 0x0B]),
+        ("    FMUL.S D5,FP8,FP24", &[0xFC, 0x45, 0x88, 0x2B]),
         ("    FADD.S (A0),FP1,FP2", &[0xFC, 0x10, 0x12, 0x28]),
-        ("    FDIV.D (B3),FP6,E23", &[0xFD, 0x53, 0x6F, 0x4C]),
-        ("    FSQRT E23,E15,E16", &[0xFC, 0x5F, 0x08, 0x8D]),
-        ("    FSQRT.L E7,FP2,FP3", &[0xFC, 0x0F, 0x03, 0x0D]),
-        ("    FSQRT.S E8,FP2,FP3", &[0xFD, 0x00, 0x03, 0x2D]),
-        ("    FSQRT.D E16,FP2,FP3", &[0xFD, 0x08, 0x03, 0x4D]),
+        ("    FDIV.D (A3),FP6,FP31", &[0xFC, 0x53, 0x6F, 0x4C]),
+        ("    FSQRT FP31,FP24", &[0xFD, 0x4F, 0x08, 0xED]),
+        ("    FSQRT.L D7,FP3", &[0xFC, 0x07, 0x03, 0x0D]),
+        ("    FSQRT.S D0,FP3", &[0xFC, 0x00, 0x03, 0x2D]),
+        ("    FSQRT.D (A0),FP3", &[0xFC, 0x10, 0x03, 0x4D]),
         (
-            "    FADD.L 16(B2),E8,E9",
-            &[0xFD, 0xEA, 0x01, 0x08, 0x00, 0x10],
+            "    FADD.L 16(A2),FP16,FP17",
+            &[0xFC, 0xEA, 0x01, 0x08, 0x00, 0x10],
         ),
         ("    FMUL.S (A4)+,FP3,FP2", &[0xFC, 0x1C, 0x32, 0x2B]),
-        ("    FSUB.D -(B4),FP7,FP0", &[0xFD, 0x24, 0x70, 0x49]),
+        ("    FSUB.D -(A4),FP7,FP0", &[0xFC, 0x24, 0x70, 0x49]),
         (
             "    FDIV.L 6(A3,D2.W),FP4,FP5",
             &[0xFC, 0x33, 0x45, 0x0C, 0x20, 0x06],
         ),
         (
-            "    FMUL.L -4(B4,A2.L),FP4,FP5",
-            &[0xFD, 0x34, 0x45, 0x0B, 0xA8, 0xFC],
+            "    FMUL.L -4(A4,A2.L),FP4,FP5",
+            &[0xFC, 0x34, 0x45, 0x0B, 0xA8, 0xFC],
         ),
         (
             "    FADD.S $1234.W,FP1,FP2",
@@ -5562,11 +7055,11 @@ fn m68080_prm_direct_fpu_forms_encode() {
         ),
         (
             "    FADD.L pc_target(PC),FP1,FP2",
-            &[0xFC, 0x3A, 0x12, 0x08, 0x00, 0x0A],
+            &[0xFC, 0x3A, 0x12, 0x08, 0x00, 0x08],
         ),
         (
             "    FADD.L pc_target(PC,D1.W),FP1,FP2",
-            &[0xFC, 0x3B, 0x12, 0x08, 0x10, 0x04],
+            &[0xFC, 0x3B, 0x12, 0x08, 0x10, 0x02],
         ),
     ];
     let mut source = vec![".cpu 68080", ".org $1000"];
@@ -5597,6 +7090,8 @@ fn m68080_prm_direct_fpu_forms_encode() {
         "    FSQRT.B (A0),FP1,FP2",
         "    FADD (A0),FP1,FP2",
         "    FMUL.S A0,FP1,FP2",
+        "    FMUL.L D17,FP8,FP24",
+        "    FMUL.S D29,FP8,FP24",
         "    FDIV FP1,D0,FP2",
     ] {
         let (status, message) = assemble_line_status(m68080_cpu_id, line);
@@ -5607,35 +7102,30 @@ fn m68080_prm_direct_fpu_forms_encode() {
 }
 
 #[test]
-fn m68080_banked_fpu_three_operand_forms_encode() {
-    let source = [
-        ".cpu 68080",
-        ".fpu 68080",
+fn m68080_banked_fpu_three_operand_forms_are_retired() {
+    for line in [
         "    FMUL.W E4,FP3,E5",
         "    FADD.W D0,E1,E2",
         "    FCMP.W E4,FP3,E5",
         "    FSCALE E4,FP3,E5",
         "    FREM E4,FP3,E5",
-    ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 banked three-operand FPU forms should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 banked three-operand FPU forms: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(
-        bytes,
-        vec![
-            0x7D, 0x54, 0xF2, 0x04, 0x51, 0xA3, 0x77, 0x41, 0xF2, 0x00, 0x50, 0xA2, 0x7D, 0x54,
-            0xF2, 0x04, 0x51, 0xB8, 0x7D, 0x54, 0xF2, 0x00, 0x11, 0xA6, 0x7D, 0x54, 0xF2, 0x00,
-            0x11, 0xA5,
-        ]
-    );
+        "    FADD FP0,FP1",
+        "    FMOVE FP0,FP1",
+        "    FSQRT FP0,FP1,FP2",
+    ] {
+        for lockstep in [false, true] {
+            let (entries, diagnostics) =
+                assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], lockstep).unwrap();
+            assert!(
+                entries.is_empty() && !diagnostics.is_empty(),
+                "{line}: {diagnostics:?}"
+            );
+        }
+    }
 }
 
 #[test]
-fn m68080_fmove_double_data_register_forms_encode_with_68080_only_gating() {
+fn m68080_fmove_double_data_register_forms_are_retired_with_classic_gating() {
     let enabled_source = [
         ".cpu 68080",
         ".fpu 68080",
@@ -5645,11 +7135,9 @@ fn m68080_fmove_double_data_register_forms_encode_with_68080_only_gating() {
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
         .expect("68080 FMOVE.D data-register forms should assemble");
     assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 FMOVE.D data-register forms: {diagnostics:?}"
+        entries.is_empty() && !diagnostics.is_empty(),
+        "{diagnostics:?}"
     );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xF2, 0x00, 0x54, 0x00, 0xF2, 0x01, 0x74, 0x80]);
 
     for source in [
         [".cpu 68020", ".fpu 68881", "    FMOVE.D D0,FP0"],
@@ -5670,21 +7158,15 @@ fn m68080_fmove_double_data_register_forms_encode_with_68080_only_gating() {
 }
 
 #[test]
-fn m68080_fmovem_surface_keeps_existing_encoding() {
-    let source = [
-        ".cpu 68080",
-        ".fpu 68080",
-        "    FMOVEM FP0/FP2,(A0)",
-        "    FMOVEM (A0)+,FP1/FP3",
-    ];
-    let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&source, false)
-        .expect("68080 FMOVEM surface should assemble");
-    assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 FMOVEM surface: {diagnostics:?}"
-    );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xF2, 0x10, 0xF0, 0x05, 0xF2, 0x18, 0xD0, 0x0A]);
+fn m68080_fmovem_surface_is_retired() {
+    for line in ["    FMOVEM FP0/FP2,(A0)", "    FMOVEM (A0)+,FP1/FP3"] {
+        let (entries, diagnostics) =
+            assemble_source_entries_with_runtime_mode(&[".cpu 68080", line], false).unwrap();
+        assert!(
+            entries.is_empty() && !diagnostics.is_empty(),
+            "{line}: {diagnostics:?}"
+        );
+    }
 }
 
 #[test]
@@ -5726,7 +7208,7 @@ fn m68080_regression_slice_normalizes_new_diagnostics() {
 }
 
 #[test]
-fn m68080_fmoverz_and_fmoveurz_encode_with_68080_only_gating() {
+fn m68080_fmoverz_and_fmoveurz_are_retired_with_classic_gating() {
     let enabled_source = [
         ".cpu 68080",
         ".fpu 68080",
@@ -5736,11 +7218,9 @@ fn m68080_fmoverz_and_fmoveurz_encode_with_68080_only_gating() {
     let (entries, diagnostics) = assemble_source_entries_with_runtime_mode(&enabled_source, false)
         .expect("68080 round-zero FPU moves should assemble");
     assert!(
-        diagnostics.is_empty(),
-        "unexpected diagnostics for 68080 round-zero FPU moves: {diagnostics:?}"
+        entries.is_empty() && !diagnostics.is_empty(),
+        "{diagnostics:?}"
     );
-    let bytes: Vec<u8> = entries.iter().map(|(_, byte)| *byte).collect();
-    assert_eq!(bytes, vec![0xF2, 0x00, 0x60, 0x01, 0xF2, 0x01, 0x70, 0x83]);
 
     for source in [
         [".cpu 68020", ".fpu 68881", "    FMOVERZ.L FP0,D0"],
@@ -8166,138 +9646,164 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (
                     415,
                     "    MOVE2.B (A1),.pair(D2,D3)",
-                    vec![0x0E, 0x11, 0x20, 0xD1],
+                    vec![0x0E, 0x11, 0x24, 0x03],
                 ),
                 (
                     416,
                     "    MOVE2.W (A1),.pair(D2,D3)",
-                    vec![0x0E, 0x51, 0x20, 0xD1],
+                    vec![0x0E, 0x51, 0x24, 0x03],
                 ),
                 (
                     417,
                     "    MOVE2.L (A1),.pair(D2,D3)",
-                    vec![0x0E, 0x91, 0x20, 0xD1],
+                    vec![0x0E, 0x91, 0x24, 0x03],
                 ),
                 (
                     418,
                     "    MOVE2.B .pair(D2,D3),(A1)",
-                    vec![0x0E, 0x11, 0x28, 0xD1],
+                    vec![0x0E, 0x11, 0x2C, 0x03],
                 ),
                 (
                     419,
                     "    MOVE2.W .pair(D2,D3),(A1)",
-                    vec![0x0E, 0x51, 0x28, 0xD1],
+                    vec![0x0E, 0x51, 0x2C, 0x03],
                 ),
                 (
                     420,
                     "    MOVE2.L .pair(D2,D3),(A1)",
-                    vec![0x0E, 0x91, 0x28, 0xD1],
+                    vec![0x0E, 0x91, 0x2C, 0x03],
+                ),
+                (
+                    421,
+                    "    MOVE2.L 6(A3),.pair(D17,D27)",
+                    vec![0x0e, 0xab, 0x14, 0xb3, 0, 6],
+                ),
+                (
+                    422,
+                    "    MOVE2.W .pair(D17,A4),6(A3,D2.L*4)",
+                    vec![0x0e, 0x73, 0x1c, 0x8c, 0x2c, 6],
+                ),
+                (423, "    MULU.L D17,D19", vec![0x4c, 1, 0x32, 0x80]),
+                (424, "    MULS.L D31,D8", vec![0x4c, 7, 0x0b, 0x40]),
+                (425, "    DIVU.L D17,D19", vec![0x4c, 0x41, 0x32, 0x80]),
+                (
+                    426,
+                    "    DIVS.L #5,D31",
+                    vec![0x4c, 0x7c, 0x78, 0xc0, 0, 0, 0, 5],
+                ),
+                (616, "    MULU.L D17,D31:D19", vec![0x4c, 1, 0x36, 0x9f]),
+                (427, "    MULS.L D17,D26:D19", vec![0x4c, 1, 0x3e, 0x9a]),
+                (428, "    DIVU.L D17,D26:D19", vec![0x4c, 0x41, 0x36, 0x9a]),
+                (434, "    DIVUL.L D1,D3:D2", vec![0x4c, 0x41, 0x20, 0x03]),
+                (435, "    DIVSL.L D1,D3:D2", vec![0x4c, 0x41, 0x28, 0x03]),
+                (
+                    429,
+                    "    DIVS.L #5,D4:D31",
+                    vec![0x4c, 0x7c, 0x7c, 0xc4, 0, 0, 0, 5],
                 ),
                 (279, "    DBRA.L D1,$+8", vec![0x51, 0xC9, 0x00, 0x07]),
                 (280, "    BRA.S+ $+130", vec![0x60, 0x01]),
                 (281, "    BNE.S+ $+132", vec![0x66, 0x03]),
-                (286, "    PAND D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x08]),
-                (287, "    PMUL88 E8,E9,E10", vec![0xFF, 0xC0, 0x12, 0x18]),
-                (288, "    PCMPGTW E0,D1,E2", vec![0xFE, 0x08, 0x1A, 0x2F]),
-                (289, "    PADD.B E0,E1,E2", vec![0xFE, 0x08, 0x9A, 0x10]),
-                (290, "    PSUB.W E8,E9,E10", vec![0xFF, 0xC0, 0x12, 0x13]),
-                (309, "    PADDB D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x10]),
-                (310, "    PADDUSB D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x14]),
-                (311, "    PSUBUSW D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x17]),
-                (312, "    PAVGB D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x0C]),
-                (313, "    PMINSB D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x30]),
-                (314, "    PMAXUW D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x37]),
-                (315, "    LSLQ D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x38]),
-                (316, "    LSRQ D0,D1,D2", vec![0xFE, 0x00, 0x12, 0x39]),
+                (610, "    BRA.B+ $+130", vec![0x60, 0x01]),
                 (
-                    362,
-                    "    PADD.B #$1234,D1,D2",
-                    vec![0xFE, 0x3C, 0x12, 0x10, 0x12, 0x34],
+                    611,
+                    "    VMOVE16 16(A2),(A9)+",
+                    vec![0x0e, 0xea, 0x54, 0x59, 0, 0x10],
                 ),
                 (
-                    363,
-                    "    PADD.W #$1234,D1,D2",
-                    vec![0xFF, 0x3C, 0x12, 0x11, 0x12, 0x34],
+                    612,
+                    "    VMOVE16.BM (A8)+,(A9)+",
+                    vec![0x0e, 0xd8, 0xc5, 0x59],
+                ),
+                (613, "    FLOAD.D (A8)+,FP27", vec![0xfd, 0x98, 0xb0, 0x41]),
+                (
+                    614,
+                    "    FSTORE.D FP27,16(A10)",
+                    vec![0xfd, 0xaa, 0xb0, 0x42, 0, 16],
                 ),
                 (
-                    364,
-                    "    LOAD.W #$1234,D1",
-                    vec![0xFF, 0x3C, 0x01, 0x01, 0x12, 0x34],
-                ),
-                (
-                    317,
-                    "    BFLYB D0,D1,.pair(D2,D3)",
-                    vec![0xFE, 0x00, 0x12, 0x1C],
-                ),
-                (
-                    318,
-                    "    BFLYW E8,E9,.pair(E10,E11)",
-                    vec![0xFF, 0xC0, 0x12, 0x1D],
-                ),
-                (319, "    C2P D0,D2", vec![0xFE, 0x00, 0x08, 0xA8]),
-                (320, "    C2P E8,E10", vec![0xFF, 0x40, 0x08, 0xA8]),
-                (323, "    MINTERM D0-D3,D4", vec![0xFE, 0x00, 0x10, 0xAA]),
-                (324, "    MINTERM E8-E11,E12", vec![0xFF, 0x40, 0x10, 0xAA]),
-                (
-                    325,
-                    "    TRANSHI D0-D3,.pair(D4,D5)",
-                    vec![0xFE, 0x00, 0x10, 0x02],
-                ),
-                (
-                    326,
-                    "    TRANSLO E8-E11,.pair(E12,E13)",
-                    vec![0xFF, 0x40, 0x10, 0x03],
-                ),
-                (330, "    STOREM D0,D1,(A0)", vec![0xFE, 0x10, 0x01, 0x05]),
-                (331, "    STOREM E8,E9,(B0)", vec![0xFF, 0xD0, 0x01, 0x05]),
-                (332, "    STOREM3 D0,#3,(A0)", vec![0xFE, 0x10, 0x03, 0x26]),
-                (333, "    STOREM3 D0,D2,(A0)", vec![0xFE, 0x10, 0x02, 0x26]),
-                (367, "    LOAD (A0),E0", vec![0xFE, 0x10, 0x08, 0x01]),
-                (368, "    LOADI (A0),D1", vec![0xFE, 0x10, 0x11, 0x01]),
-                (369, "    STORE D0,(A1)", vec![0xFE, 0x11, 0x00, 0x04]),
-                (370, "    STOREI D0,(B1)", vec![0xFF, 0x11, 0x01, 0x04]),
-                (371, "    STOREC D0,D1,(A2)", vec![0xFE, 0x12, 0x01, 0x24]),
-                (372, "    STOREILM E8,E9,(B2)", vec![0xFF, 0xD2, 0x01, 0x25]),
-                (373, "    PACK3216 D0,D1,E2", vec![0xFE, 0x0A, 0x01, 0x07]),
-                (374, "    PACKUSWB D0,D1,(A2)", vec![0xFE, 0x12, 0x01, 0x06]),
-                (
-                    375,
-                    "    UNPACK1632 D0,.pair(D2,D3)",
-                    vec![0xFE, 0x00, 0x02, 0x1E],
-                ),
-                (
-                    382,
-                    "    VPERM #$3210AB78,D0,E1,E6",
-                    vec![0xFE, 0x3F, 0x9E, 0x00, 0x32, 0x10, 0xAB, 0x78],
+                    615,
+                    "    MOVE2.L 16(A11),.pair(A13,A14)",
+                    vec![0x0e, 0xab, 0xd5, 0x5e, 0, 16],
                 ),
                 (
                     384,
-                    "    TEX8.512 (A0,(A1,A2)),D0",
-                    vec![0xFE, 0x30, 0x20, 0x3E, 0x98, 0x60],
+                    "    TEX (A0,A2,A1*D3),D4",
+                    vec![0xFE, 0x30, 0x34, 0x3E, 0x10, 0x02],
                 ),
                 (
                     385,
-                    "    TEX16.256 (A0,(A1,A2)),D1",
-                    vec![0xFE, 0x30, 0x21, 0x3E, 0x9A, 0x51],
-                ),
-                (
-                    386,
-                    "    TEX24.64 (A0,(A1,A2))*D0,D2",
-                    vec![0xFE, 0x30, 0x22, 0x3E, 0x9E, 0x82],
-                ),
-                (
-                    387,
-                    "    TEX.B (A0,A1*D3,A2),D4",
-                    vec![0xFE, 0x30, 0x24, 0x3E, 0x90, 0x30],
+                    "    REX D4,(A0,A2,A1*D3)",
+                    vec![0xFE, 0x30, 0x34, 0x3F, 0x10, 0x02],
                 ),
                 (336, "    ADDQ.L #1,B0", vec![0x52, 0x08]),
                 (337, "    SUBQ.L #8,B7", vec![0x51, 0x0F]),
                 (338, "    CMP.L B2,D3", vec![0xC7, 0x82]),
-                (339, "    MOVE.L B0,D1", vec![0x12, 0x08]),
-                (340, "    MOVE.L D0,B4", vec![0x18, 0x40]),
-                (341, "    MOVEA.L D0,B5", vec![0x1A, 0x40]),
                 (342, "    LEA 1(A0),B1", vec![0x43, 0x68, 0x00, 0x01]),
                 (343, "    LEA (B2),A3", vec![0x47, 0xCA]),
+                (
+                    540,
+                    "    VAND (A2,D1.W*2),V1,V2",
+                    vec![0xfe, 0x32, 0x12, 0x08, 0x12, 0],
+                ),
+                (
+                    541,
+                    "    VAND (PC,D1.W*2),V1,V2",
+                    vec![0xfe, 0x3b, 0x12, 0x08, 0x12, 0],
+                ),
+                (
+                    542,
+                    "    VMOVE16C (A0,D1.W*4),V31,D16",
+                    vec![0x04, 0xf0, 0x0c, 0xc7, 0x14, 0],
+                ),
+                (
+                    543,
+                    "    MULU.L (A3,D2.L*4),D27",
+                    vec![0x4c, 0x33, 0x30, 0xc0, 0x2c, 0],
+                ),
+                (
+                    544,
+                    "    CLR16 (A3,D2.L*4)",
+                    vec![0x0e, 0x73, 0x08, 0x1e, 0x2c, 0],
+                ),
+                (
+                    545,
+                    "    MOVE2.W .pair(D17,A4),(A3,D2.L*4)",
+                    vec![0x0e, 0x73, 0x1c, 0x8c, 0x2c, 0],
+                ),
+                (
+                    548,
+                    "    VAND 4.W(PC,D1.W*2),V1,V2",
+                    vec![0xfe, 0x3b, 0x12, 0x08, 0x13, 0x20, 0, 4],
+                ),
+                (
+                    549,
+                    "    VAND (4.W,,D1.L*2),V1,V2",
+                    vec![0xfe, 0x30, 0x12, 0x08, 0x1b, 0xa0, 0, 4],
+                ),
+                (
+                    550,
+                    "    VAND (,A2,),V1,V2",
+                    vec![0xfe, 0x32, 0x12, 0x08, 0x01, 0x50],
+                ),
+                (500, "    VAND V0,V1,V2", vec![0xfe, 0x00, 0x12, 0x08]),
+                (
+                    552,
+                    "    VLOADM 4.W(A2,D1.W*2),V16,#31",
+                    vec![0xfe, 0xf2, 0x0f, 0x03, 0x13, 0x20, 0, 4],
+                ),
+                (
+                    553,
+                    "    DATASTM D31,#31,4.W(A2,D1.W*2)",
+                    vec![0xfe, 0xf2, 0xff, 0x00, 0x13, 0x20, 0, 4],
+                ),
+                (501, "    VLOADM (A0)+,V0,#31", vec![0xfe, 0x58, 0x0f, 0x03]),
+                (
+                    502,
+                    "    STOREMASK V3,D17,(A2)",
+                    vec![0xfe, 0x52, 0x31, 0x04],
+                ),
+                (503, "    MERGEW V31,V2,V0", vec![0xff, 0x0f, 0x20, 0x23]),
             ] {
                 assert_eq!(
                     asm.process(line, line_number, 0, 2),
@@ -8316,6 +9822,11 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (283, "    PERM #$1000,D0,D1"),
                 (284, "    DBRA.L D1,$+1"),
                 (285, "    BRA.S+ $+4"),
+                (700, "    VMOVE16 16(A2,D3.W*2),(A9)+"),
+                (701, "    VMOVE16 $1234.W,V17"),
+                (702, "    VMOVE16 (PC,D1.W),V1"),
+                (703, "    TEX (A2,A3,A4*D21),D1"),
+                (704, "    REX D17,(A0,A1,A3*E0)"),
                 (321, "    BFLYB D0,D1,.pair(D1,D2)"),
                 (322, "    BFLYW D0,D1,.pair(D4,D6)"),
                 (327, "    MINTERM D1-D4,D4"),
@@ -8323,6 +9834,9 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (329, "    TRANSHI D0-D3,.pair(D4,D6)"),
                 (334, "    STOREM3 D0,#4,(A0)"),
                 (335, "    STOREM3 D0,D4,(A0)"),
+                (339, "    MOVE.L B0,D1"),
+                (340, "    MOVE.L D0,B4"),
+                (341, "    MOVEA.L D0,B5"),
                 (344, "    LEA (B0),B1"),
                 (345, "    ADDQ.W #1,B0"),
                 (346, "    CMP.W B0,D0"),
@@ -8332,6 +9846,48 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 (350, "    MOVEA.L B0,B1"),
                 (365, "    LOAD #$1234,D1"),
                 (366, "    PADDB.B D0,D1,D2"),
+                (286, "    PAND D0,D1,D2"),
+                (287, "    PMUL88 E8,E9,E10"),
+                (288, "    PCMPGTW E0,D1,E2"),
+                (289, "    PADD.B E0,E1,E2"),
+                (290, "    PSUB.W E8,E9,E10"),
+                (309, "    PADDB D0,D1,D2"),
+                (310, "    PADDUSB D0,D1,D2"),
+                (311, "    PSUBUSW D0,D1,D2"),
+                (312, "    PAVGB D0,D1,D2"),
+                (313, "    PMINSB D0,D1,D2"),
+                (314, "    PMAXUW D0,D1,D2"),
+                (315, "    LSLQ D0,D1,D2"),
+                (316, "    LSRQ D0,D1,D2"),
+                (362, "    PADD.B #$1234,D1,D2"),
+                (363, "    PADD.W #$1234,D1,D2"),
+                (364, "    LOAD.W #$1234,D1"),
+                (317, "    BFLYB D0,D1,.pair(D2,D3)"),
+                (318, "    BFLYW E8,E9,.pair(E10,E11)"),
+                (319, "    C2P D0,D2"),
+                (320, "    C2P E8,E10"),
+                (323, "    MINTERM D0-D3,D4"),
+                (324, "    MINTERM E8-E11,E12"),
+                (325, "    TRANSHI D0-D3,.pair(D4,D5)"),
+                (326, "    TRANSLO E8-E11,.pair(E12,E13)"),
+                (330, "    STOREM D0,D1,(A0)"),
+                (331, "    STOREM E8,E9,(B0)"),
+                (332, "    STOREM3 D0,#3,(A0)"),
+                (333, "    STOREM3 D0,D2,(A0)"),
+                (367, "    LOAD (A0),E0"),
+                (430, "    DIVU.L D1,D3:D3"),
+                (431, "    DIVS.L (A1),D17:E9"),
+                (432, "    MULS.L D2,D8:E0"),
+                (433, "    MULU.L D1,D3:D3"),
+                (368, "    LOADI (A0),D1"),
+                (369, "    STORE D0,(A1)"),
+                (370, "    STOREI D0,(B1)"),
+                (371, "    STOREC D0,D1,(A2)"),
+                (372, "    STOREILM E8,E9,(B2)"),
+                (373, "    PACK3216 D0,D1,E2"),
+                (374, "    PACKUSWB D0,D1,(A2)"),
+                (375, "    UNPACK1632 D0,.pair(D2,D3)"),
+                (382, "    VPERM #$3210AB78,D0,E1,E6"),
             ] {
                 assert_eq!(
                     asm.process(line, line_number, 0, 2),
@@ -8344,76 +9900,38 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 .insert("m68k.fpu_target".to_string(), 4);
             for (line_number, line, expected) in [
                 (291, "    FNOP", vec![0xF2, 0x80, 0x00, 0x00]),
-                (292, "    FMOVE FP0,FP1", vec![0xF2, 0x00, 0x00, 0x80]),
-                (293, "    FSIN FP0,FP1", vec![0xF2, 0x00, 0x00, 0x8E]),
-                (294, "    FMOVE.D D0,FP0", vec![0xF2, 0x00, 0x54, 0x00]),
-                (295, "    FMOVE.D FP1,D1", vec![0xF2, 0x01, 0x74, 0x80]),
-                (296, "    FLOADI.D D0,FP0", vec![0xF2, 0x00, 0x54, 0x00]),
-                (297, "    FSTOREI.X FP1,D1", vec![0xF2, 0x01, 0x68, 0x80]),
-                (298, "    FMOVERZ.L FP0,D0", vec![0xF2, 0x00, 0x60, 0x01]),
-                (351, "    FMOVECR #11,FP0", vec![0xF2, 0x00, 0x5C, 0x0B]),
                 (
-                    352,
-                    "    FDBNE.L D0,$+6",
-                    vec![0xF2, 0x48, 0x00, 0x0E, 0x00, 0x03],
+                    546,
+                    "    FADD.L (A3,D2.L*4),FP4,FP5",
+                    vec![0xfc, 0x33, 0x45, 0x08, 0x2c, 0],
                 ),
                 (
-                    390,
-                    "    FMUL.W E4,FP3,E5",
-                    vec![0x7D, 0x54, 0xF2, 0x04, 0x51, 0xA3],
+                    547,
+                    "    FSTORE.S FP15,(A2,A1.L*8)",
+                    vec![0xfc, 0x32, 0xf0, 0x22, 0x9e, 0],
                 ),
                 (
-                    391,
-                    "    FADD.W D0,E1,E2",
-                    vec![0x77, 0x41, 0xF2, 0x00, 0x50, 0xA2],
+                    551,
+                    "    FADD.L 6.W(A3,D2.L*4),FP4,FP5",
+                    vec![0xfc, 0x33, 0x45, 0x08, 0x2d, 0x20, 0, 6],
+                ),
+                (292, "    FLOAD.L D0,FP1", vec![0xfc, 0x00, 0x10, 0x01]),
+                (293, "    FSIN FP0,FP1", vec![0xf2, 0x00, 0x00, 0x8e]),
+                (294, "    FLOAD.D (A2)+,FP18", vec![0xfc, 0x9a, 0x20, 0x41]),
+                (295, "    FSTORE.D FP20,(A2)", vec![0xfc, 0x92, 0x40, 0x42]),
+                (
+                    296,
+                    "    FLOADM.D (A2)+,FP0,#31",
+                    vec![0xfc, 0x5a, 0x0f, 0x45],
                 ),
                 (
-                    392,
-                    "    FSCALE E4,FP3,E5",
-                    vec![0x7D, 0x54, 0xF2, 0x00, 0x11, 0xA6],
+                    297,
+                    "    FSTOREM.D FP18,#2,(A2)+",
+                    vec![0xfc, 0x9a, 0x22, 0x46],
                 ),
-                (299, "    FMOVEURZ.B FP2,(A3)", vec![0xF2, 0x13, 0x79, 0x03]),
-                (
-                    300,
-                    "    FMOVEURZ.W FP1,(A2)+",
-                    vec![0xF2, 0x1A, 0x70, 0x83],
-                ),
-                (301, "    FMOVERZ.L FP7,-(A7)", vec![0xF2, 0x27, 0x63, 0x81]),
-                (
-                    302,
-                    "    FMOVERZ.L FP3,4(A4)",
-                    vec![0xF2, 0x2C, 0x61, 0x81, 0x00, 0x04],
-                ),
-                (
-                    303,
-                    "    FMOVEURZ.W FP1,4(A0,D1.W)",
-                    vec![0xF2, 0x30, 0x70, 0x83, 0x10, 0x04],
-                ),
-                (
-                    304,
-                    "    FMOVERZ.B FP2,4(A3,A1.L)",
-                    vec![0xF2, 0x33, 0x79, 0x01, 0x98, 0x04],
-                ),
-                (
-                    305,
-                    "    FMOVERZ.W FP4,($1234).W",
-                    vec![0xF2, 0x38, 0x72, 0x01, 0x12, 0x34],
-                ),
-                (
-                    306,
-                    "    FMOVEURZ.L FP5,($123456).L",
-                    vec![0xF2, 0x39, 0x62, 0x83, 0x00, 0x12, 0x34, 0x56],
-                ),
-                (
-                    307,
-                    "    FMOVERZ.L FP0,4.W(A0,D1.L*4)",
-                    vec![0xF2, 0x30, 0x60, 0x01, 0x1D, 0x20, 0x00, 0x04],
-                ),
-                (
-                    308,
-                    "    FMOVEURZ.W FP1,([A0,D1.L*4],8.W)",
-                    vec![0xF2, 0x30, 0x70, 0x83, 0x1D, 0x12, 0x00, 0x08],
-                ),
+                (298, "    FMUL FP8,FP16,FP24", vec![0xfc, 0xc8, 0x08, 0xeb]),
+                (351, "    FMOVECR #11,FP0", vec![0xf2, 0x00, 0x5c, 0x0b]),
+                (352, "    FDBNE.L D0,$+6", vec![0xf2, 0x48, 0, 0x0e, 0, 3]),
             ] {
                 assert_eq!(
                     asm.process(line, line_number, 0, 2),
@@ -8425,6 +9943,33 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                     asm.bytes(),
                     expected.as_slice(),
                     "{name} package-only {line} bytes"
+                );
+            }
+            for (line_number, line) in [
+                (292, "    FMOVE FP0,FP1"),
+                (294, "    FMOVE.D D0,FP0"),
+                (295, "    FMOVE.D FP1,D1"),
+                (296, "    FLOADI.D D0,FP0"),
+                (297, "    FSTOREI.X FP1,D1"),
+                (298, "    FMOVERZ.L FP0,D0"),
+                (390, "    FMUL.W E4,FP3,E5"),
+                (391, "    FADD.W D0,E1,E2"),
+                (392, "    FSCALE E4,FP3,E5"),
+                (299, "    FMOVEURZ.B FP2,(A3)"),
+                (300, "    FMOVEURZ.W FP1,(A2)+"),
+                (301, "    FMOVERZ.L FP7,-(A7)"),
+                (302, "    FMOVERZ.L FP3,4(A4)"),
+                (303, "    FMOVEURZ.W FP1,4(A0,D1.W)"),
+                (304, "    FMOVERZ.B FP2,4(A3,A1.L)"),
+                (305, "    FMOVERZ.W FP4,($1234).W"),
+                (306, "    FMOVEURZ.L FP5,($123456).L"),
+                (307, "    FMOVERZ.L FP0,4.W(A0,D1.L*4)"),
+                (308, "    FMOVEURZ.W FP1,([A0,D1.L*4],8.W)"),
+            ] {
+                assert_eq!(
+                    asm.process(line, line_number, 0, 2),
+                    LineStatus::Error,
+                    "{name} retired current FPU form {line}"
                 );
             }
         } else {
@@ -13874,7 +15419,7 @@ fn motorola68020_opforge_native_cli_shell_assembles_current_pipeline() {
     assert!(payload
         .windows(4)
         .any(|bytes| bytes == [0x48, 0xe7, 0x3f, 0x3e]));
-    let version = format!("opForge native {VERSION} | BS54");
+    let version = format!("opForge native {VERSION} | BS55");
     assert!(payload
         .windows(version.len())
         .any(|bytes| bytes == version.as_bytes()));
@@ -15850,9 +17395,28 @@ fn motorola68020_tokvm_interpreter_restores_program_counter_after_scan_opcodes()
     assert!(
         tokvm_source_contains(
             &frame_source,
-            "LOCAL_OPCODE_CURSOR             = 24\nLOCAL_STEP_COUNT                = 28\nLOCAL_STEP_LIMIT                = 32\nLOCAL_CODE_END                  = 36\nLOCAL_SIZE                      = 40"
+            "LOCAL_OPCODE_CURSOR             = 24\nLOCAL_PROGRAM_BYTES             = 28\nLOCAL_PROGRAM_BASE              = 32\nLOCAL_CODE_END                  = 36\nLOCAL_SIZE                      = 40"
         ),
-        "expected tokvm locals to reserve storage for the saved program counter"
+        "expected tokvm locals to save the program counter, length and base"
+    );
+    assert!(
+        tokvm_source_contains(
+            &tokenizer_source,
+            "        subq.l #1, d7\n        bcs stepLimitExceeded\n        cmp.l d4, d2\n        bhi invalidProgramAtCursor\n        cmpa.l a3, a0\n        bcc invalidProgramAtCursor"
+        ) && tokvm_source_contains(
+            &tokenizer_source,
+            "        move.l a3, LOCAL_PROGRAM_BASE(a2)\n        adda.l d7, a3\n        move.l state.TkvmStepBudget, d7"
+        ) && tokvm_source_contains(
+            &tokenizer_source,
+            "        lea TkvmOpcodeDispatchTable(PC), a1\n        movea.l (a1, d0.l*4), a1\n        jmp (a1)"
+        ) && tokvm_source_contains(
+            &tokenizer_source,
+            "opcodeComposeNames:\n        movea.l a3, a1\n        jsr composeNames"
+        ) && tokvm_source_contains(
+            &tokenizer_source,
+            "opcodeNormalizeNumbers:\n        movea.l a3, a1\n        jsr normalizeNumbers"
+        ),
+        "expected the step check before fetch and both rule handlers to receive the program end"
     );
     assert!(
         tokvm_source_contains(&root_source, ".use opforge.tests.tkvm.tokvm_cli_harness")
@@ -15911,7 +17475,7 @@ fn motorola68020_tokvm_interpreter_supports_manual_lexeme_building_opcodes() {
     assert!(
         tokvm_source_contains(
             &source,
-            "opcodeEmitToken:\n        LEA 0(A3,D7.L),A1\n        CMPA.L A1,A0\n        BCC invalidProgramAtCursor\n        MOVEQ #0,D0\n        MOVE.B (A0)+,D0\n        MOVE.W D0,LOCAL_PENDING_KIND(A2)\n        MOVE.L A0,LOCAL_OPCODE_CURSOR(A2)\n        JSR scanner.normalizePendingCase\n        JSR scanner.commitPendingToken"
+            "opcodeEmitToken:\n        CMPA.L A3,A0\n        BCC invalidProgramAtCursor\n        MOVEQ #0,D0\n        MOVE.B (A0)+,D0\n        MOVE.W D0,LOCAL_PENDING_KIND(A2)\n        MOVE.L A0,LOCAL_OPCODE_CURSOR(A2)\n        JSR scanner.normalizePendingCase\n        JSR scanner.commitPendingToken"
         ),
         "expected EmitToken to read the inline kind operand and commit the pending native token"
     );
@@ -15986,7 +17550,7 @@ fn normalize_listing_for_reference_compare(text: &str) -> String {
         .filter(|line| {
             let trimmed = line.trim_start();
             !(trimmed.starts_with(LISTING_VERSION_HEADER_PREFIX)
-                || trimmed == "opForge Assembler | native | BS54"
+                || trimmed == "opForge Assembler | native | BS55"
                 || trimmed.starts_with("Build profile:")
                 || trimmed.contains("| vm-only |")
                 || trimmed.contains("| full-runtime |"))

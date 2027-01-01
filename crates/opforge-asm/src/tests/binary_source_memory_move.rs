@@ -1,5 +1,6 @@
 //! Package-controlled memory and register transfers used by the scanner.
 use super::*;
+use crate::native_runtime_package::inspect;
 use vm::binary_source_package::BinarySourcePackage;
 
 const TRANSFERS: &str = " move.w 8(a2),(a1)\n move.l 12(a2),16(a1)\n move.b -3(a4),(a0)+\n move.w (a3),6(a5)\n move.l 4(a6),-(a2)\n move.b 0(a4,d2.l),(a0)+\n move.w -5(a1,d4.w),-(a5)\n";
@@ -14,7 +15,6 @@ fn compact_memory_move_package_rows() {
     let resolved = core.resolve_pipeline("m68020", None).unwrap();
     let numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
     let wire = prepare_package(&core, &resolved).unwrap();
-    let rows = u32::from_be_bytes(wire[16..20].try_into().unwrap()) as usize;
     let move_id = numeric
         .names
         .iter()
@@ -26,34 +26,31 @@ fn compact_memory_move_package_rows() {
         .position(|name| name == "l")
         .unwrap() as u8
         + 1;
-    let count = u32::from_be_bytes(wire[20..24].try_into().unwrap()) as usize;
     let mut member_barriers = 0;
     let mut sequences = 0;
     let mut pc_sequences = 0;
-    for row in wire[rows..rows + count * crate::native_runtime_package::ROW]
-        .as_chunks::<{ crate::native_runtime_package::ROW }>()
-        .0
-    {
-        if u16::from_be_bytes(row[..2].try_into().unwrap()) != move_id
-            || row[2] != qualifier
-            || row[3] != 10
+    for row in inspect::rows(&wire).unwrap() {
+        let detail = inspect::detail(&wire, row).unwrap();
+        if u16::from_be_bytes(wire[row..row + 2].try_into().unwrap()) != move_id
+            || wire[row + 2] != qualifier
+            || wire[row + 3] != 10
         {
             continue;
         }
-        let priority = u16::from_be_bytes(row[6..8].try_into().unwrap());
+        let priority = u16::from_be_bytes(wire[detail..detail + 2].try_into().unwrap());
         // PC-to-absolute executes; PC-to-member retains its unsupported match barrier.
         if priority == 74 {
-            assert_eq!(row[5], 9);
+            assert_eq!(wire[row + 5], 9);
             pc_sequences += 1;
         }
         if priority == 75 {
-            assert_eq!(row[5], 6);
-            assert_eq!(row[19] & 0x0f, 10); // exact canonical two-item source tuple
-            assert_eq!(&row[22..24], &[9, 0]);
+            assert_eq!(wire[row + 5], 6);
+            assert_eq!(wire[detail + 9] & 0x0f, 10); // exact canonical two-item source tuple
+            assert_eq!(&wire[detail + 12..detail + 14], &[9, 0]);
             member_barriers += 1;
         }
-        if row[5] == 9 {
-            assert_eq!(&row[22..24], &[0, 0]);
+        if wire[row + 5] == 9 {
+            assert_eq!(&wire[detail + 12..detail + 14], &[0, 0]);
             sequences += 1;
         }
     }

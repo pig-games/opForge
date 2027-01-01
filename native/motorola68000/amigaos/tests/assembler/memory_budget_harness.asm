@@ -65,14 +65,41 @@ exercise	.block
 	; Default APIs retain their existing one-MiB allocation limit.
 	lea Empty, a0
 	move.l #memory.LIMIT+1, d0
-	jsr memory.reserve
+	bsr.w checkedDefault
 	cmpi.l #1, d0
 	bne.w bad
 	move.l #memory.LIMIT+1, d0
-	jsr memory.reserveExact
+	bsr.w checkedExact
 	cmpi.l #1, d0
 	bne.w bad
 	tst.l memory.Block.Pointer(a0)
+	bne.w bad
+	; Default growth must restore the caller's limit register and status.
+	move.l #$a5a55a5a, d1
+	move.l #257, d0
+	bsr.w checkedDefault
+	bne.w bad
+	cmpi.l #512, memory.Block.Capacity(a0)
+	bne.w bad
+	move.l #513, d0
+	bsr.w checkedExact
+	bne.w bad
+	cmpi.l #520, memory.Block.Capacity(a0)
+	bne.w bad
+	move.l memory.Block.Pointer(a0), PreviousPointer
+	move.l #520, d0
+	bsr.w checkedExact
+	bne.w bad
+	move.l #519, d0
+	move.l #519, d1
+	bsr.w checkedReserve
+	bne.w bad
+	move.l #520, d0
+	bsr.w checkedReserve
+	cmpi.l #1, d0
+	bne.w bad
+	move.l memory.Block.Pointer(a0), d0
+	cmp.l PreviousPointer, d0
 	bne.w bad
 	lea Storage, a0
 	move.l #memory.LIMIT, d0
@@ -98,6 +125,19 @@ exercise	.block
 	bne.w bad
 	adda.l #memory.LIMIT-1, a1
 	cmpi.b #$a5, (a1)
+	bne.w bad
+	; An ordinary request can reuse a larger block. Exact and bounded
+	; requests must enforce their limits even when the bytes already fit.
+	move.l memory.Block.Pointer(a0), PreviousPointer
+	move.l #memory.LIMIT+1, d0
+	bsr.w checkedDefault
+	bne.w bad
+	move.l #memory.LIMIT+1, d0
+	bsr.w checkedExact
+	cmpi.l #1, d0
+	bne.w bad
+	move.l memory.Block.Pointer(a0), d0
+	cmp.l PreviousPointer, d0
 	bne.w bad
 	move.l #$ffffffff, d0
 	move.l #2*memory.LIMIT, d1
@@ -125,9 +165,25 @@ bad
 	rts
 	.bend  ; payload
 
-; A0/D0/D1 match reserveBounded. Check all preserved registers and stack on
-; both success and rejection, then restore the probe caller's own registers.
+; Choose the public entry before loading the register sentinels.
+checkedDefault	.block
+	move.w #1, Request
+	bra.w checkRegisters
+	.bend  ; checkedDefault
+
+checkedExact	.block
+	move.w #-1, Request
+	bra.w checkRegisters
+	.bend  ; checkedExact
+
 checkedReserve	.block
+	clr.w Request
+	bra.w checkRegisters
+	.bend  ; checkedReserve
+
+; A0/D0/D1 match the requested API. Check all preserved registers and stack
+; on success and rejection, then restore the probe caller's registers.
+checkRegisters	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	move.l #$22334455, d2
 	move.l #$33445566, d3
@@ -143,7 +199,17 @@ checkedReserve	.block
 	movea.l #$66778899, a6
 	movem.l d1-d7/a0-a6, Before
 	move.l sp, PreviousStack
+	tst.w Request
+	beq.w bounded
+	bmi.w exact
+	jsr memory.reserve
+	bra.w returned
+exact
+	jsr memory.reserveExact
+	bra.w returned
+bounded
 	jsr memory.reserveBounded
+returned
 	beq.w zeroStatus
 	cmpi.l #1, d0
 	bne.w bad
@@ -172,7 +238,7 @@ done
 	movem.l (sp)+, d1-d7/a0-a6
 	tst.l d0
 	rts
-	.bend  ; checkedReserve
+	.bend  ; checkRegisters
 	.endsection
 	.section bss, kind=bss
 Storage	.res byte, memory.Block.Used+4
@@ -182,6 +248,7 @@ After	.res long, 14
 PreviousStack	.res long, 1
 PreviousPointer	.res long, 1
 Status	.res long, 1
+Request	.res word, 1
 	.endsection
 	.output "build/binary_memory_budget_harness", format=hunk, sections=entry, code, bss
 	.endmodule

@@ -39,7 +39,12 @@ impl M68KFamilyHandler {
         }
     }
 
-    pub(super) fn parse_data_register(expr: &Expr) -> Option<(String, opcore::tokenizer::Span)> {
+    pub(crate) fn parse_data_register(expr: &Expr) -> Option<(String, opcore::tokenizer::Span)> {
+        if let Expr::Register(name, span) = expr {
+            if crate::m68080::extended_data_index(name).is_some() {
+                return Some((name.to_ascii_uppercase(), *span));
+            }
+        }
         let (name, span) = Self::parse_register_name(expr)?;
         if is_data_register(&name) {
             Some((name, span))
@@ -48,7 +53,14 @@ impl M68KFamilyHandler {
         }
     }
 
-    pub(super) fn parse_address_register(expr: &Expr) -> Option<(String, opcore::tokenizer::Span)> {
+    pub(crate) fn parse_address_register(expr: &Expr) -> Option<(String, opcore::tokenizer::Span)> {
+        // A8-A15 is a CPU-owned alias of the historical B0-B7 bank. Only
+        // accept a token classified as a register by that CPU's dictionary.
+        if let Expr::Register(name, span) = expr {
+            if let Some(index) = crate::m68080::extended_address_index(name) {
+                return Some((format!("B{}", index - 8), *span));
+            }
+        }
         let (name, span) = Self::parse_register_name(expr)?;
         if is_address_register(&name) {
             Some((name, span))
@@ -113,6 +125,8 @@ impl M68KFamilyHandler {
             "IEP3" | "STH" => ControlRegisterKind::Iep3,
             "STB" => ControlRegisterKind::Stb,
             "MWR" => ControlRegisterKind::Mwr,
+            "ACC0" => ControlRegisterKind::Acc0,
+            "ACC1" => ControlRegisterKind::Acc1,
             _ => return None,
         };
         Some((register, span))
@@ -121,6 +135,11 @@ impl M68KFamilyHandler {
     pub(super) fn parse_fpu_data_register(
         expr: &Expr,
     ) -> Option<(String, opcore::tokenizer::Span)> {
+        if let Expr::Register(name, span) = expr {
+            if crate::m68080::extended_fp_index(name).is_some() {
+                return Some((name.to_ascii_uppercase(), *span));
+            }
+        }
         let (name, span) = match expr {
             Expr::Register(name, span) | Expr::Identifier(name, span) => {
                 (name.to_ascii_uppercase(), *span)

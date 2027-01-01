@@ -341,6 +341,15 @@ Value	.byte ?
 BIND_ROLE_WIDTH = 3
 BIND_ROLE_PACKAGE_NAME = 4
 SYNTAX_MEMBER_QUALIFIER = $81; acquisition-only package syntax; stripped before execution
+; A later exact declaration shadows a possible tuple suffix. Keep the
+; prepared record's span fixed and expose the resolved scalar to selectors.
+EXACT_TUPLE_QUALIFIER = $82
+TupleSuffix	.struct
+Close	.byte ?
+Dot	.byte ?
+Field	.res NAME_TOKEN_BYTES
+.endstruct
+TUPLE_SUFFIX_BYTES = TupleSuffix.Field+NAME_TOKEN_BYTES
 BIND_ROLE_MEMBER_NAME = 5
 BIND_ROLE_INLINE_HEAD = 6
 BIND_ROLE_STATE_ARGUMENT = 7

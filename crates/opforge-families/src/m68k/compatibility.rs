@@ -9,7 +9,10 @@ use registry::family::AssemblerContext;
 use std::collections::HashSet;
 
 fn collect_name(name: &str, out: &mut HashSet<String>) {
-    if is_68080_data_bank_register(name) || is_68080_address_bank_register(name) {
+    if is_68080_data_bank_register(name)
+        || is_68080_address_bank_register(name)
+        || crate::m68080::extended_data_index(name).is_some()
+    {
         out.insert(name.to_ascii_uppercase());
     }
 }
@@ -81,6 +84,9 @@ fn collect_expr(expr: &Expr, out: &mut HashSet<String>) {
 
 fn collect_68080_only_registers(operand: &FamilyOperand, out: &mut HashSet<String>) {
     match operand {
+        FamilyOperand::VectorRegister { register, .. } => {
+            out.insert(register.to_ascii_uppercase());
+        }
         FamilyOperand::DataRegister { register, .. }
         | FamilyOperand::AddressRegister { register, .. }
         | FamilyOperand::AddressIndirect { register, .. }
@@ -119,6 +125,7 @@ fn collect_68080_only_registers(operand: &FamilyOperand, out: &mut HashSet<Strin
         FamilyOperand::BitField { base, .. } => {
             collect_68080_only_registers(base, out);
         }
+        FamilyOperand::DirectionalRegister { register, .. } => collect_name(register, out),
         FamilyOperand::TextureOperand { expr, .. } => collect_expr(expr, out),
         FamilyOperand::SpecialRegister { .. }
         | FamilyOperand::ControlRegister { .. }

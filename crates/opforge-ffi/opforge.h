@@ -319,7 +319,9 @@ void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
  * Independent calls may run concurrently. Inspect status and opforge_diag_*
  * on the returned report, then release it with opforge_asm_report_free.
  * The three encoders return COMPLETE with no fixup for fixed forms using
- * Dn, An, (An), (An)+, -(An) or signed literal d16(An), including SP.
+ * D0-D7, A0-A7, (An), (An)+, -(An) or signed literal d16(An), including SP.
+ * Fixed 128-bit AMMX instructions may also use V0-V31 directly.
+ * Vector operands cannot be combined with symbolic fixups.
  * The package checks each combination. 0(An) retains its displacement.
  * Only MOVEQ, ADDQ and SUBQ accept numeric immediates. See
  * documentation/libopforge-c-api.md for the full operand contract. */

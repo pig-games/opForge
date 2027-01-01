@@ -2232,9 +2232,10 @@ fn compact_selector_plan(plan: &str) -> CompactSelectorPlan<'_> {
 fn compact_selector_input_strings<'a>(
     inputs: &'a str,
     split_inputs: bool,
+    pooled_inputs: &HashSet<&str>,
     strings: &mut HashSet<&'a str>,
 ) {
-    if split_inputs {
+    if split_inputs && !pooled_inputs.contains(inputs) {
         strings.extend(inputs.split(','));
     } else {
         strings.insert(inputs);
@@ -2244,6 +2245,7 @@ fn compact_selector_input_strings<'a>(
 fn compact_selector_plan_strings<'a>(
     plan: CompactSelectorPlan<'a>,
     split_inputs: bool,
+    pooled_inputs: &HashSet<&str>,
     strings: &mut HashSet<&'a str>,
 ) {
     match plan {
@@ -2261,7 +2263,7 @@ fn compact_selector_plan_strings<'a>(
             diagnostic,
         } => {
             strings.insert(program);
-            compact_selector_input_strings(inputs, split_inputs, strings);
+            compact_selector_input_strings(inputs, split_inputs, pooled_inputs, strings);
             strings.extend(diagnostic);
         }
         CompactSelectorPlan::SemanticScalar {
@@ -2274,20 +2276,20 @@ fn compact_selector_plan_strings<'a>(
         CompactSelectorPlan::SemanticSequence { steps, diagnostic } => {
             for (kind, program, inputs) in steps {
                 strings.extend([kind, program]);
-                compact_selector_input_strings(inputs, split_inputs, strings);
+                compact_selector_input_strings(inputs, split_inputs, pooled_inputs, strings);
             }
             strings.extend(diagnostic);
         }
         CompactSelectorPlan::SemanticReject { diagnostic, inputs } => {
             strings.insert(diagnostic);
-            compact_selector_input_strings(inputs, split_inputs, strings);
+            compact_selector_input_strings(inputs, split_inputs, pooled_inputs, strings);
         }
         CompactSelectorPlan::StateRequired {
             requirement,
             nested,
         } => {
             strings.insert(requirement);
-            compact_selector_plan_strings(*nested, split_inputs, strings);
+            compact_selector_plan_strings(*nested, split_inputs, pooled_inputs, strings);
         }
     }
 }
@@ -2297,9 +2299,13 @@ fn encode_compact_selector_plan(
     plan: CompactSelectorPlan<'_>,
     string_index: &impl Fn(&str) -> u16,
     version: u16,
+    pooled_inputs: &HashSet<&str>,
 ) -> Result<(), OpcpuCodecError> {
     let encode_inputs = |out: &mut Vec<u8>, inputs: &str| -> Result<(), OpcpuCodecError> {
-        if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7 {
+        if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8 && pooled_inputs.contains(inputs) {
+            out.push(0);
+            write_u16(out, string_index(inputs));
+        } else if version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7 {
             let inputs = inputs.split(',');
             out.push(u8::try_from(inputs.clone().count()).map_err(|_| {
                 OpcpuCodecError::CountOutOfRange {
@@ -2380,7 +2386,7 @@ fn encode_compact_selector_plan(
         } => {
             out.push(5);
             write_u16(out, string_index(requirement));
-            encode_compact_selector_plan(out, *nested, string_index, version)?;
+            encode_compact_selector_plan(out, *nested, string_index, version, pooled_inputs)?;
         }
     }
     Ok(())
@@ -2390,15 +2396,36 @@ pub(super) fn encode_compact_msel_chunk(
     selectors: &[ModeSelectorDescriptor],
 ) -> Result<Vec<u8>, OpcpuCodecError> {
     let mut pooled = vec![false; selectors.len()];
-    let structured = compact_msel_with_plan(selectors, &pooled)?;
+    let mut best = compact_msel_with_plan(selectors, &pooled, false)?;
     mark_pooled_plans(selectors, &mut pooled)?;
-    if !pooled.contains(&true) {
-        return Ok(structured);
+    if let Ok(candidate) = compact_msel_with_plan(selectors, &pooled, false) {
+        if candidate.len() < best.len() {
+            best = candidate;
+        }
     }
-    match compact_msel_with_plan(selectors, &pooled) {
-        Ok(candidate) if candidate.len() < structured.len() => Ok(candidate),
-        _ => Ok(structured),
+    // A repeated list of semantic inputs may be referenced as a single
+    // dictionary entry. Use the new chunk version only when it is smaller.
+    if let Ok(candidate) = compact_msel_with_plan(selectors, &pooled, true) {
+        if candidate.len() < best.len() {
+            best = candidate;
+        }
     }
+    // Compress only a large, already compact representation. The wrapper
+    // does not change any descriptor or semantic program, and a bounded
+    // decoder checks the exact stream length before parsing the inner chunk.
+    if (COMPACT_MODE_SELECTOR_THRESHOLD_BYTES..=COMPACT_MODE_SELECTOR_MAX_INFLATED_BYTES)
+        .contains(&best.len())
+    {
+        let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&best, 3);
+        if compressed.len() + 6 < best.len() {
+            let mut out = Vec::with_capacity(compressed.len() + 6);
+            write_u16(&mut out, COMPACT_MODE_SELECTOR_CHUNK_VERSION_V9);
+            write_u32(&mut out, best.len() as u32);
+            out.extend_from_slice(&compressed);
+            return Ok(out);
+        }
+    }
+    Ok(best)
 }
 
 fn mark_pooled_plans(
@@ -2423,6 +2450,7 @@ fn mark_pooled_plans(
             compact_selector_plan(plan),
             &|_| 0,
             COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7,
+            &HashSet::new(),
         )?;
         let dictionary_bytes = 4 + plan.len() - compact_string_prefix(previous, plan);
         if encoded.len().saturating_sub(3) * group.len() > dictionary_bytes {
@@ -2439,6 +2467,7 @@ fn mark_pooled_plans(
 fn compact_msel_with_plan(
     selectors: &[ModeSelectorDescriptor],
     pooled: &[bool],
+    pool_inputs: bool,
 ) -> Result<Vec<u8>, OpcpuCodecError> {
     let plan = |row: usize| {
         let text = selectors[row].operand_plan.as_str();
@@ -2459,11 +2488,51 @@ fn compact_msel_with_plan(
             context: "CMSE owner count exceeds u16".to_string(),
         })?;
     let compact_version = if owner_count <= u16::from(u8::MAX) + 1 {
-        COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7
+        if pool_inputs {
+            COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8
+        } else {
+            COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7
+        }
     } else {
         COMPACT_MODE_SELECTOR_CHUNK_VERSION_V3
     };
     let split_inputs = compact_version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7;
+    let pooled_inputs = if pool_inputs && compact_version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8
+    {
+        let mut counts = std::collections::HashMap::new();
+        fn count<'a>(
+            plan: CompactSelectorPlan<'a>,
+            counts: &mut std::collections::HashMap<&'a str, usize>,
+        ) {
+            match plan {
+                CompactSelectorPlan::SemanticInputs { inputs, .. }
+                | CompactSelectorPlan::SemanticBranch { inputs, .. }
+                | CompactSelectorPlan::SemanticReject { inputs, .. } => {
+                    *counts.entry(inputs).or_default() += 1;
+                }
+                CompactSelectorPlan::SemanticSequence { steps, .. } => {
+                    for (_, _, inputs) in steps {
+                        *counts.entry(inputs).or_default() += 1;
+                    }
+                }
+                CompactSelectorPlan::StateRequired { nested, .. } => count(*nested, counts),
+                _ => {}
+            }
+        }
+        for row in 0..selectors.len() {
+            count(plan(row), &mut counts);
+        }
+        counts
+            .into_iter()
+            .filter_map(|(inputs, count)| {
+                let fields = inputs.split(',').count();
+                let saved = 2 * fields.saturating_sub(1) * count;
+                (fields <= usize::from(u8::MAX) && saved > 4 + inputs.len()).then_some(inputs)
+            })
+            .collect::<HashSet<_>>()
+    } else {
+        HashSet::new()
+    };
 
     let mut strings = HashSet::new();
     for (row, selector) in selectors.iter().enumerate() {
@@ -2472,7 +2541,7 @@ fn compact_msel_with_plan(
             selector.shape_key.as_str(),
             selector.mode_key.as_str(),
         ]);
-        compact_selector_plan_strings(plan(row), split_inputs, &mut strings);
+        compact_selector_plan_strings(plan(row), split_inputs, &pooled_inputs, &mut strings);
     }
     let string_count =
         u16::try_from(strings.len()).map_err(|_| OpcpuCodecError::CountOutOfRange {
@@ -2514,7 +2583,13 @@ fn compact_msel_with_plan(
         } else {
             write_u16(&mut out, string_index(&selector.mode_key));
         }
-        encode_compact_selector_plan(&mut out, plan(row), &string_index, compact_version)?;
+        encode_compact_selector_plan(
+            &mut out,
+            plan(row),
+            &string_index,
+            compact_version,
+            &pooled_inputs,
+        )?;
         if compact_version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V5 {
             if selector.priority < u16::from(u8::MAX) {
                 out.push(selector.priority as u8);
@@ -2563,6 +2638,18 @@ fn append_compact_selector_inputs(
     } else {
         cur.read_u8()?
     };
+    if count == 0 && version >= COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8 {
+        let list = read_compact_msel_string(cur, strings)?;
+        let inputs = list.split(',');
+        if inputs.clone().count() > usize::from(u8::MAX) || inputs.into_iter().any(str::is_empty) {
+            return Err(OpcpuCodecError::InvalidChunkFormat {
+                chunk: "CMSE".into(),
+                detail: "invalid pooled semantic input list".into(),
+            });
+        }
+        plan.push_str(list);
+        return Ok(());
+    }
     if count == 0 {
         return Err(OpcpuCodecError::InvalidChunkFormat {
             chunk: "CMSE".to_string(),
@@ -2679,6 +2766,61 @@ pub(super) fn decode_compact_msel_chunk(
 ) -> Result<Vec<ModeSelectorDescriptor>, OpcpuCodecError> {
     let mut cur = Decoder::new(bytes, "CMSE");
     let version = cur.read_u16()?;
+    if version == COMPACT_MODE_SELECTOR_CHUNK_VERSION_V9 {
+        return decode_compressed_msel_chunk(bytes);
+    }
+    decode_uncompressed_msel_chunk(bytes)
+}
+
+fn decode_compressed_msel_chunk(
+    bytes: &[u8],
+) -> Result<Vec<ModeSelectorDescriptor>, OpcpuCodecError> {
+    use miniz_oxide::inflate::{
+        core::{decompress, inflate_flags, DecompressorOxide},
+        TINFLStatus,
+    };
+    let invalid = |detail: &str| OpcpuCodecError::InvalidChunkFormat {
+        chunk: "CMSE".into(),
+        detail: detail.into(),
+    };
+    let mut cur = Decoder::new(bytes, "CMSE");
+    cur.read_u16()?;
+    let size = usize::try_from(cur.read_u32()?).map_err(|_| invalid("invalid inflated size"))?;
+    if !(COMPACT_MODE_SELECTOR_THRESHOLD_BYTES..=COMPACT_MODE_SELECTOR_MAX_INFLATED_BYTES)
+        .contains(&size)
+    {
+        return Err(invalid("inflated mode-selector size exceeds bounds"));
+    }
+    let input = bytes
+        .get(6..)
+        .ok_or_else(|| invalid("missing compressed selector stream"))?;
+    if input.is_empty() || input.len() + 6 >= size {
+        return Err(invalid("invalid compressed selector size"));
+    }
+    let mut raw = vec![0; size];
+    let (status, consumed, written) = decompress(
+        &mut DecompressorOxide::default(),
+        input,
+        &mut raw,
+        0,
+        inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
+            | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+    );
+    if status != TINFLStatus::Done || consumed != input.len() || written != raw.len() {
+        return Err(invalid(
+            "invalid compressed selector stream or decoded length",
+        ));
+    }
+    // Call the non-wrapper decoder directly: nested compressed chunks are
+    // invalid, even if they would eventually inflate to valid descriptors.
+    decode_uncompressed_msel_chunk(&raw)
+}
+
+fn decode_uncompressed_msel_chunk(
+    bytes: &[u8],
+) -> Result<Vec<ModeSelectorDescriptor>, OpcpuCodecError> {
+    let mut cur = Decoder::new(bytes, "CMSE");
+    let version = cur.read_u16()?;
     if version != COMPACT_MODE_SELECTOR_CHUNK_VERSION_V1
         && version != COMPACT_MODE_SELECTOR_CHUNK_VERSION_V2
         && version != COMPACT_MODE_SELECTOR_CHUNK_VERSION_V3
@@ -2686,6 +2828,7 @@ pub(super) fn decode_compact_msel_chunk(
         && version != COMPACT_MODE_SELECTOR_CHUNK_VERSION_V5
         && version != COMPACT_MODE_SELECTOR_CHUNK_VERSION_V6
         && version != COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7
+        && version != COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8
     {
         return Err(OpcpuCodecError::InvalidChunkFormat {
             chunk: "CMSE".to_string(),

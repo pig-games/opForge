@@ -37,18 +37,26 @@ const SPEED: &[&str] = &[
 const PRESET: &[&str] = &["--syntax", "mot", "--syntax-optimizations", "vasm-speed"];
 
 #[test]
-fn syntax_optimizations_include_the_four_fixed_aliases() {
-    let source = "start:\n fmul.s #2,fp1\n movem.l (sp)+,a6\n beq start\n bcs start\n";
+fn syntax_optimizations_preserve_current_fpu_and_classic_alias_behavior() {
+    let source = "start:\n fload.l #2,fp1\n movem.l (sp)+,a6\n beq start\n bcs start\n";
     let bytes = build(source, "", PRESET).unwrap();
     assert_eq!(bytes, build(source, "", SPEED).unwrap());
     assert_eq!(
         bytes,
-        [0xf2, 0x3c, 0x50, 0xa3, 0, 2, 0x2c, 0x5f, 0x67, 0xf6, 0x65, 0xf4]
+        [0xfc, 0x3c, 0x10, 0x01, 0, 0, 0, 2, 0x2c, 0x5f, 0x67, 0xf4, 0x65, 0xf2]
     );
     let opforge = build(source, "", &[]).unwrap();
     assert_eq!(opforge.len(), 20);
     assert_eq!(build(source, "", &PRESET[2..]).unwrap(), opforge);
     assert_eq!(build(source, "", &["--syntax", "mot"]).unwrap(), opforge);
+    let retired = " fmul.s #2,fp1\n";
+    for options in [PRESET, SPEED] {
+        assert!(build(retired, "", options).is_err());
+    }
+    assert_eq!(
+        build(" .cpu 68020\n .fpu 68881\n fmul.s #2,fp1\n", "", SPEED).unwrap(),
+        [0xf2, 0x3c, 0x50, 0xa3, 0, 2]
+    );
 }
 
 #[test]

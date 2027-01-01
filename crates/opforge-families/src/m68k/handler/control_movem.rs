@@ -55,10 +55,12 @@ impl M68KFamilyHandler {
             }
             (src, Operand::RegisterList { registers, .. }) => {
                 // Both the opcode and mask precede the effective address.
-                let src_ea = match self.encode_effective_address_at(src, Some(size), ctx, 4) {
-                    Ok(ea) => ea,
-                    Err(err) => return err,
-                };
+                let pc_base = i64::from(ctx.current_address()) + 4;
+                let src_ea =
+                    match self.encode_effective_address_with_pc(src, Some(size), pc_base, ctx) {
+                        Ok(ea) => ea,
+                        Err(err) => return err,
+                    };
                 if !Self::movem_memory_to_register_source(src_ea.kind) {
                     return EncodeResult::error_with_span(
                         "invalid source effective address for MOVEM",

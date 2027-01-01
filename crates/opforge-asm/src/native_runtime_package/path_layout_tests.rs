@@ -89,55 +89,69 @@ fn m68080_tex_paths_lower_and_serialize_both_product_children() {
     let numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
     let programs = Programs::prepare(&numeric).unwrap();
     let wire = prepare_package(&core, &resolved).unwrap();
-    let d0 = numeric.names.iter().position(|name| name == "d0").unwrap() as u16;
-    let [d0_hi, d0_lo] = d0.to_be_bytes();
     let cases = [
         (
-            "tex24",
-            "64",
-            vec![BinaryLeft, Indirect, TupleChild(0), Register(1)],
-            vec![8, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 1],
+            vec![Indirect, TupleChild(0), Register(1)],
+            vec![1, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 1],
         ),
         (
-            "tex24",
-            "64",
-            vec![BinaryRight, NamedRegister(d0)],
-            vec![9, 0, 0, 0, 10, 0, d0_hi, d0_lo],
+            vec![Indirect, TupleChild(1), Register(1)],
+            vec![1, 0, 0, 0, 3, 1, 0, 0, 4, 0, 0, 1],
         ),
         (
-            "tex",
-            "b",
-            vec![Indirect, TupleChild(1), BinaryLeft, Register(1)],
-            vec![1, 0, 0, 0, 3, 1, 0, 0, 8, 0, 0, 0, 4, 0, 0, 1],
+            vec![Indirect, TupleChild(2), BinaryLeft, Register(1)],
+            vec![1, 0, 0, 0, 3, 2, 0, 0, 8, 0, 0, 0, 4, 0, 0, 1],
         ),
         (
-            "tex",
-            "b",
-            vec![Indirect, TupleChild(1), BinaryRight, Register(1)],
-            vec![1, 0, 0, 0, 3, 1, 0, 0, 9, 0, 0, 0, 4, 0, 0, 1],
+            vec![Indirect, TupleChild(2), BinaryRight, Register(0)],
+            vec![1, 0, 0, 0, 3, 2, 0, 0, 9, 0, 0, 0, 4, 0, 0, 0],
+        ),
+        (
+            vec![Indirect, TupleChild(0), Register(11)],
+            vec![1, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 11],
+        ),
+        (
+            vec![Indirect, TupleChild(1), Register(11)],
+            vec![1, 0, 0, 0, 3, 1, 0, 0, 4, 0, 0, 11],
+        ),
+        (
+            vec![Indirect, TupleChild(2), BinaryLeft, Register(11)],
+            vec![1, 0, 0, 0, 3, 2, 0, 0, 8, 0, 0, 0, 4, 0, 0, 11],
         ),
     ];
-    for (mnemonic, qualifier, operations, expected) in cases {
-        let projection = Projection::ExpressionPath {
-            operand: 0,
-            operations: operations.clone(),
-        };
-        assert!(
-            numeric.candidates.iter().any(|candidate| {
-                numeric.names[usize::from(candidate.mnemonic)] == mnemonic
-                    && candidate
-                        .qualifier
-                        .map(|id| numeric.qualifiers[usize::from(id)].as_str())
-                        == Some(qualifier)
-                    && matches!(&candidate.recipe, CandidateRecipe::SemanticSequence { stages }
-                    if stages.iter().any(|stage| stage.inputs.contains(&projection)))
-            }),
-            "{mnemonic}.{qualifier} must lower to a runnable selector with {operations:?}"
-        );
+    for (operations, expected) in cases {
+        for (mnemonic, operand) in [("tex", 0), ("rex", 1)] {
+            let projection = Projection::ExpressionPath {
+                operand,
+                operations: operations.clone(),
+            };
+            assert!(
+                numeric.candidates.iter().any(|candidate| {
+                    numeric.names[usize::from(candidate.mnemonic)] == mnemonic
+                        && candidate.qualifier.is_none()
+                        && matches!(&candidate.recipe, CandidateRecipe::SemanticSequence { stages }
+                        if stages.iter().any(|stage| stage.inputs.contains(&projection)))
+                }),
+                "{mnemonic} must lower to a runnable selector with {operations:?}"
+            );
+        }
         let (offset, bytes) = programs.paths.get(&operations).unwrap();
         let offset = *offset as usize;
         assert_eq!(bytes, &expected);
         assert_eq!(&wire[offset..offset + expected.len()], expected);
+    }
+
+    // The width multiplier accepts only D0-D7, including in the native package.
+    for (mnemonic, operand) in [("tex", 0), ("rex", 1)] {
+        let upper_width = Projection::ExpressionPath {
+            operand,
+            operations: vec![Indirect, TupleChild(2), BinaryRight, Register(12)],
+        };
+        assert!(!numeric.candidates.iter().any(|candidate| {
+            numeric.names[usize::from(candidate.mnemonic)] == mnemonic
+                && matches!(&candidate.recipe, CandidateRecipe::SemanticSequence { stages }
+                    if stages.iter().any(|stage| stage.inputs.contains(&upper_width)))
+        }));
     }
 
     let invalid_name = Projection::ExpressionPath {
@@ -157,7 +171,7 @@ fn indexed_displacement_paths_preserve_roles_sign_and_signed_width() {
         let numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
         let programs = Programs::prepare(&numeric).unwrap();
         let wire = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&wire[..4], b"BS54");
+        assert_eq!(&wire[..4], b"BS55");
         assert_eq!(wire[115] & 4, 4);
         for subtract in [false, true] {
             let op = if subtract { 19 } else { 18 };
@@ -215,7 +229,7 @@ fn absolute_address_evidence_has_a_separate_four_slot_role() {
         let numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
         let programs = Programs::prepare(&numeric).unwrap();
         let wire = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&wire[..4], b"BS54");
+        assert_eq!(&wire[..4], b"BS55");
         assert_eq!(wire[114], 4, "excluded index class is published once");
         assert_eq!(wire[115] & 16, 16);
         assert_eq!(programs.absolute_class, Some(3));

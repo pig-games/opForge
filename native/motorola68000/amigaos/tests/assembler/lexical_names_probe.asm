@@ -103,6 +103,54 @@ append
 	bsr.w verify
 	bne.w finish
 	.endfor
+	; Ordinal 1 aliases spelling 0. A collision, a length change and a
+	; canonical spelling change must not reuse a stale path or length.
+	moveq #0, d0
+	jsr store.namePath
+	bne.w finish
+	move.l d1, d4
+	.for index in {1, 1, 65, 1}
+	moveq #index, d0
+	jsr store.entryPath
+	bne.w finish
+	cmpi.l #255, d2
+	bne.w finish
+	.if index == 65
+	cmp.l d4, d1
+	beq.w finish
+	.else
+	cmp.l d4, d1
+	bne.w finish
+	.endif
+	.endfor
+	lea Entry, a1
+	moveq #1, d0
+	jsr store.readEntry
+	bne.w finish
+	move.l #65, records.Entry.Name(a1)
+	move.w #9, records.Entry.Length(a1)
+	moveq #1, d0
+	jsr store.writeEntry
+	bne.w finish
+	moveq #1, d0
+	jsr store.entryPath
+	bne.w finish
+	cmpi.l #9, d2
+	bne.w finish
+	cmp.l d4, d1
+	beq.w finish
+	clr.l records.Entry.Name(a1)
+	move.w #255, records.Entry.Length(a1)
+	moveq #1, d0
+	jsr store.writeEntry
+	bne.w finish
+	moveq #1, d0
+	jsr store.entryPath
+	bne.w finish
+	cmp.l d4, d1
+	bne.w finish
+	cmpi.l #255, d2
+	bne.w finish
 	; Late entry writes preserve another row's canonical spelling identity.
 	lea State, a0
 	lea Entry, a1
@@ -139,10 +187,26 @@ append
 	moveq #0, d0
 	bsr.w verify
 	bne.w finish
+	; An out-of-range index must never alias the low word of a live row.
+	move.l #$10001, d0
+	jsr store.entryPath
+	beq.w finish
+	move.l #$10001, d0
+	jsr store.readEntry
+	beq.w finish
+	move.l #$10001, d0
+	jsr store.writeEntry
+	beq.w finish
+	moveq #1, d0
+	jsr store.entryPath
+	bne.w finish
 	; Retire all names independently, then read/write the remaining numeric rows.
 	lea State, a0
 	jsr store.retireNames
 	jsr store.retireNames
+	moveq #1, d0
+	jsr store.entryPath
+	beq.w finish
 	; Retirement drops the path-to-binding index while retaining numeric entries.
 	tst.l store.State.Index+memory.Block.Pointer(a0)
 	bne.w finish

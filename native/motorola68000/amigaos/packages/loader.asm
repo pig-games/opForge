@@ -169,7 +169,7 @@ capsuleHeader
 	move.l package.Header.Bytes(a4), d0
 	cmpi.l #package.HEADER_BYTES, d0
 	blo.w invalid
-	cmpi.l #memory.LIMIT, d0
+	cmpi.l #package.CAPSULE_LIMIT, d0
 	bhi.w invalid
 	tst.l d7
 	bmi.w capsuleSize
@@ -182,7 +182,10 @@ capsuleSize
 	addq.l #package.CAPSULE_SHARED_PREFIX, d0
 reserveCapsule
 	lea Frame.OwnedPointer(a5), a0
-	jsr memory.reserveExact
+	move.l d0, d1
+	addq.l #7, d1
+	andi.l #$fffffff8, d1
+	jsr memory.reserveBounded
 	bne.w ioFailure
 	movea.l Frame.OwnedPointer(a5), a1
 	tst.l d7
@@ -344,7 +347,12 @@ retainRuntime	.block
 	move.l package.Header.RuntimeBytes(a2), d2
 	move.l d2, d0
 	movea.l a1, a0
-	jsr memory.reserveExact
+	cmpi.l #package.CAPSULE_LIMIT, d0
+	bhi.w tooLarge
+	move.l d0, d1
+	addq.l #7, d1
+	andi.l #$fffffff8, d1
+	jsr memory.reserveBounded
 	bne.w done
 	move.l d2, memory.Block.Used(a0)
 	movea.l memory.Block.Pointer(a0), a1
@@ -362,6 +370,9 @@ copy
 	movea.l a3, a0
 	bsr.w release
 	moveq #OK, d0
+	bra.w done
+tooLarge
+	moveq #INVALID_PACKAGE, d0
 done
 	movem.l (sp)+, d1-d2/a0-a3
 	tst.l d0
@@ -431,7 +442,7 @@ indexLoop
 	move.l ArchiveRecord+4, d0
 	cmpi.l #package.HEADER_BYTES, d0
 	blo.w invalid
-	cmpi.l #memory.LIMIT-package.CAPSULE_SHARED_PREFIX, d0
+	cmpi.l #package.CAPSULE_LIMIT-package.CAPSULE_SHARED_PREFIX, d0
 	bhi.w invalid
 	tst.l d7
 	bne.w nextEntry

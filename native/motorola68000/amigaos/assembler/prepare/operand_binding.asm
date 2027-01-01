@@ -4,6 +4,8 @@
 	.cpu 68020
 	.include "../../debug/telemetry_macros.i"
 	.use opforge.packages.format as package
+	.use opforge.packages.candidate_ranges as candidateRanges
+	.include "../../packages/candidate_tables.i"
 	.use opforge.assembler.symbols.scopes as scopes
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.source.payload_bounds as payloads
@@ -16,9 +18,10 @@
 STATUS_OK = 0
 STATUS_MISMATCH = 1
 STATUS_INVALID = 2
-PROJECTION_BYTES = 12
-SEQUENCE_BYTES = 12
 MAX_OPERANDS = package.OPERAND_LIMIT
+.if MAX_OPERANDS > 8
+.error "whole operand coverage must fit one byte"
+.endif
 TOKEN_HASH = 8
 TOKEN_MINUS = 19
 TOKEN_LIST = 22
@@ -53,12 +56,20 @@ ResultAdditive	.word ?
 FactsOutput	.long ?
 TrialAbsolute	.byte ?
 ResultAbsolute	.byte ?
+TrialWhole	.byte ?
+ResultWhole	.byte ?
 TrialUsed	.res scopes.REFERENCE_MASK_BYTES
 ResultUsed	.res scopes.REFERENCE_MASK_BYTES
 Diagnostic	.long ?  ; template in high word, packed source offset+1 in low word
 KnownMnemonic	.word ?
+Owners	.long ?
+Resume	.word ?
+SyntaxStart	.long ?
+SyntaxEnd	.long ?
+SyntaxStatus	.long ?
+Flat	.word ?  ; first byte set only for unnested operands without candidates
 	.endstruct
-WORK_BYTES = Work.KnownMnemonic+2
+WORK_BYTES = Work.Flat+2
 	.section code, kind=code
 	.pub
 
@@ -143,18 +154,27 @@ lineWithReferences	.block
 ; An absent fact cannot establish a complete NameUniqueness row proof.
 lineWithFacts	.block
 	move.l d1, -(sp)
-	bsr.w lineWithDiagnostic
+	bsr.w lineWithRefusal
 	move.l (sp)+, d1
 	tst.l d0
 	rts
 	.bend  ; lineWithFacts
 
 ; As lineWithFacts; D1 is zero or a template and its packed source offset+1.
-lineWithDiagnostic	.block
+lineWithRefusal	.block
+	moveq #0, d1
+	bra.w lineWithIndex
+	.bend  ; lineWithRefusal
+
+; Same ABI as lineWithRefusal. D1 in = index for A1 or zero to scan
+; the entire table. Owner traversal is local to this invocation.
+lineWithIndex	.block
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_OPERAND
 	movem.l d1-d7/a0-a6, -(sp)
 	suba.w #WORK_BYTES, sp
 	movea.l sp, a6
+	move.l d1, Work.Owners(a6)
+	clr.l Work.SyntaxStart(a6)  ; no span in this frame starts at zero
 	move.l d0, Work.Capacity(a6)
 	move.l a0, Work.Record(a6)
 	move.l a1, Work.Package(a6)
@@ -183,6 +203,7 @@ policyReady
 factsReady
 	clr.w Work.Proven(a6)
 	clr.w Work.CallProven(a6)
+	clr.b Work.ResultWhole(a6)
 	clr.w Work.ResultAdditive(a6)
 	clr.b Work.ResultAbsolute(a6)
 	lea Work.ResultUsed(a6), a3
@@ -219,11 +240,15 @@ clearPolicy
 	tst.l d0
 	beq.w done
 ordinaryRoles
+	st Work.Flat(a6)
 	bsr.w needsCandidates
 	cmpi.l #STATUS_INVALID, d0
 	beq.w invalid
 	tst.l d0
-	beq.w splitRoles
+	bne.w checkDiagnostics
+	sf Work.Flat(a6)  ; register promotion or policy proof required
+	bra.w splitRoles
+checkDiagnostics
 	tst.l Work.Policy(a6)
 	beq.w done
 	tst.l package.Header.DiagnosticPool(a5)
@@ -246,9 +271,15 @@ splitRoles
 	bsr.w table
 	bne.w invalid
 	movea.l a0, a5
-row
-	tst.l d5
+	clr.w Work.Resume(a6)
+	tst.b Work.Flat(a6)
+	beq.w span
+	bsr.w needsTrials
+	beq.w done
+span
+	bsr.w keySpan
 	beq.w publish
+row
 	move.w Work.Name(a6), d0
 	cmp.w package.Row.Name(a5), d0
 	bne.w nextRow
@@ -269,11 +300,7 @@ row
 	clr.w Work.TrialCall(a6)
 	clr.w Work.TrialAdditive(a6)
 	clr.b Work.TrialAbsolute(a6)
-	lea Work.TrialUsed(a6), a0
-	moveq #scopes.REFERENCE_MASK_BYTES/4-1, d0
-clearTrial
-	clr.l (a0)+
-	dbra d0, clearTrial
+	clr.b Work.TrialWhole(a6)
 	bsr.w rowProjections
 	cmpi.l #STATUS_INVALID, d0
 	beq.w invalid
@@ -289,8 +316,13 @@ clearTrial
 	move.b Work.TrialAbsolute(a6), d0
 	or.b d0, Work.ResultAbsolute(a6)
 	move.w #1, Work.Proven(a6)
-	move.w Work.TrialCall(a6), d0
-	or.w d0, Work.CallProven(a6)
+	; A complete proof contributes its whole operands even if another
+	; matched row supplies the only call with a partial argument.
+	move.b Work.TrialWhole(a6), d0
+	or.b d0, Work.ResultWhole(a6)
+	tst.w Work.TrialCall(a6)
+	beq.w nextRow
+	move.w #1, Work.CallProven(a6)
 	lea Work.TrialUsed(a6), a0
 	lea Work.ResultUsed(a6), a1
 	moveq #scopes.REFERENCE_MASK_BYTES/4-1, d0
@@ -301,7 +333,9 @@ mergeUsed
 nextRow
 	adda.w #package.ROW_BYTES, a5
 	subq.l #1, d5
-	bra.w row
+	bne.w row
+	tst.w Work.Resume(a6)
+	bne.w span
 publish
 	tst.w Work.Proven(a6)
 	bne.w publishFacts
@@ -310,7 +344,7 @@ publish
 	movea.l Work.Package(a6), a4
 	tst.l package.Header.DiagnosticPool(a4)
 	beq.w publishFacts
-	bsr.w diagnoseUnmatched
+	bsr.w matchUnaccepted
 publishFacts
 	movea.l Work.FactsOutput(a6), a0
 	cmpa.w #0, a0
@@ -334,13 +368,104 @@ return
 	.TELEMETRY_SERVICE_LEAVE
 	tst.l d0
 	rts
-	.bend  ; lineWithDiagnostic
+	.bend  ; lineWithIndex
 	.priv
+
+; Start with the checked full table in A5/D5. Return the next span
+; in the same registers. Scanning by name and qualifier preserves the
+; known-mnemonic observation even if no shape is structurally compatible.
+keySpan	.block
+	movea.l Work.Package(a6), a0
+	movea.l Work.Owners(a6), a1
+	move.l Work.Name(a6), d0
+	move.w Work.Resume(a6), d1
+	jsr candidateRanges.keySpan
+	move.w d0, Work.Resume(a6)
+	tst.l d5
+	rts
+	.bend  ; keySpan
+
+; After split and shape checks, a flat list without register candidates
+; cannot promote names or consume call arguments. A role match can still
+; suppress a diagnostic in another owner. Inspect all spans before skipping
+; trials. Unknown names also need the normal diagnostic path.
+; A5/D5=checked row table, A6=Work. D0/CCR=0 for no observable change.
+; On fallback restore the row cursor and restart with no mnemonic proof.
+needsTrials	.block
+	movem.l d5/a5, -(sp)
+	tst.l Work.Owners(a6)
+	beq.w full
+	movea.l Work.Package(a6), a3
+span
+	bsr.w keySpan
+	beq.w finished
+row
+	cmpi.b #package.RECIPE_DIAGNOSTIC, package.Row.Recipe(a5)
+	beq.w full
+	move.w Work.Name(a6), d0
+	cmp.w package.Row.Name(a5), d0
+	bne.w advance
+	move.b Work.Qualifier(a6), d0
+	cmp.b package.Row.Qualifier(a5), d0
+	bne.w advance
+	st Work.KnownMnemonic(a6)  ; a shape mismatch still proves the name
+	move.b Work.Shape(a6), d0
+	cmp.b package.Row.Shape(a5), d0
+	bne.w advance
+	.CANDIDATE_DETAIL a3, a5, a4, d0
+	moveq #0, d7
+	move.w package.Detail.RoleCount(a4), d7
+	cmpi.w #16, d7
+	bhi.w full
+	move.l d7, d1
+	mulu.w #package.LINK_BYTES, d1
+	move.l package.Row.RoleInputs(a5), d0
+	bsr.w table
+	bne.w full
+check
+	tst.w d7
+	beq.w advance
+	.LINKED_PROJECTION a3, a0, a4, d0
+	; A path can fail its table check before reading the operand.
+	; Keep projections that validate metadata or publish syntax facts
+	; on the full path. Review this guard when adding a projection.
+	move.b package.Projection.Kind(a4), d0
+	cmpi.b #package.PROJECTION_TUPLE_MEMBER, d0
+	bhi.w full
+	cmpi.b #package.PROJECTION_PATH, d0
+	beq.w full
+	cmpi.b #package.PROJECTION_WRAPPED_SCALAR, d0
+	beq.w full
+	cmpi.b #package.PROJECTION_NAME_UNIQUENESS, d0
+	beq.w full
+	addq.l #package.LINK_BYTES, a0
+	subq.w #1, d7
+	bra.w check
+advance
+	adda.w #package.ROW_BYTES, a5
+	subq.l #1, d5
+	bne.w row
+	tst.w Work.Resume(a6)
+	bne.w span
+finished
+	tst.w Work.KnownMnemonic(a6)
+	beq.w full
+	moveq #0, d0
+	bra.w done
+full
+	clr.w Work.KnownMnemonic(a6)
+	clr.w Work.Resume(a6)
+	moveq #1, d0
+done
+	movem.l (sp)+, d5/a5
+	tst.l d0
+	rts
+	.bend  ; needsTrials
 
 ; No ordinary structural row proved this operand list. A proven diagnostic
 ; is terminal once reached, so its operands need no value definitions.
 ; Keep ordinary emission and scope/conditional selection in their owners.
-diagnoseUnmatched	.block
+matchUnaccepted	.block
 	movea.l Work.Package(a6), a4
 	tst.w Work.KnownMnemonic(a6)
 	beq.w unknownMnemonic
@@ -348,9 +473,11 @@ diagnoseUnmatched	.block
 	move.l package.Header.Rows(a4), d0
 	movea.l a4, a5
 	adda.l d0, a5
-next
-	tst.l d5
+	clr.w Work.Resume(a6)
+span
+	bsr.w keySpan
 	beq.w done
+next
 	cmpi.b #package.RECIPE_DIAGNOSTIC, package.Row.Recipe(a5)
 	bne.w advance
 	move.w Work.Name(a6), d0
@@ -359,11 +486,13 @@ next
 	move.b Work.Qualifier(a6), d0
 	cmp.b package.Row.Qualifier(a5), d0
 	bne.w advance
+	movea.l Work.Package(a6), a0
+	.CANDIDATE_DETAIL a0, a5, a4, d0
 	moveq #0, d0
-	move.b package.Row.Program+1(a5), d0
+	move.b package.Detail.Program+1(a4), d0
 	cmp.w Work.Count(a6), d0
 	seq d0
-	tst.b package.Row.Program(a5)
+	tst.b package.Detail.Program(a4)
 	beq.w exactArity
 	tst.b d0
 	beq.w consume
@@ -372,7 +501,7 @@ exactArity
 	tst.b d0
 	beq.w advance
 	moveq #0, d6
-	move.w package.Row.TableProgram(a5), d6
+	move.w package.Detail.TableProgram(a4), d6
 	cmpi.w #$ffff, d6
 	beq.w advance  ; a general fallback is still owned by layout
 	move.w d6, d7
@@ -423,18 +552,19 @@ nonIdentifier
 	moveq #0, d6
 guards
 	moveq #0, d7
-	move.w package.Row.InputCount(a5), d7
+	move.w package.Detail.InputCount(a4), d7
 	beq.w witnessed
 	movea.l Work.Record(a6), a0
 	lea Work.Trial(a6), a1
 	bsr.w copyRecord
+	clr.w Work.TrialCall(a6)
 	move.l package.Row.Inputs(a5), d0
 	bsr.w projections
 	bne.w advance
 witnessed
 	tst.w d6
 	beq.w consume
-	move.w package.Row.Diagnostic(a5), d0
+	move.w package.Detail.Diagnostic(a4), d0
 	beq.w advance
 	bra.w remember
 unknownMnemonic
@@ -457,6 +587,7 @@ remember
 	move.w d6, d0
 	move.l d0, Work.Diagnostic(a6)
 consume
+	clr.b Work.ResultWhole(a6)
 	move.w #1, Work.Proven(a6)
 	move.w #1, Work.CallProven(a6)
 	lea Work.ResultUsed(a6), a0
@@ -468,10 +599,12 @@ clear
 advance
 	adda.w #package.ROW_BYTES, a5
 	subq.l #1, d5
-	bra.w next
+	bne.w next
+	tst.w Work.Resume(a6)
+	bne.w span
 done
 	rts
-	.bend  ; diagnoseUnmatched
+	.bend  ; matchUnaccepted
 
 ; A0/A1=whole raw operand tail,A6=Work. Package roles select these
 ; exact source forms before root splitting. Mutation follows complete proof
@@ -521,14 +654,17 @@ next
 	move.b Work.Qualifier(a6), d0
 	cmp.b package.Row.Qualifier(a5), d0
 	bne.w advance
-	cmp.w package.Row.RoleCount(a5), d4
+	movea.l Work.Package(a6), a0
+	.CANDIDATE_DETAIL a0, a5, a4, d0
+	cmp.w package.Detail.RoleCount(a4), d4
 	bne.w advance
 	move.l package.Row.RoleInputs(a5), d0
 	move.l d4, d1
-	mulu.w #PROJECTION_BYTES, d1
+	mulu.w #package.LINK_BYTES, d1
 	bsr.w table
 	bne.w invalid
-	movea.l a0, a4
+	movea.l Work.Package(a6), a1
+	.LINKED_PROJECTION a1, a0, a4, d0
 	cmpi.w #2, d4
 	beq.w defaultRole
 	cmpi.b #package.PROJECTION_WHOLE_REGISTER_LIST, package.Projection.Kind(a4)
@@ -537,9 +673,11 @@ next
 defaultRole
 	cmpi.w #package.PROJECTION_DEFAULT_SCALAR<<8, package.Projection.Kind(a4)
 	bne.w advance
-	cmpi.w #package.PROJECTION_BARE_REGISTER_UPDATE<<8|1, PROJECTION_BYTES+package.Projection.Kind(a4)
+	addq.l #package.LINK_BYTES, a0
+	.LINKED_PROJECTION a1, a0, a4, d0
+	cmpi.w #package.PROJECTION_BARE_REGISTER_UPDATE<<8|1, package.Projection.Kind(a4)
 	beq.w defaultUpdate
-	cmpi.w #package.PROJECTION_NAMED<<8|1, PROJECTION_BYTES+package.Projection.Kind(a4)
+	cmpi.w #package.PROJECTION_NAMED<<8|1, package.Projection.Kind(a4)
 	bne.w advance
 	bsr.w normalizeDefaultScalar
 	bra.w defaultResult
@@ -591,7 +729,7 @@ done
 	rts
 	.bend  ; normalizeOperandSurface
 
-; A4=proved two-role table,A6=Work. Require the full omitted-left form
+; A4=second of two proved roles,A6=Work. Require the full omitted-left form
 ; and the package's exact right name before inserting an ordinary zero token.
 normalizeDefaultScalar	.block
 	moveq #0, d0
@@ -607,7 +745,7 @@ normalizeDefaultScalar	.block
 	moveq #0, d3
 	bsr.w exactName
 	bne.w done
-	cmp.w PROJECTION_BYTES+package.Projection.Class(a4), d1
+	cmp.w package.Projection.Class(a4), d1
 	bne.w mismatch
 	bsr.w insertDefaultScalar
 	bne.w done
@@ -637,12 +775,12 @@ normalizeDefaultUpdate	.block
 update
 	jsr nested.rawRegisterUpdate
 	bne.w mismatch
-	cmp.l PROJECTION_BYTES+package.Projection.Literal(a4), d1
+	cmp.l package.Projection.Literal(a4), d1
 	bne.w mismatch
 	moveq #0, d3
 	bsr.w exactName
 	bne.w done
-	cmp.w PROJECTION_BYTES+package.Projection.Class(a4), d1
+	cmp.w package.Projection.Class(a4), d1
 	bne.w mismatch
 	movea.l Work.Record(a6), a1
 	adda.w Work.Tail(a6), a1
@@ -728,6 +866,13 @@ token
 	jsr nested.rawTokenBytes
 	bne.w invalid
 	move.l d1, d4
+	cmpi.b #nested.RAW_PAREN_OPEN, (a0)
+	beq.w nestedToken
+	cmpi.b #nested.RAW_BRACKET_OPEN, (a0)
+	bne.w checkSurface
+nestedToken
+	sf Work.Flat(a6)
+checkSurface
 	btst #4, package.Header.TargetFlags+1(a3)
 	beq.w additiveCandidate
 	cmpi.b #nested.RAW_PAREN_OPEN, (a0)
@@ -883,10 +1028,13 @@ lookup
 	bra.w selected
 four
 	cmpi.w #14, d5  ; three exact register roots after the first operand
-	bne.w bad
+	bne.w valueQuad
 	cmpi.w #1, d6  ; only the first operand has a hash wrapper
-	bne.w bad
+	bne.w valueQuad
 	moveq #package.SHAPE_PREFIXED_REGISTER_QUAD, d0
+	bra.w selected
+valueQuad
+	moveq #package.SHAPE_VALUE_QUAD, d0
 selected
 	move.b d0, Work.Shape(a6)
 	moveq #STATUS_OK, d0
@@ -949,7 +1097,9 @@ bad
 rowProjections	.block
 	movem.l d3-d4/d6-d7/a3-a5, -(sp)
 	moveq #0, d7
-	move.w package.Row.RoleCount(a5), d7
+	movea.l Work.Package(a6), a0
+	.CANDIDATE_DETAIL a0, a5, a4, d0
+	move.w package.Detail.RoleCount(a4), d7
 	bne.w haveRoles
 	bsr.w conservativePolicy
 haveRoles
@@ -962,22 +1112,24 @@ done
 	rts
 	.bend  ; rowProjections
 
-; D0=projection offset,D7=count. Keep stage/row cursors and counters.
+; D0=projection link offset,D7=count. Preserve the row cursor and count.
 projections	.block
 	movem.l d3-d4/d6-d7/a3-a5, -(sp)
 	cmpi.w #16, d7
 	bhi.w bad
 	move.l d7, d1
-	mulu.w #PROJECTION_BYTES, d1
+	mulu.w #package.LINK_BYTES, d1
 	bsr.w table
 	bne.w done
-	movea.l a0, a4
+	movea.l a0, a5
 next
 	tst.l d7
 	beq.w ok
+	movea.l Work.Package(a6), a0
+	.LINKED_PROJECTION a0, a5, a4, d0
 	bsr.w projection
 	bne.w done
-	adda.w #PROJECTION_BYTES, a4
+	addq.l #package.LINK_BYTES, a5
 	subq.w #1, d7
 	bra.w next
 ok
@@ -1003,13 +1155,19 @@ projection	.block
 	bhs.w mismatch
 	cmpi.b #package.PROJECTION_NAME_UNIQUENESS, package.Projection.Kind(a4)
 	beq.w nameUniqueness
-	bsr.w trialSpan
 	cmpi.b #package.PROJECTION_CALL_REGISTER, package.Projection.Kind(a4)
 	beq.w projectedSpan
 	cmpi.b #package.PROJECTION_CALL_WRAPPED_REGISTER, package.Projection.Kind(a4)
 	beq.w projectedSpan
-	bsr.w consumeSpan
+	cmpi.b #package.PROJECTION_CALL_REGISTER_CHOICE, package.Projection.Kind(a4)
+	beq.w projectedSpan
+	cmpi.b #package.PROJECTION_CALL_VALUE, package.Projection.Kind(a4)
+	beq.w projectedSpan
+	; Split already checked these entire spans. Delay their byte masks
+	; until publication. Calls below select only part of an operand.
+	bset d0, Work.TrialWhole(a6)
 projectedSpan
+	bsr.w trialSpan
 	moveq #0, d0
 	move.b package.Projection.Kind(a4), d0
 	cmpi.b #package.PROJECTION_REGISTER, d0
@@ -1028,6 +1186,8 @@ projectedSpan
 	beq.w tupleRegister
 	cmpi.b #package.PROJECTION_TUPLE_VALUE, d0
 	beq.w tupleValue
+	cmpi.b #package.PROJECTION_TUPLE_MEMBER, d0
+	beq.w tupleMember
 	cmpi.b #package.PROJECTION_TUPLE_ARITY, d0
 	beq.w tupleArity
 	cmpi.b #package.PROJECTION_MASK, d0
@@ -1038,6 +1198,12 @@ projectedSpan
 	beq.w callRegister
 	cmpi.b #package.PROJECTION_CALL_WRAPPED_REGISTER, d0
 	beq.w callWrapped
+	cmpi.b #package.PROJECTION_CALL_REGISTER_CHOICE, d0
+	beq.w callChoice
+	cmpi.b #package.PROJECTION_CALL_VALUE, d0
+	beq.w callValue
+	cmpi.b #package.PROJECTION_REGISTER_INDEX, d0
+	beq.w registerChoice
 	cmpi.b #package.PROJECTION_HASH_SCALAR, d0
 	beq.w hashScalar
 	cmpi.b #package.PROJECTION_PATH, d0
@@ -1116,7 +1282,7 @@ wrapped
 	cmpi.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, -1(a1)
 	bne.w mismatch
 	subq.l #1, a1
-	bra.w plain
+	bra.w wrappedClass
 updated
 	cmpi.l #7, d1
 	bne.w mismatch
@@ -1129,7 +1295,7 @@ updated
 	cmpi.b #abi.PRVM_TOKEN_KIND_OP_PLUS, -1(a1)
 	bne.w mismatch
 	subq.l #2, a1
-	bra.w plain
+	bra.w wrappedClass
 before
 	cmpi.b #TOKEN_MINUS, (a0)+
 	bne.w mismatch
@@ -1138,7 +1304,25 @@ before
 	cmpi.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, -1(a1)
 	bne.w mismatch
 	subq.l #1, a1
-	bra.w plain
+	bra.w wrappedClass
+wrappedClass
+	tst.l package.Projection.Literal(a4)
+	beq.w plain
+	cmpi.w #1, package.Projection.Literal+2(a4)
+	bne.w mismatch
+	moveq #0, d3
+	moveq #0, d4
+	move.w package.Projection.Class(a4), d4
+	bsr.w registerName
+	beq.w promote
+	cmpi.l #STATUS_MISMATCH, d0
+	bne.w return
+	moveq #0, d4
+	move.w package.Projection.Literal(a4), d4
+	bsr.w registerName
+	bne.w return
+	bra.w promote
+
 tupleRegister
 	bsr.w tupleLeaf
 	bne.w return
@@ -1158,6 +1342,10 @@ promote
 return
 	tst.l d0
 	rts
+tupleMember
+	bsr.w tupleLeaf
+	bne.w return
+	bra.w member
 tupleValue
 	bsr.w tupleLeaf
 	bne.w return
@@ -1179,16 +1367,50 @@ callRegister
 	move.w package.Projection.Reserved(a4), d1
 	jsr nested.rawCall
 	bne.w return
-	bsr.w consumeSpan
-	move.w #1, Work.TrialCall(a6)
+	bsr.w consumeCall
 	bra.w plain
+callChoice
+	moveq #0, d1
+	move.b package.RegisterIndexProjection.OtherOperand(a4), d1
+	cmpi.w #1, d1
+	bhi.w mismatch
+	jsr nested.rawCall
+	bne.w return
+	bsr.w consumeCall
+	bra.w alternative
+registerChoice
+	cmpi.b #$ff, package.RegisterIndexProjection.OtherOperand(a4)
+	bne.w mismatch
+alternative
+	moveq #0, d3
+	moveq #0, d4
+	move.w package.Projection.Class(a4), d4
+	bsr.w registerName
+	beq.w promote
+	cmpi.l #STATUS_MISMATCH, d0
+	bne.w return
+	moveq #0, d4
+	move.w package.RegisterIndexProjection.OtherClass(a4), d4
+	cmpi.w #$ffff, d4
+	beq.w mismatch
+	bsr.w registerName
+	bne.w return
+	bra.w promote
+callValue
+	moveq #0, d1
+	move.w package.Projection.Reserved(a4), d1
+	cmpi.w #1, d1
+	bhi.w mismatch
+	jsr nested.rawCall
+	bne.w return
+	bsr.w consumeCall
+	bra.w scalarExact
 callWrapped
 	moveq #0, d1
 	move.w package.Projection.Reserved(a4), d1
 	jsr nested.rawCall
 	bne.w return
-	bsr.w consumeSpan
-	move.w #1, Work.TrialCall(a6)
+	bsr.w consumeCall
 	moveq #package.PROJECTION_WRAPPED_REGISTER, d0
 	bra.w wrapped
 hashScalar
@@ -1302,6 +1524,8 @@ pathBytes
 	bne.w conservative
 	cmpi.w #2*package.PATH_STEP_BYTES, package.Projection.Class(a4)
 	beq.w wrappedLeaf
+	cmpi.b #package.PATH_TUPLE_CHILD, package.PATH_STEP_BYTES(a3)
+	beq.w tuplePath
 	moveq #0, d5
 	move.b package.PATH_STEP_BYTES+1(a3), d5
 	cmpi.b #products.ADD, d5
@@ -1353,6 +1577,30 @@ right
 	move.w Work.TrialAdditive(a6), d0
 	btst d3, d0
 	beq.w mismatch
+	bra.w success
+tuplePath
+	; Placeholder path is shape-only, never promotes a name.
+	cmpi.w #package.PATH_PLACEHOLDER<<8, 2*package.PATH_STEP_BYTES(a3)
+	bne.w conservative
+	tst.w 2*package.PATH_STEP_BYTES+2(a3)
+	bne.w conservative
+	tst.w package.PATH_STEP_BYTES+2(a3)
+	bne.w conservative
+	moveq #0, d1
+	move.b package.PATH_STEP_BYTES+1(a3), d1
+	cmpi.w #2, d1
+	bhi.w conservative
+	moveq #3, d0
+	jsr nested.rawTuple
+	bne.w mismatch
+	cmpa.l a0, a1
+	beq.w success
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #1, d0
+	bne.w mismatch
+	cmpi.b #nested.RAW_PLACEHOLDER, (a0)
+	bne.w mismatch
 	bra.w success
 wrappedLeaf
 	tst.w package.Projection.Reserved(a4)
@@ -1410,7 +1658,17 @@ SCALAR_SYNTAX_LOCAL_BYTES = ScalarSyntaxLocal.Output+source.MAX_LINE
 ; normalize it only in this private syntax copy, before scopes.line processes
 ; the original record. Package qualifiers and reserved member/field facets stay
 ; unchanged, and failed rows cannot publish a partial register-role proof.
+; A trial span maps to the same immutable original bytes in every row.
+; Retain just the last syntax verdict, including mismatch, in this line's
+; frame. Both limits must match. No emitted bytes or promoted names escape.
 scalarSyntax	.block
+	cmpa.l Work.SyntaxStart(a6), a0
+	bne.w compile
+	cmpa.l Work.SyntaxEnd(a6), a1
+	bne.w compile
+	move.l Work.SyntaxStatus(a6), d0
+	rts
+compile
 	movem.l d1-d3/a0-a4, -(sp)
 	suba.w #SCALAR_SYNTAX_LOCAL_BYTES, sp
 	; Scalar checking sees original source IDs, even if this trial row already
@@ -1488,7 +1746,9 @@ mismatch
 done
 	adda.w #SCALAR_SYNTAX_LOCAL_BYTES, sp
 	movem.l (sp)+, d1-d3/a0-a4
-	tst.l d0
+	move.l a0, Work.SyntaxStart(a6)
+	move.l a1, Work.SyntaxEnd(a6)
+	move.l d0, Work.SyntaxStatus(a6)
 	rts
 	.bend  ; scalarSyntax
 
@@ -1616,17 +1876,35 @@ done
 	rts
 	.bend  ; candidateNames
 
-; A0/A1=selected Trial span. Record byte consumption relative to operand tail.
-; All registers preserved. Record framing bounds each span by source.MAX_LINE.
+; A0/A1=call argument. Initialize partial coverage once per trial.
+consumeCall	.block
+	movem.l d0/a2, -(sp)
+	tst.w Work.TrialCall(a6)
+	bne.w mark
+	move.w #1, Work.TrialCall(a6)
+	lea Work.TrialUsed(a6), a2
+	moveq #scopes.REFERENCE_MASK_BYTES/4-1, d0
+clear
+	clr.l (a2)+
+	dbra d0, clear
+mark
+	lea Work.TrialUsed(a6), a2
+	bsr.w consumeSpan
+	movem.l (sp)+, d0/a2
+	rts
+	.bend  ; consumeCall
+
+; A0/A1=selected Trial span, A2=byte coverage mask. All registers preserved.
+; Record framing bounds each span by source.MAX_LINE.
 consumeSpan	.block
-	movem.l d0-d3/a0-a2, -(sp)
-	lea Work.Trial(a6), a2
-	adda.w Work.Tail(a6), a2
+	movem.l d0-d3/a0-a1, -(sp)
 	move.l a0, d0
-	sub.l a2, d0
-	bcs.w conservative
 	move.l a1, d1
-	sub.l a2, d1
+	lea Work.Trial(a6), a0
+	adda.w Work.Tail(a6), a0
+	sub.l a0, d0
+	bcs.w conservative
+	sub.l a0, d1
 	bcs.w conservative
 	cmp.l d1, d0
 	bhi.w conservative
@@ -1637,7 +1915,6 @@ consumeSpan	.block
 	bhi.w conservative
 	cmpi.l #source.MAX_LINE, d1
 	bhi.w conservative
-	lea Work.TrialUsed(a6), a2
 next
 	cmp.l d1, d0
 	bhs.w done
@@ -1652,7 +1929,7 @@ next
 conservative
 	bsr.w conservativePolicy
 done
-	movem.l (sp)+, d0-d3/a0-a2
+	movem.l (sp)+, d0-d3/a0-a1
 	rts
 	.bend  ; consumeSpan
 
@@ -1678,6 +1955,23 @@ publishPolicy	.block
 	move.w Work.ResultAdditive(a6), scopes.ReferencePolicy.Additive(a0)
 	tst.w Work.CallProven(a6)
 	beq.w done
+	; Add the union of complete operands to the partial argument masks.
+	movem.l a0/a2, -(sp)
+	lea Work.ResultUsed(a6), a2
+	moveq #0, d1
+operand
+	cmp.w Work.Count(a6), d1
+	bhs.w ready
+	btst d1, Work.ResultWhole(a6)
+	beq.w advance
+	move.l d1, d0
+	bsr.w trialSpan
+	bsr.w consumeSpan
+advance
+	addq.w #1, d1
+	bra.w operand
+ready
+	movem.l (sp)+, a0/a2
 	move.w Work.Bytes(a6), d0
 	sub.w Work.Tail(a6), d0
 	move.w d0, scopes.ReferencePolicy.TailBytes(a0)

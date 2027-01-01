@@ -1,5 +1,6 @@
 //! Package-defined tuple projections and semantic sequences over packed operands.
 use super::*;
+use crate::native_runtime_package::inspect;
 
 const BODY: &str = r#"tst.b 0(a0,d3.w)
 move.b d0,0(a0,d1.l)
@@ -280,10 +281,55 @@ fn binary_pc_offset_rust_oracles() {
     }
 }
 
+// dispatchTable is at offset 6. The LEA extension is at offset 2.
+// One address plus a constant retains its identity at either origin.
+const PC_ADDENDS: &[(u16, i32, u16)] = &[
+    (0, 2, 6),
+    (0x1000, 2, 6),
+    (0x1000, -2, 2),
+    (0x1000, 32763, 0x7fff),
+    (0x1000, -32772, 0x8000),
+];
+const OUT_OF_RANGE_ADDENDS: [i32; 2] = [32764, -32773];
+
+fn pc_addend_source(origin: u16, addend: i32) -> String {
+    format!(
+        ".cpu m68020\n.org {origin}\nentry: lea dispatchTable{addend:+}(pc),a1\n rts\ndispatchTable: .long entry\n.end\n"
+    )
+}
+
 #[test]
-#[ignore = "requires configured FS-UAE; compound PC target lacks exact identity transport"]
+fn binary_pc_compound_target_oracles() {
+    for &(origin, addend, displacement) in PC_ADDENDS {
+        let [hi, lo] = displacement.to_be_bytes();
+        let [base_hi, base_lo] = origin.to_be_bytes();
+        assert_eq!(
+            oracle(&pc_addend_source(origin, addend)),
+            [0x43, 0xfa, hi, lo, 0x4e, 0x75, 0, 0, base_hi, base_lo]
+        );
+    }
+    for addend in OUT_OF_RANGE_ADDENDS {
+        let source = pc_addend_source(0x1000, addend);
+        let result =
+            assemble_source_entries_with_runtime_mode(&source.lines().collect::<Vec<_>>(), true);
+        assert!(
+            !matches!(result, Ok((_, ref errors)) if errors.is_empty()),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE; PC-relative addends and signed range checks"]
 fn binary_pc_compound_target_barrier_fs_uae() {
-    compact_rejection(".cpu m68020\n.org 0\nentry: lea dispatchTable+2(pc),a1\n rts\ndispatchTable: .long entry\n.end\n");
+    // The original +2 control once required a rejection because the
+    // label identity was lost. Demand the complete byte stream now.
+    for &(origin, addend, _) in PC_ADDENDS {
+        native_source(pc_addend_source(origin, addend));
+    }
+    for addend in OUT_OF_RANGE_ADDENDS {
+        compact_rejection(&pc_addend_source(0x1000, addend));
+    }
 }
 
 #[test]
@@ -306,8 +352,7 @@ fn binary_pc_dispatch_lea_has_executable_package_row() {
         (0..count).any(|index| {
             let row = offset + index * crate::native_runtime_package::ROW;
             u16::from_be_bytes(wire[row..row + 2].try_into().unwrap()) == rows[0].1.mnemonic
-                && u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap())
-                    == rows[0].1.priority
+                && inspect::detail_word(&wire, row, 0).unwrap() == rows[0].1.priority
                 && wire[row + 3] == 6
                 && wire[row + 5] == 9
         }),

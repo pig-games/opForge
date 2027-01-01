@@ -39,6 +39,24 @@ pub(crate) fn parse_register_index(
     Ok(((index, class), projection))
 }
 
+/// A register index whose resolved identity may belong to either of two
+/// package-declared classes. The classes are alternatives, not an XOR pair.
+pub(crate) fn parse_register_class_choice(
+    spec: &str,
+    source: &str,
+) -> Result<(usize, u16, u16, RegisterIndexTransform), String> {
+    let bad = || format!("semantic register-class choice source '{source}' has invalid classes");
+    let (index, classes) = spec.split_once(".classes").ok_or_else(bad)?;
+    let (first, second) = classes.split_once('+').ok_or_else(bad)?;
+    let index = index.parse::<usize>().map_err(|_| bad())?;
+    let first = first.parse::<u16>().map_err(|_| bad())?;
+    let (second, transform) = parse_register_index_projection(second, source)?;
+    if first == second || first == u16::MAX || second == u16::MAX {
+        return Err(bad());
+    }
+    Ok((index, first, second, transform))
+}
+
 pub(crate) fn parse_register_index_xor(
     spec: &str,
     source: &str,

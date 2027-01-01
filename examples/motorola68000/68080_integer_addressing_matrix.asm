@@ -34,16 +34,13 @@ start:
         MOVIW.L #$0303,($00102200).L
 
         .apollo on
-        MOV3Q #5,D4
-        MOV3Q #-1,D5
+        MOVEQ #5,D4
+        MOVEQ #-1,D5
         ADDQ.L #1,B0
         SUBQ.L #8,B7
         CMP.L B2,D3
         LEA 1(A0),B1
         LEA (B2),A3
-        MOVE.L B0,D1
-        MOVE.L D0,B4
-        MOVEA.L D0,B5
 
         MOVE2.B (A1),.pair(D2,D3)
         MOVE2.W (A1),.pair(D2,D3)
@@ -52,7 +49,7 @@ start:
         MOVE2.W .pair(D2,D3),(A1)
         MOVE2.L .pair(D2,D3),(A1)
         MOVEH D3,(A1)+
-        MOVEH A3,-(A4)
+        MOVEH.W D3,-(A4)
         MOVEH D7,(A0)
         MOVEH (A1),D2
 

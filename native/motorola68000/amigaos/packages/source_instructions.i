@@ -14,7 +14,7 @@ INSTRUCTION_STATE_BYTES = InstructionState.Owner+OWNER_CAPACITY
 	.priv
 Insn	.struct
 State	.long ?
-Package	.long ?
+Lookup	.long ?
 Input	.long ?
 Output	.long ?
 Pending	.long ?
@@ -44,14 +44,14 @@ OP_SPEED = 19
 
 	.pub
 ; Translate a single active physical line. A0/D0=input/bytes, A1/D1=separate
-; output/capacity, A2=reader-local state, A3=validated active package.
+; output/capacity, A2=reader-local state, A3=borrowed Dictionary.
 ; D0/CCR=status, D1=written bytes (zero retains the input). Others preserved.
 instructionLine	.block
 	movem.l d2-d7/a0-a6, -(sp)
 	suba.w #INSN_BYTES, sp
 	movea.l sp, a6
 	move.l a2, Insn.State(a6)
-	move.l a3, Insn.Package(a6)
+	move.l a3, Insn.Lookup(a6)
 	move.l a0, Insn.Input(a6)
 	move.l a0, Insn.Pending(a6)
 	move.l a1, Insn.Output(a6)
@@ -362,10 +362,8 @@ operationKind	.block
 lookup
 	cmpi.b #'.', (a0)
 	beq.w done
-	move.l Insn.OpBytes(a6), d0
-	bsr.w mnemonic
-	beq.w ordinary
-	; Unsized and noncanonical spellings need not be package mnemonics.
+	; Known branch and classic spellings take the same operand path as
+	; package mnemonics. Ask the dictionary only for the remaining heads.
 	bsr.w branchKind
 	bne.w ordinary
 	movea.l Insn.Op(a6), a0
@@ -375,6 +373,8 @@ lookup
 	movem.l (sp)+, d6
 	bne.w ordinary
 	move.l Insn.OpBytes(a6), d0
+	bsr.w mnemonic
+	beq.w ordinary
 	cmpi.l #10, d0
 	blo.w done
 	jsr profileImport.find
@@ -432,7 +432,7 @@ Operations	.byte OP_USE, 4, ".use"
 ; A0/D0=word. Z iff a package operation. Preserve all registers.
 mnemonic	.block
 	movem.l d0/a3, -(sp)
-	movea.l Insn.Package(a6), a3
+	movea.l Insn.Lookup(a6), a3
 	bsr.w reservedMnemonic
 	eori.l #1, d0
 	movem.l (sp)+, d0/a3
@@ -440,13 +440,14 @@ mnemonic	.block
 	.bend  ; mnemonic
 
 	.pub
-; A0/D0=nonempty candidate name/bytes, A3=validated active package.
+; A0/D0=nonempty candidate name/bytes, A3=borrowed Dictionary.
 ; D0/CCR=nonzero if reserved by this package. Other registers preserved.
 reservedMnemonic	.block
-	move.l d1, -(sp)
-	moveq #2, d1
-	jsr profileImport.dictionaryMatch
-	movem.l (sp)+, d1
+	movem.l a1-a2, -(sp)
+	movea.l Dictionary.Context(a3), a1
+	movea.l Dictionary.Instruction(a3), a2
+	jsr (a2)
+	movem.l (sp)+, a1-a2
 	rts
 	.bend  ; reservedMnemonic
 
@@ -700,16 +701,27 @@ trim
 	move.l a3, d0
 	sub.l a2, d0
 	beq.w retain
-	cmpi.b #'.', (a2)
-	bne.w reg
+	; Two prose words follow a complete name, including a dot-local
+	; label. The active package still validates the operand itself.
 	cmpi.l #2, d6
-	bne.w retain
-	lea 1(a2), a0
+	bne.w reg
+	movea.l a2, a0
+	cmpi.b #'.', (a0)
+	bne.w identifier
+	addq.l #1, a0
 	subq.l #1, d0
+identifier
 	bsr.w insnIdent
 	beq.w accepted
-	bra.w retain
+	bra.w memory
 reg
+	; A single word needs the narrower register or memory rule.
+	cmpi.l #3, d0
+	bne.w pair
+	jsr profileImport.classicFp
+	beq.w accepted
+	bra.w retain
+pair
 	cmpi.l #2, d0
 	bne.w memory
 	movea.l a2, a0

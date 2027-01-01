@@ -212,10 +212,21 @@ done
 	rts
 	.bend  ; operationIdentity
 
+; A0/D0=keyword/length. Z on an equate. D0-D2/A1 scratch.
+isEquate	.block
+	movem.l d3-d4, -(sp)
+	lea EquateRule(pc), a1
+	bsr.w findByTable
+	movem.l (sp)+, d3-d4
+	cmpi.l #EQU_OP, d0
+	rts
+	.bend  ; isEquate
+
 ; A0/D0=statement head. Return one for a field declaration.
 definesOperand	.block
 	move.l d3, -(sp)
-	bsr.w find
+	lea FieldRules(pc), a1
+	bsr.w findByTable
 	move.l (sp)+, d3
 	cmpi.l #SDK_FIELD, d0
 	seq d0
@@ -258,15 +269,6 @@ BinaryKeyword	.byte "incbin"
 	.byte 11, 3, ".if"
 	.byte 11, 6, ".ifdef"
 	.byte 11, 7, ".ifndef"
-	.byte SDK_FIELD, 4, "aptr"
-	.byte SDK_FIELD, 5, "label"
-	.byte SDK_FIELD, 4, "byte"
-	.byte SDK_FIELD, 5, "ubyte"
-	.byte SDK_FIELD, 4, "word"
-	.byte SDK_FIELD, 5, "uword"
-	.byte SDK_FIELD, 4, "long"
-	.byte SDK_FIELD, 5, "ulong"
-	.byte SDK_FIELD, 5, "eitem"
 	.byte SDK_STRUCTURE, 9, "structure"
 	.byte SDK_STRUCTURE, 6, "struct"
 	.byte SDK_ENUM, 4, "enum"
@@ -294,7 +296,6 @@ SpeedRules
 	.byte RESERVED_OP, 2, "ds"
 	.byte RESERVED_OP, 3, "dcb"
 	.byte SECTION_OP, 7, "section"
-	.byte EQU_OP, 3, "equ"
 	.byte SET_OP, 3, "set"
 	.byte RESERVED_OP, 4, "chip"
 	.byte RESERVED_OP, 3, "bss"
@@ -311,6 +312,20 @@ SpeedRules
 	.byte RESERVED_OP, 4, "else"
 	.byte RESERVED_OP, 4, "endc"
 	.byte RESERVED_OP, 5, "endif"
+; Subsets for the two spelling checks on each source line. Keep each
+; spelling in Rules exactly once, with the same case folding as find.
+FieldRules
+	.byte SDK_FIELD, 4, "aptr"
+	.byte SDK_FIELD, 5, "label"
+	.byte SDK_FIELD, 4, "byte"
+	.byte SDK_FIELD, 5, "ubyte"
+	.byte SDK_FIELD, 4, "word"
+	.byte SDK_FIELD, 5, "uword"
+	.byte SDK_FIELD, 4, "long"
+	.byte SDK_FIELD, 5, "ulong"
+	.byte SDK_FIELD, 5, "eitem"
+EquateRule
+	.byte EQU_OP, 3, "equ"
 	.byte 0
 	.align 2
 	.endsection

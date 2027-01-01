@@ -4,6 +4,7 @@
 	.cpu 68020
 	.use opforge.packages.format as package
 	.use opforge.assembler.prepare.nested_operands as nested
+	.use opforge.assembler.prepare.tuples as tuples
 	.use opforge.assembler.prepare.products as products
 	.use opforge.assembler.layout.hunk_references as references
 	.use opforge.assembler.prepare.expression as expression
@@ -28,6 +29,7 @@ ADDITIVE_LEFT = package.PATH_ADDITIVE_LEFT
 ADDITIVE_RIGHT = package.PATH_ADDITIVE_RIGHT
 SIGNED_WORD = package.PATH_SIGNED_WORD
 TUPLE_ARITY = package.PATH_TUPLE_ARITY
+PLACEHOLDER = package.PATH_PLACEHOLDER
 	.priv
 ProductView	.struct
 LeftStart	.long ?
@@ -144,10 +146,31 @@ next
 	beq.w productChild
 	moveq #nested.RAW_PAREN_OPEN, d1
 	cmpi.b #UNWRAP_PAREN, d6
-	beq.w unwrap
+	beq.w parenthesis
 	cmpi.b #UNWRAP_BRACKET, d6
 	bne.w bad
 	moveq #nested.RAW_BRACKET_OPEN, d1
+	bra.w unwrap
+parenthesis
+	; A scalar prefix before parentheses is tuple child zero. Consume the
+	; two container steps together only for this bounded tuple spelling.
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #nested.RAW_PAREN_OPEN, (a0)
+	beq.w unwrap
+	cmpi.b #TUPLE_CHILD, (a3)
+	bne.w bad
+	tst.w 2(a3)
+	bne.w bad
+	moveq #0, d1
+	move.b 1(a3), d1
+	addq.l #STEP_BYTES, a3
+	cmpa.l a5, a3
+	bhs.w bad
+	moveq #0, d0
+	jsr tuples.select
+	bne.w done
+	bra.w next
 unwrap
 	jsr nested.unwrap
 	bne.w done
@@ -189,6 +212,8 @@ productFailed
 	movea.l (sp)+, a5
 	bra.w done
 terminal
+	cmpi.b #PLACEHOLDER, d6
+	beq.w placeholderReady
 	cmpi.b #TUPLE_ARITY, d6
 	beq.w tupleArity
 	cmpi.b #SIGNED_WORD, d6
@@ -204,6 +229,21 @@ terminal
 	cmpi.b #NAMED_REGISTER, d6
 	beq.w plainRegister
 	bra.w bad
+placeholderReady
+	tst.l d7
+	bne.w bad
+	tst.l d5
+	bne.w bad
+	move.l a1, d0
+	sub.l a0, d0
+	cmpi.l #1, d0
+	bne.w bad
+	cmpi.b #nested.RAW_PLACEHOLDER, (a0)
+	bne.w bad
+	moveq #0, d3
+	moveq #0, d2
+	moveq #0, d0
+	bra.w done
 tupleArity
 	tst.l d7
 	bne.w bad
@@ -264,10 +304,19 @@ qualifiedLeaf
 	bsr.w register
 	bra.w done
 scale
-	tst.l d7
-	bne.w bad
+	cmpi.l #1, d7
+	bhi.w bad
 	tst.l d5
 	bne.w bad
+	cmpa.l a1, a0
+	bhs.w bad
+	cmpi.b #products.BINARY_TAG, (a0)
+	beq.w scaleProduct
+	tst.l d7
+	beq.w bad
+	moveq #0, d3
+	bra.w known
+scaleProduct
 	bsr.w productFactor
 	bne.w done
 	tst.l expression.Frame.High(a2)

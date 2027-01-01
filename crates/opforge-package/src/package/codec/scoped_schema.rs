@@ -1486,13 +1486,13 @@ impl ScopedSchemaEntry for OperandSourceFormDescriptor {
             OperandSourceQualifier::Absent => (1, ""),
             OperandSourceQualifier::Exact(q) => (2, q.as_str()),
         };
-        let OperandSourceForm::OuterSeparatedCall { separator, callee } = &self.form;
+        let (separator, callee) = self.form.separator_and_callee();
         vec![
             FieldValue::String(&self.mnemonic),
             FieldValue::U8(kind),
             FieldValue::String(q),
             FieldValue::U8(self.operand),
-            FieldValue::U8(*separator),
+            FieldValue::U8(separator),
             FieldValue::String(callee),
         ]
     }
@@ -1519,9 +1519,14 @@ impl ScopedSchemaEntry for OperandSourceFormDescriptor {
             mnemonic,
             qualifier,
             operand: fields.next_u8(Self::CHUNK)?,
-            form: OperandSourceForm::OuterSeparatedCall {
-                separator: fields.next_u8(Self::CHUNK)?,
-                callee: fields.next_string(Self::CHUNK)?,
+            form: {
+                let separator = fields.next_u8(Self::CHUNK)?;
+                let callee = fields.next_string(Self::CHUNK)?;
+                if separator == types::operand_surface::POSTFIX_DIRECTION {
+                    OperandSourceForm::PostfixDirectionCall { callee }
+                } else {
+                    OperandSourceForm::OuterSeparatedCall { separator, callee }
+                }
             },
         })
     }

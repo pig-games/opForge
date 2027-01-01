@@ -15,7 +15,8 @@ DIRECTIVE_ID = 0
 DIRECTIVE_ACTION = 2
 DIRECTIVE_BYTES = 3
 PROGRAM_TRAILER_BYTES = 2
-PROGRAM_BYTES = PROGRAM_HEADER+HEAD_COUNT*DIRECTIVE_BYTES+PROGRAM_TRAILER_BYTES
+DIRECTIVE_END = PROGRAM_HEADER+HEAD_COUNT*DIRECTIVE_BYTES
+PROGRAM_BYTES = DIRECTIVE_END+PROGRAM_TRAILER_BYTES
 NAME = 1
 STRING = 2
 EXPRESSION = 3
@@ -72,11 +73,11 @@ run	.block
 	bne.w invalidProgram
 	suba.w #STATE_BYTES, sp
 	movea.l sp, a3
-	movea.l a3, a0
-	move.w #STATE_BYTES/4-1, d0
-clear
-	clr.l (a0)+
-	dbra d0, clear
+	; Stack and span entries are initialized before their counts advance.
+	; Only the optional prefix and the empty ranges need initial values.
+	clr.l State.Prefix(a3)
+	clr.l State.Depth(a3)
+	clr.l State.Count(a3)
 	move.l abi.PRVM_FRAME_STEP_BUDGET(a4), State.Budget(a3)
 	clr.l d2
 	bsr.w tick
@@ -108,22 +109,18 @@ matchHead
 	bhi.w noMatch
 	tst.b abi.PackedDot.Name+abi.PackedName.Qualifier(a6, d2.l)
 	bne.w noMatch
-	moveq #0, d0
-	move.b abi.PackedDot.Name+abi.PackedName.Id(a6, d2.l), d0
-	lsl.w #8, d0
-	move.b abi.PackedDot.Name+abi.PackedName.Id+1(a6, d2.l), d0
-	moveq #2, d5
+	move.w abi.PackedDot.Name+abi.PackedName.Id(a6, d2.l), d0
+	moveq #PROGRAM_HEADER, d5
 findHead
-	bsr.w programId
-	cmp.w d1, d0
+	cmp.w DIRECTIVE_ID(a5, d5.l), d0
 	beq.w foundHead
-	addq.l #3, d5
-	cmpi.l #32, d5
+	addq.l #DIRECTIVE_BYTES, d5
+	cmpi.l #DIRECTIVE_END, d5
 	blo.w findHead
 	bra.w noMatch
 foundHead
 	moveq #0, d0
-	move.b 2(a5, d5.l), d0
+	move.b DIRECTIVE_ACTION(a5, d5.l), d0
 	move.l d0, State.Action(a3)
 	tst.l State.Prefix(a3)
 	beq.w operands
@@ -424,13 +421,14 @@ headAction	.block
 	beq.w invalid
 	bsr.w validateProgram
 	bne.w failure
+	moveq #0, d1
 	moveq #PROGRAM_HEADER, d5
 find
-	bsr.w programId
+	move.w DIRECTIVE_ID(a5, d5.l), d1
 	cmp.l d1, d7
 	beq.w found
 	addq.l #DIRECTIVE_BYTES, d5
-	cmpi.l #PROGRAM_HEADER+HEAD_COUNT*DIRECTIVE_BYTES, d5
+	cmpi.l #DIRECTIVE_END, d5
 	blo.w find
 	clr.l d1
 	bra.w success
@@ -495,26 +493,22 @@ head
 	bhi.w ordinary
 	tst.b abi.PackedDot.Name+abi.PackedName.Qualifier(a6, d2.l)
 	bne.w ordinary
-	moveq #0, d0
-	move.b abi.PackedDot.Name+abi.PackedName.Id(a6, d2.l), d0
-	lsl.w #8, d0
-	move.b abi.PackedDot.Name+abi.PackedName.Id+1(a6, d2.l), d0
-	moveq #2, d5
+	move.w abi.PackedDot.Name+abi.PackedName.Id(a6, d2.l), d0
+	moveq #PROGRAM_HEADER, d5
 find
-	bsr.w programId
-	cmp.w d1, d0
+	cmp.w DIRECTIVE_ID(a5, d5.l), d0
 	beq.w found
-	addq.l #3, d5
-	cmpi.l #32, d5
+	addq.l #DIRECTIVE_BYTES, d5
+	cmpi.l #DIRECTIVE_END, d5
 	blo.w find
 	bra.w ordinary
 found
-	cmpi.b #BEGIN, 2(a5, d5.l)
+	cmpi.b #BEGIN, DIRECTIVE_ACTION(a5, d5.l)
 	bhi.w ordinary
 	addq.l #abi.PRVM_PACKED_DOT_BYTES, d2
 	cmp.l d6, d2
 	beq.w first
-	cmpi.b #BEGIN, 2(a5, d5.l)
+	cmpi.b #BEGIN, DIRECTIVE_ACTION(a5, d5.l)
 	bne.w ordinary
 	move.l d6, d0
 	sub.l d2, d0
@@ -550,7 +544,7 @@ done
 	rts
 	.bend  ; nameRole
 	.priv
-; D1=descriptor bytes,A5=descriptor. Clobbers D0-D2/D4-D5.
+; D1=descriptor bytes,A5=descriptor. Clobbers D0-D5.
 validateProgram	.block
 	cmpi.l #PROGRAM_BYTES, d1
 	bne.w invalid
@@ -558,40 +552,39 @@ validateProgram	.block
 	bne.w invalid
 	cmpi.b #HEAD_COUNT, 1(a5)
 	bne.w invalid
-	cmpi.b #$83, 32(a5)
+	cmpi.b #abi.OP_PUBLISH, DIRECTIVE_END(a5)
 	bne.w invalid
-	tst.b 33(a5)
+	tst.b DIRECTIVE_END+1(a5)
 	bne.w invalid
-	moveq #2, d5
+	moveq #PROGRAM_HEADER, d5
 	moveq #0, d4
+	moveq #0, d3
 programRow
-	bsr.w programId
-	tst.w d1
+	; The bounded big-endian ID can start at an odd address on the 68020.
+	move.w DIRECTIVE_ID(a5, d5.l), d1
 	beq.w invalid
-	moveq #2, d2
+	; A new low five-bit value proves this ID is unique so far. On a
+	; collision compare the entire word with every earlier directive ID.
+	bset d1, d3
+	beq.w actionCheck
+	moveq #PROGRAM_HEADER, d2
 previousRow
 	cmp.l d5, d2
 	bcc.w actionCheck
-	moveq #0, d0
-	move.b 0(a5, d2.l), d0
-	lsl.w #8, d0
-	move.b 1(a5, d2.l), d0
-	cmp.w d1, d0
+	cmp.w DIRECTIVE_ID(a5, d2.l), d1
 	beq.w invalid
-	addq.l #3, d2
+	addq.l #DIRECTIVE_BYTES, d2
 	bra.w previousRow
 actionCheck
 	move.l d4, d0
-	beq.w firstAction
-	bra.w compareAction
-firstAction
+	bne.w compareAction
 	moveq #1, d0
 compareAction
-	cmp.b 2(a5, d5.l), d0
+	cmp.b DIRECTIVE_ACTION(a5, d5.l), d0
 	bne.w invalid
 	addq.l #1, d4
-	addq.l #3, d5
-	cmpi.l #32, d5
+	addq.l #DIRECTIVE_BYTES, d5
+	cmpi.l #DIRECTIVE_END, d5
 	blo.w programRow
 	moveq #0, d0
 	rts
@@ -620,14 +613,6 @@ invalid
 	moveq #abi.PRVM_STATUS_INVALID_TOKEN, d0
 	rts
 	.bend  ; appendSpan
-; D5 descriptor offset -> D1 canonical numeric ID, preserves D0.
-programId	.block
-	moveq #0, d1
-	move.b 0(a5, d5.l), d1
-	lsl.w #8, d1
-	move.b 1(a5, d5.l), d1
-	rts
-	.bend  ; programId
 ; Same budget points as the Rust packed_text_vm executor.
 	.include "packed_tick.i"
 	.endsection

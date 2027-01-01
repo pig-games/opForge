@@ -73,16 +73,63 @@ compareAction
 	bne.w failed
 	tst.l d1
 	bne.w failed
+	; A distinct high ID can share all five low bits with the first head.
+	; Mutating the same descriptor to a duplicate must fail validation.
+	move.w #$8021, LastHead
+	lea Program, a0
+	move.l #ProgramEnd-Program, d0
+	move.l #$8021, d1
+	jsr text.headAction
+	tst.l d0
+	bne.w failed
+	cmpi.l #text.PTEXT, d1
+	bne.w failed
+	; A widened query with the same low word is still a different ID.
+	lea Program, a0
+	move.l #ProgramEnd-Program, d0
+	move.l #$18021, d1
+	jsr text.headAction
+	tst.l d0
+	bne.w failed
+	tst.l d1
+	bne.w failed
+	move.w #1, LastHead
+	lea Program, a0
+	move.l #ProgramEnd-Program, d0
+	moveq #1, d1
+	jsr text.headAction
+	cmpi.l #abi.PRVM_STATUS_INVALID_PROGRAM, d0
+	bne.w failed
+	tst.l d1
+	bne.w failed
+	move.w #10, LastHead
 	lea Frame, a0
 	move.l #abi.PRVM_MAGIC_OPRP, abi.PRVM_FRAME_MAGIC(a0)
 	move.w #abi.PRVM_REQUEST_FRAME_SIZE, abi.PRVM_FRAME_FRAME_SIZE(a0)
 	move.w #abi.PRVM_ENTRY_KIND_PACKED_TEXT, abi.PRVM_FRAME_ENTRY_KIND(a0)
-	move.l #Source, abi.PRVM_FRAME_SOURCE_PTR(a0)
-	move.l #SourceEnd-Source, abi.PRVM_FRAME_SOURCE_LEN(a0)
 	move.l #Program, abi.PRVM_FRAME_PROGRAM_PTR(a0)
 	move.l #ProgramEnd-Program, abi.PRVM_FRAME_PROGRAM_LEN(a0)
 	move.l #CASE_BYTES, abi.PRVM_FRAME_RESULT_CAPACITY(a0)
 	move.l #GRAMMAR_STEPS, abi.PRVM_FRAME_STEP_BUDGET(a0)
+	; Leave a label, a staged operand and an open delimiter in a failed
+	; call. The immediately following calls must start with empty state.
+	move.l #Unclosed, abi.PRVM_FRAME_SOURCE_PTR(a0)
+	move.l #UnclosedEnd-Unclosed, abi.PRVM_FRAME_SOURCE_LEN(a0)
+	move.l #Guard, abi.PRVM_FRAME_RESULT_PTR(a0)
+	move.l #$12345678, Guard
+	move.l #abi.PRVM_REQUEST_FRAME_SIZE, d0
+	jsr text.run
+	cmpi.l #abi.PRVM_STATUS_INVALID_TOKEN, d0
+	bne.w failed
+	cmpi.l #UnclosedEnd-Unclosed, d2
+	bne.w failed
+	or.l d3, d1
+	bne.w failed
+	cmpi.l #$12345678, Guard
+	bne.w failed
+	lea Frame, a0
+	move.l #Source, abi.PRVM_FRAME_SOURCE_PTR(a0)
+	move.l #SourceEnd-Source, abi.PRVM_FRAME_SOURCE_LEN(a0)
 	clr.l d7
 positive
 	lea Frame, a0
@@ -304,9 +351,17 @@ Program	.byte $a5, 10
 	.byte 7
 	.word 9
 	.byte 8
-	.word 10
+LastHead	.word 10
 	.byte 9, $83, 0
 ProgramEnd
+Unclosed	.byte UnclosedEnd-Unclosed-1, 0
+	.word 1
+	.byte abi.PRVM_TOKEN_KIND_IDENTIFIER
+	.word 40
+	.byte 0, abi.PRVM_TOKEN_KIND_COLON, abi.PRVM_TOKEN_KIND_DOT, abi.PRVM_TOKEN_KIND_IDENTIFIER
+	.word 7
+	.byte 0, abi.PRVM_TOKEN_KIND_STRING, 0, abi.PRVM_TOKEN_KIND_COMMA, abi.PRVM_TOKEN_KIND_OPEN_PAREN
+UnclosedEnd
 Source	.byte SourceEnd-Source-1, abi.PRVM_PACKED_FLAG_INDENT
 	.word 1
 	.byte abi.PRVM_TOKEN_KIND_DOT, abi.PRVM_TOKEN_KIND_IDENTIFIER

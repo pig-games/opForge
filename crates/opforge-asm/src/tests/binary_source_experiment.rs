@@ -1,4 +1,5 @@
 //! Level B package checks and opt-in Level D native binary-source proof.
+use crate::native_runtime_package::inspect;
 
 #[path = "binary_source_text_recipe_semantics.rs"]
 mod text_recipe_semantics;
@@ -139,7 +140,7 @@ fn binary_source_runtime_target_identity_is_relocatable() {
         let target_bytes = usize::from(word(112));
         let runtime_bytes = long(72);
         let expected = format!("{cpu}--{}", resolved.dialect_id);
-        assert_eq!(&bytes[..4], b"BS54");
+        assert_eq!(&bytes[..4], b"BS55");
         use crate::native_runtime_package::{
             OPERAND_SOURCE_PLAN, STATEMENT_COMPILE, STATEMENT_HEAD, STATEMENT_MATCH,
         };
@@ -356,7 +357,7 @@ fn binary_source_packages_prepare() {
     for cpu in ["m6502", "m68000", "m68040", "m68080"] {
         let resolved = core.resolve_pipeline(cpu, None).unwrap();
         let bytes = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&bytes[..4], b"BS54");
+        assert_eq!(&bytes[..4], b"BS55");
         assert_eq!(long(&bytes, 4), bytes.len());
         let builtin_len = u16::from_be_bytes(bytes[192..194].try_into().unwrap());
         assert!(builtin_len < u16::from_be_bytes(bytes[62..64].try_into().unwrap()));
@@ -403,7 +404,6 @@ fn binary_source_packages_prepare() {
                     bytes[entry + 5],
                     match cpu {
                         "m6502" => 17,
-                        "m68080" => 18,
                         _ => 16,
                     },
                     "{cpu}"
@@ -433,15 +433,8 @@ fn binary_source_packages_prepare() {
                 usize::from(u16::from_be_bytes(plan[0..2].try_into().unwrap())),
                 numeric.state.defaults.len()
             );
-            let rows = long(&bytes, 16);
-            let count = long(&bytes, 20);
-            for index in 0..count {
-                let guard = u16::from_be_bytes(
-                    bytes[rows + index * crate::native_runtime_package::ROW + 30
-                        ..rows + index * crate::native_runtime_package::ROW + 32]
-                        .try_into()
-                        .unwrap(),
-                );
+            for row in inspect::rows(&bytes).unwrap() {
+                let guard = inspect::detail_word(&bytes, row, 20).unwrap();
                 assert!(usize::from(guard) <= numeric.state.guards.len());
             }
             let mut dictionary = long(&bytes, 8);
@@ -537,10 +530,12 @@ fn binary_source_packages_prepare() {
         ];
         for index in 0..row_count {
             let row = rows + index * crate::native_runtime_package::ROW;
-            let input_count =
-                u16::from_be_bytes(bytes[row + 10..row + 12].try_into().unwrap()) as usize;
-            let inputs = long(&bytes, row + 12);
-            let exclusions = long(&bytes, row + 24);
+            let input_count = inspect::detail_word(&bytes, row, 4).unwrap() as usize;
+            let inputs = inspect::inputs(&bytes, row).unwrap();
+            let detail = inspect::detail(&bytes, row).unwrap();
+            runtime_references.push((detail, crate::native_runtime_package::DETAIL));
+            let exclusions = long(&bytes, detail + 14);
+            let exclusion_bytes = inspect::exclusions(&bytes, row).unwrap();
             if exclusions != 0 {
                 assert!(
                     exclusions
@@ -551,6 +546,7 @@ fn binary_source_packages_prepare() {
                     u16::from_be_bytes(bytes[exclusions..exclusions + 2].try_into().unwrap())
                         as usize;
                 assert!(count > 0);
+                assert_eq!(exclusion_bytes.len(), 2 + count * 4);
                 assert!(exclusions + 2 + count * 4 <= runtime_bytes);
                 runtime_references.push((exclusions, 2 + count * 4));
                 let name_count = u16::from_be_bytes(bytes[62..64].try_into().unwrap());
@@ -562,7 +558,7 @@ fn binary_source_packages_prepare() {
                     assert!(u16::from_be_bytes(predicate[2..].try_into().unwrap()) < name_count);
                 }
             }
-            let table = u16::from_be_bytes(bytes[row + 28..row + 30].try_into().unwrap());
+            let table = inspect::detail_word(&bytes, row, 18).unwrap();
             if bytes[row + 5] == 7 || (bytes[row + 5] == 9 && table != u16::MAX) {
                 assert!(usize::from(table) < program_count);
                 assert_eq!(
@@ -573,15 +569,24 @@ fn binary_source_packages_prepare() {
             } else {
                 assert_eq!(table, u16::MAX);
             }
-            if input_count == 0 {
-                assert_eq!(inputs, 0);
-            } else {
+            assert_eq!(inputs.len(), input_count);
+            for input in inputs {
                 assert!(
-                    inputs
+                    input
                         >= programs + program_count * crate::native_runtime_package::PROGRAM_BYTES
                 );
-                assert!(inputs + input_count * 12 <= runtime_bytes);
-                runtime_references.push((inputs, input_count * 12));
+                assert!(input + 12 <= runtime_bytes);
+                runtime_references.push((input, 12));
+                if bytes[row + 5] == 9 {
+                    for projection in inspect::stage_inputs(&bytes, input).unwrap() {
+                        assert!(projection + 12 <= runtime_bytes);
+                        runtime_references.push((projection, 12));
+                    }
+                }
+            }
+            for role in inspect::roles(&bytes, row).unwrap() {
+                assert!(role + 12 <= runtime_bytes);
+                runtime_references.push((role, 12));
             }
         }
         for index in 0..program_count {

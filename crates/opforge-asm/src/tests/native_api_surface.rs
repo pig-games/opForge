@@ -77,14 +77,14 @@ fn motorola68020_tokvm_interpreter_records_operand_aware_vm_failures() {
     assert!(
         tokvm_source_contains(
             &source,
-            "opcodeFail:\n        MOVE.L A0,D0\n        SUB.L A3,D0\n        ADDQ.L #1,D0\n        CMP.L D7,D0\n        BHI invalidProgramAtCursor"
+            "opcodeFail:\n        cmpa.l a3, a0\n        bcc invalidProgramAtCursor\n        moveq #0, d0\n        move.b (a0)+, d0\n        move.w #abi.FAILURE_FAIL, state.TkvmLastFailureKind\n        move.w d0, state.TkvmLastFailureOperand\n        bra vmFailureAtCursor"
         ),
         "expected Fail to read one inline reason operand and report VM failure"
     );
     assert!(
         tokvm_source_contains(
             &source,
-            "opcodeEmitFailure:\n        MOVE.L A0,D0\n        SUB.L A3,D0\n        ADDQ.L #1,D0\n        CMP.L D7,D0\n        BHI invalidProgramAtCursor"
+            "opcodeEmitFailure:\n        cmpa.l a3, a0\n        bcc invalidProgramAtCursor\n        moveq #0, d0\n        move.b (a0)+, d0\n        move.w #abi.FAILURE_EMIT_DIAG, state.TkvmLastFailureKind\n        move.w d0, state.TkvmLastFailureOperand\n        bra vmFailureAtCursor"
         ),
         "expected EmitDiag to read one inline diagnostic-slot operand and report VM failure"
     );

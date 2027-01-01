@@ -908,12 +908,26 @@ fn extended_short_hunk() -> Case {
     case
 }
 
-fn position_hunks() -> [Case; 5] {
+fn ordinary_short_hunk() -> Case {
+    let source = ".syntax opforge\n.cpu 68080\nstart: bra.b next\n nop\nnext: bne.s start\n rts\n";
+    let expected = [
+        1011u32, 0, 1, 0, 0, 2, 1001, 2, 0x60024e71, 0x66fa4e75, 1010,
+    ]
+    .into_iter()
+    .flat_map(u32::to_be_bytes)
+    .collect();
+    let mut case = probe("explicit-ordinary-short", source, Some(expected));
+    case.cpu = "68080".into();
+    case
+}
+
+fn position_hunks() -> [Case; 6] {
     [
         position_hunk(),
         far_guard_label_hunk(),
         immediate_hunk(),
         indexed_hunk(),
+        ordinary_short_hunk(),
         extended_short_hunk(),
     ]
 }

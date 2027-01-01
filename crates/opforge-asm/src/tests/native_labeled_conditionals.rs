@@ -4,6 +4,45 @@ use super::*;
 fn native_cases() -> Vec<super::native_source_cases::Case> {
     let mut cases = Vec::new();
     for cpu in ["6502", "68020"] {
+        // An inactive parent hides its labels. A live guard can see its own
+        // label, even on a retry after resolving a forward reference.
+        let source = format!(
+            ".module main
+.cpu {cpu}
+opening: .if 0
+hidden: .if 1
+.byte unwanted
+inside: .endif
+arm: .elseif arm == 0
+.byte 8
+alt: .else
+.byte 9
+ending: .endif
+.byte opening,arm,alt,ending
+first .if choice
+.byte 1
+other .else
+.byte 2,3
+finish .endif
+choice = 1
+.byte first,other,finish
+startMatch: .match startMatch
+matchArm: .case startMatch
+.byte matchArm
+unselected: .default
+.byte unwanted
+endMatchLabel: .endmatch
+.byte endMatchLabel
+.endmodule
+.end
+"
+        );
+        cases.push(super::native_source_cases::Case {
+            name: format!("labeled-controls-nested-forward-match-{cpu}"),
+            cpu: cpu.into(),
+            files: vec![("entry.asm", source)],
+            expected: Some(vec![8, 0, 0, 1, 1, 1, 5, 6, 6, 9, 10]),
+        });
         // Placed flat addresses must retain their absolute value and target
         // byte order, even when logical imports use independent geometry.
         let expected = match cpu {

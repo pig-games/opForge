@@ -9,6 +9,7 @@ pub enum ExpressionPathOperation {
     Register(u16),
     QualifiedRegister { qualifier: u16, class: u16 },
     Scale,
+    ScaleOrIdentity,
     Member(u16),
     // The Native path evaluator splits a product for these two steps.
     BinaryLeft,
@@ -17,6 +18,7 @@ pub enum ExpressionPathOperation {
     AdditiveChild { subtract: bool, right: bool },
     SignedWord { negate: bool, bits: u8 },
     TupleArity(u8),
+    Placeholder,
 }
 
 pub(super) fn parse(value: &str, names: &mut NameTable) -> Option<Projection> {
@@ -76,8 +78,12 @@ pub(super) fn parse(value: &str, names: &mut NameTable) -> Option<Projection> {
         ExpressionPathOperation::TupleArity(
             arity.parse().ok().filter(|arity| (2..=3).contains(arity))?,
         )
+    } else if *terminal == "p" {
+        ExpressionPathOperation::Placeholder
     } else if *terminal == "s" {
         ExpressionPathOperation::Scale
+    } else if *terminal == "si" {
+        ExpressionPathOperation::ScaleOrIdentity
     } else if let Some(name) = terminal.strip_prefix('n') {
         if !identifier(name) {
             return None;
@@ -140,6 +146,28 @@ mod tests {
                         class: 0
                     }
                 ]
+            })
+        );
+        assert_eq!(
+            parse("xp1:1/i/t2/si", &mut names),
+            Some(Projection::ExpressionPath {
+                operand: 1,
+                operations: vec![
+                    ExpressionPathOperation::Indirect,
+                    ExpressionPathOperation::TupleChild(2),
+                    ExpressionPathOperation::ScaleOrIdentity,
+                ]
+            })
+        );
+        assert_eq!(
+            parse("xp1:1/i/t2/p", &mut names),
+            Some(Projection::ExpressionPath {
+                operand: 1,
+                operations: vec![
+                    ExpressionPathOperation::Indirect,
+                    ExpressionPathOperation::TupleChild(2),
+                    ExpressionPathOperation::Placeholder,
+                ],
             })
         );
         for source in [

@@ -24,6 +24,18 @@ fn register(expr: &Expr, prefix: u8) -> bool {
         || (prefix == b'A' && name.eq_ignore_ascii_case("sp"))
 }
 
+// Only direct, package-recognized vector registers are layout independent.
+// Never reinterpret a host symbol or extend a register mask with a V register.
+fn vector_register(expr: &Expr) -> bool {
+    let Expr::Register(name, _) = expr else {
+        return false;
+    };
+    matches!(
+        crate::m68080::package_programs::compile_register_input(name),
+        Some((crate::m68080::CURRENT_VECTOR_CLASS, _))
+    )
+}
+
 fn signed_literal(expr: &Expr) -> Option<i64> {
     let (sign, value) = match expr {
         Expr::Unary {
@@ -370,7 +382,9 @@ pub fn analyze<'a>(
         } else if kind == Some(Kind::Movem) && symbolic_index.is_some() {
             register_mask(operand).then_some(Extension::RegisterMask)
         } else {
-            fixed_effective_address(operand)
+            fixed_effective_address(operand).or_else(|| {
+                (symbolic_index.is_none() && vector_register(operand)).then_some(Extension::None)
+            })
         }
         .ok_or((Rejection::Unsupported, Some(expr_span(operand))))?;
         // A PC-relative EA has at most one companion operand.

@@ -9,11 +9,11 @@ part of this comparison.
 
 **Experimental status.** The two selected loops won all 32 isolated
 pairs on Core 13083. The [disk commands](#disk-comparison-through-epoch-101)
-gave no repeatable end-to-end win above variation. The last hardware
-submission has no receipt. Keep the candidate isolated while its
-own self-build and more balanced disk pairs are outstanding.
-The [indexed dependency lookup](#indexed-dependency-lookup) is a
-separate 68020 guest experiment with a clearer warm-build result.
+gave no repeatable end-to-end win above variation. A follow-up
+[disk test of indexed lookup](#indexed-lookup-on-a6000-disk) held the
+copy loops fixed. All self-build outputs matched. Repeated warm
+builds saved a median 0.21 s across six pairs. The lookup remains
+a separate trial.
 
 ## Baseline on 31 December 2026
 
@@ -377,17 +377,18 @@ The final verified comparison was `0000006500000099`. A status read at
 self-build of the 428-file tree at `e54b26e3`. The build request and
 three subsequent information requests timed out. No job ID, return
 code, output or timing was received. The server acknowledges a fixture
-only after starting the worker. Acceptance, execution and any change
-of epoch are unknown. This incident cannot be assigned to opForge,
-the storage path or the instruction under test.
+only after starting the worker. A [later check](#indexed-lookup-on-a6000-disk)
+found a new epoch and no recoverable result. Whether the worker
+started remains unknown.
 
 The original 2,344,100-byte transfer contained the three embedded
 packages twice. A smaller offline fixture references each package's
 exact bytes inside the bootstrap during unpacking. The C unpacker
 reconstructed every byte of the same 430 files, including the timer
-and bootstrap, from both payloads. The replacement is 1,935,796
-bytes. It has not been submitted. An earlier 2,342,148-byte transfer
-succeeded on Core 13062, so no size threshold has been established.
+and bootstrap, from both payloads. The 1,935,796-byte version
+subsequently succeeded in epoch 105. An earlier 2,342,148-byte
+transfer succeeded on Core 13062. No size threshold has been
+established.
 
 ### Other checks
 
@@ -558,8 +559,9 @@ The original scan accounted for the difference of 112,598 entry
 reads per phase. These avoided reads overlap with the opportunity
 for a third vector loop. Do not add the two estimates. Both the
 indexed and scalar pager trials also matched the live Rust release
-on both ApolloInvaders inputs in the 74 MiB guest. No A6000 performance
-result exists for either trial.
+on both ApolloInvaders inputs in the 74 MiB guest. The
+[A6000 follow-up](#indexed-lookup-on-a6000-disk) measured the indexed
+lookup only. The scalar pager change remains unmeasured on hardware.
 
 ### Matched 68020 guest builds
 
@@ -655,8 +657,136 @@ workflow gates passed with the same counts and audit warning as above.
 
 The two measured copy sites remain a branch checkpoint. The narrower
 saves, third vector copy and root lookup patches were kept outside
-the release. Resolve the last submission by its original fixture and
-terminal status before another hardware job. Repeat both game orders
-and the cold and warm commands with the same disk inputs and compare
-the complete outputs. The current-source self-build is a distinct
-check, with 241 modules instead of 240.
+the release. The following comparison isolates the root lookup.
+It does not settle the earlier question of the two copy loops' cost.
+
+## Indexed lookup on A6000 disk
+
+On 1 January 2027 UTC the board responded in epoch 102. The latest
+successful job was still `0000006500000099`. A read-only check
+(`0000006600000026`) found no directory for the unacknowledged
+self-build. No result or timing could be recovered.
+
+The first new indexed attempt, `0000006600000051`, lost contact
+during cold assembly. In epoch 103 the matching stale marker was
+released. Job `0000006700000033` recovered a 6,939-byte log with
+71 assembled modules and the start of module 72. There was no end
+stamp, executable or warm phase. Exclude this attempt. The log
+locates the last recorded work but cannot identify the cause.
+
+### Matched disk inputs
+
+Each session passed a two-file preflight and returned Core 13083
+from `ApolloControl CO`. The A6000 ran AmigaCtl 11 and Exec 51.3
+with operator-confirmed ApolloOS 9.9.21b and EXP48.28. Both release
+hosts used `OPFORGE_NATIVE_68080` at build time, including the same
+two page copies. The only source difference was the shared lookup
+in `assembler/modules/producer_helpers.i`. No runtime selector was
+added. The SHA-256 values identify the exact inputs.
+
+| Item | Bytes | SHA-256 |
+|---|---:|---|
+| Reference host | 1,477,308 | `a0e0d9b05edf46815b956c8c3d82e406e10ff7b4785d54a8500ffaffe255bedc` |
+| Indexed host | 1,477,192 | `47a377e9030412255c72ab3cb95e352f5d0608619eaf441b12c672355f461c1d` |
+| Lookup patch | 1,813 | `7ef4ac99079695a11a92a75b59aaad91cd63b703a6f21c1d85062bda3b1c7a91` |
+
+Both hosts assembled the same 428 files from
+`e54b26e3a6a8fe3b86229e23da162c311d91d3a9`, including identical
+6502, 68020 and 68080 embedded packages. Therefore the expected
+output in **both** cases was the reference host. This differs from
+the earlier 240-module workload. Each private disk directory held
+its own executable, inputs, logs, output and cache. The cold command
+used `--no-env --rebuild src -D OPFORGE_NATIVE_68080`. The warm
+command omitted `--rebuild`. Cold means a fresh module build. The
+test did not flush filesystem caches.
+
+The 50 Hz command stamps exclude staging and verification. Keep
+the adjacent warm phase separate from the alternating series.
+
+| Host | Job | Cold, s | First warm, s | Rebuilt cold | Reused warm |
+|---|---|---:|---:|---:|---:|
+| Reference | `0000006900000029` | 293.38 | 10.18 | 241 | 241 |
+| Indexed | `0000006800000029` | 295.54 | 10.14 | 241 | 241 |
+
+Only one cold build per host completed, in different sessions.
+The indexed host took 2.16 s longer. The first warm difference was
+two ticks. Neither observation establishes a repeatable change.
+
+Job `000000690000005f` rechecked both sets of files and executables,
+then ran six alternating pairs on the existing disk caches. All 12
+commands reused 241 modules and rebuilt zero. Each output matched
+its complete cold Hunk. All 16 self-build logs agreed by phase after
+removing elapsed times.
+
+| First host | Reference, s | Indexed, s | Saved, s |
+|---|---:|---:|---:|
+| Reference | 9.88 | 10.38 | −0.50 |
+| Indexed | 9.92 | 9.76 | +0.16 |
+| Indexed | 9.90 | 9.68 | +0.22 |
+| Reference | 10.12 | 9.64 | +0.48 |
+| Reference | 9.92 | 9.72 | +0.20 |
+| Indexed | 9.88 | 9.62 | +0.26 |
+
+Warm medians were 9.91 s and 9.70 s. The median paired saving was
+0.21 s (2.1%), with five wins in six pairs. The medians by order
+were 0.20 s with reference first and 0.22 s with indexed first.
+This is evidence for a small warm benefit in one session.
+
+### ApolloInvaders and controls
+
+Both game sources were assembled afresh with the same Rust CLI
+(SHA-256 `98dd610c659efe6d5a427f4780ef62c63d5db4983e080591a8de56124b51ab24`).
+They produced the same 147,704,096-byte Hunk with 26 segments and
+1,732 relocations, SHA-256
+`c4f90899b53cbe079c548702122aae9808bee081d028deab9d0b0a2f909e83d0`.
+Each game session rechecked all 330 assets and the full reference
+on disk. A separate job compared each new output with that reference
+through EOF. All eight controls per host also matched their complete
+Rust outputs. The normalized logs agreed for each workload.
+
+The two calls to `findGlobalModule` are in the dependency loops
+of [initialization](../../native/motorola68000/amigaos/assembler/modules/producer.asm)
+and [cache reuse](../../native/motorola68000/amigaos/assembler/modules/producer_cached.i).
+On Motorola input the game log reported one module rebuilt
+(`compat.mot`). On converted input it reported zero rebuilt. Both
+reported zero reused. These games check for regressions with little
+module work. They do not reproduce the self-build's dependency load.
+
+The first two sessions ran different inputs in opposite order.
+The next two sessions used the same game input for both hosts.
+Each entry below gives the assembly job ID and command time.
+All eight comparisons succeeded.
+
+| Epoch | First job | First host and input | Seconds | Second job | Second host and input | Seconds |
+|---|---|---|---:|---|---|---:|
+| 103 | `000000670000006e` | Indexed converted | 45.42 | `000000670000009b` | Indexed Motorola | 65.58 |
+| 106 | `0000006a00000054` | Reference Motorola | 63.98 | `0000006a00000084` | Reference converted | 46.26 |
+| 107 | `0000006b00000054` | Reference converted | 44.50 | `0000006b00000081` | Indexed converted | 45.10 |
+| 108 | `0000006c00000054` | Indexed Motorola | 64.94 | `0000006c00000083` | Reference Motorola | 66.24 |
+
+Each host ran first once and second once on each input. Compare
+positions across sessions by subtracting indexed seconds from
+reference seconds. Positive numbers favor the index.
+
+| Game | Reference median, s | Indexed median, s | Saved when both first, s | Saved when both second, s |
+|---|---:|---:|---:|---:|
+| Motorola | 65.11 | 65.26 | −0.96 | +0.66 |
+| Converted | 45.38 | 45.26 | −0.92 | +1.16 |
+
+Both comparisons change sign with position. With two samples per
+host per game and different epochs, neither game shows a clear
+benefit or regression. The earlier 65.62 s converted observation
+used a different release.
+
+The two self-build jobs started with identical free fast memory
+(1,471,655,584 bytes). At equal game positions it differed by at
+most 88 bytes between hosts. These are launch snapshots. Peak
+owned memory was measured separately on the 68020 guest above.
+
+Across epochs 102–108, 34 successful jobs yielded 40 verified
+commands including controls. The final comparison was
+`0000006c00000098`. The unacknowledged submission and interrupted
+cold build are excluded. Repeated changes of epoch limited the
+number of safe long runs. Only the repeated warm commands reached
+five pairs. Keep the index experimental pending independent warm
+sessions and more cold pairs.

@@ -7,6 +7,7 @@
 	.include "../../debug/memory_telemetry.i"
 	.use opforge.packages.candidate_ranges as candidateRanges
 	.use opforge.packages.format as package
+	.include "../../packages/candidate_tables.i"
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.layout.state as state
 	.use opforge.assembler.source.records as source
@@ -115,9 +116,18 @@ GEOMETRY_DEPENDENT_BIT = 0
 GEOMETRY_FIXUP_BIT = 1
 HEADER_BYTES = package.HEADER_BYTES
 ROW_BYTES = package.ROW_BYTES
-PROJECTION_BYTES = 12
+PROJECTION_BYTES = package.PROJECTION_BYTES
 PROGRAM_BYTES = package.PROGRAM_BYTES
-SEQUENCE_PHASE = package.Row.StateGuard; private row copy only
+; Only the matched row is mutable. Its stage overwrites program, input span
+; and guard after the guard check. The package and outer cursor stay borrowed.
+Attempt	.struct
+Key	.res package.ROW_BYTES
+Detail	.res package.Detail.RoleReserved  ; omit the validated trailing zero
+Cursor	.long ?
+ProjectionLink	.long ?
+	.endstruct
+ATTEMPT_BYTES = Attempt.ProjectionLink+4
+SEQUENCE_PHASE = Attempt.Detail+package.Detail.StateGuard
 TARGET_LITERAL_MISMATCH = -1; a target predicate cannot match an exact numeric literal
 STABLE_PROJECTION_MISMATCH = -2; an absolute operand failed before encoding
 ; The branch VM consumes four fixed scalar records; no source tokens survive.
@@ -198,6 +208,7 @@ encode	.block
 	.SELECTION_POSITION_CLEAR Selection
 	.TELEMETRY_SERVICE_ENTER runtime_profile.OPFORGE_RUNTIME_SERVICE_SELECTION
 	movem.l d2-d7/a2-a6, -(sp)
+	suba.w #ATTEMPT_BYTES, sp
 	clr.l ValueDiagnostic+package.DiagnosticResult.Text
 	move.w d2, Selected+Result.SourceStatus
 	swap d2
@@ -296,11 +307,13 @@ rowLoop
 	cmpi.b #package.RECIPE_DIAGNOSTIC, package.Row.Recipe(a5)
 	beq.w refusalRow
 	cmp.l package.Row.Name(a5), d5
-	bne.w nextRow
+	bne.w advance
+	movea.l sp, a1
+	bsr.w bindCandidate
 	; Guards wrap the nested plan: skip refused candidates before inspecting
 	; their predicates or unsupported recipes. A later candidate may succeed.
 	moveq #0, d0
-	move.w package.Row.StateGuard(a5), d0
+	move.w Attempt.Detail+package.Detail.StateGuard(a5), d0
 	beq.w guardReady
 	movem.l a2, -(sp)
 	sf SizingIndependent
@@ -313,11 +326,11 @@ rowLoop
 	bne.w nextRow
 guardReady
 	moveq #0, d0
-	move.b package.Row.MemberExcluded(a5), d0
+	move.b Attempt.Detail+package.Detail.MemberExcluded(a5), d0
 	and.w MemberMask, d0
 	bne.w nextRow  ; a necessary package match predicate is conclusively false
 	; Keep active predicates in their original order and retain their errors.
-	move.l package.Row.Exclusions(a5), d0
+	move.l Attempt.Detail+package.Detail.Exclusions(a5), d0
 	beq.w formsReady
 	bsr.w excludedName
 	cmpi.l #2, d0
@@ -325,8 +338,8 @@ guardReady
 	tst.l d0
 	bne.w nextRow
 formsReady
-	move.b package.Row.RequiredForms(a5), d0
-	or.b package.Row.RequiredForm2(a5), d0
+	move.b Attempt.Detail+package.Detail.RequiredForms(a5), d0
+	or.b Attempt.Detail+package.Detail.RequiredForm2(a5), d0
 	beq.w classesReady
 	bsr.w requiredForms
 	cmpi.l #2, d0
@@ -334,8 +347,8 @@ formsReady
 	tst.l d0
 	bne.w nextRow
 classesReady
-	move.w package.Row.TupleClasses(a5), d0
-	or.b package.Row.TupleClass2(a5), d0
+	move.w Attempt.Detail+package.Detail.TupleClasses(a5), d0
+	or.b Attempt.Detail+package.Detail.TupleClass2(a5), d0
 	tst.w d0
 	beq.w rolesReady
 	bsr.w tupleClasses
@@ -345,7 +358,7 @@ classesReady
 	bne.w nextRow
 rolesReady
 	; The name helper also validates the role span. Skip only the empty span.
-	tst.w package.Row.RoleCount(a5)
+	tst.w Attempt.Detail+package.Detail.RoleCount(a5)
 	bne.w checkNames
 	tst.l package.Row.RoleInputs(a5)
 	beq.w predicatesReady
@@ -356,7 +369,7 @@ checkNames
 	tst.l d0
 	bne.w nextRow
 predicatesReady
-	.SELECTION_POSITION_CANDIDATE Selection, package.Row.Priority(a5), package.Row.Recipe(a5)
+	.SELECTION_POSITION_CANDIDATE Selection, Attempt.Detail+package.Detail.Priority(a5), package.Row.Recipe(a5)
 	cmpi.b #RECIPE_UNSUPPORTED, package.Row.Recipe(a5)
 	beq.w fail
 	movem.l d3/d5-d7/a2/a5, -(sp)
@@ -391,7 +404,7 @@ predicatesReady
 	beq.w nextRow
 	bra.w unprovenCandidate
 selectedStability
-	tst.b package.Row.Unstable(a5)
+	tst.b Attempt.Detail+package.Detail.Unstable(a5)
 	beq.w candidateReady
 unprovenCandidate
 	bsr.w geometryUnproven
@@ -401,11 +414,15 @@ candidateReady
 	bra.w success
 refusalRow
 	cmp.w package.Row.Name(a5), d6
-	bne.w nextRow
+	bne.w advance
 	cmp.b package.Row.Qualifier(a5), d7
-	bne.w nextRow
+	bne.w advance
+	movea.l sp, a1
+	bsr.w bindCandidate
 	bsr.w matchRefusal
 nextRow
+	movea.l Attempt.Cursor(a5), a5
+advance
 	adda.w #ROW_BYTES, a5
 	subq.l #1, d3
 	bra.w rowLoop
@@ -419,6 +436,7 @@ success
 	move.w Unresolved, Selected+Result.Unresolved
 	move.l d1, Selected+Result.Used
 	lea Selected, a0
+	adda.w #ATTEMPT_BYTES, sp
 	movem.l (sp)+, d2-d7/a2-a6
 	.TELEMETRY_SERVICE_LEAVE
 	tst.l d0
@@ -435,6 +453,7 @@ fail
 	moveq #0, d1
 	suba.l a0, a0
 	suba.l a1, a1
+	adda.w #ATTEMPT_BYTES, sp
 	movem.l (sp)+, d2-d7/a2-a6
 	.TELEMETRY_SERVICE_LEAVE
 	tst.l d0
@@ -448,17 +467,17 @@ matchRefusal	.block
 	bne.w done
 	movem.l d1-d7/a0-a1/a3-a4, -(sp)
 	moveq #0, d0
-	move.b package.Row.Program+1(a5), d0
+	move.b Attempt.Detail+package.Detail.Program+1(a5), d0
 	cmp.w OperandCount, d0
 	seq d0
-	btst #package.DIAGNOSTIC_ARITY_INVERT_BIT, package.Row.Program(a5)
+	btst #package.DIAGNOSTIC_ARITY_INVERT_BIT, Attempt.Detail+package.Detail.Program(a5)
 	beq.w checkArity
 	not.b d0
 checkArity
 	tst.b d0
 	beq.w restored
 	moveq #0, d4
-	move.w package.Row.TableProgram(a5), d4
+	move.w Attempt.Detail+package.Detail.TableProgram(a5), d4
 	cmpi.w #MISSING_PROGRAM, d4
 	beq.w projection
 	btst #package.DIAGNOSTIC_SPELLING_BIT+8, d4
@@ -492,7 +511,7 @@ checkLeaf
 	cmpi.b #abi.PRVM_TOKEN_KIND_REGISTER, (a0)
 	bls.w restored
 projection
-	tst.w package.Row.InputCount(a5)
+	tst.w Attempt.Detail+package.Detail.InputCount(a5)
 	beq.w matched
 	clr.w Unresolved
 	bsr.w project
@@ -689,27 +708,44 @@ done
 
 	.priv
 
-; Record bounded top-level operands before deriving their numeric shape.
+; A5=checked slot, A2=context, A1=caller-owned Attempt. A5 returns the
+; active view used by the predicates and all stages. D0/A0/A1/A3/CCR scratch.
+bindCandidate	.block
+	move.l a5, Attempt.Cursor(a1)
+	movea.l package.Context.Package(a2), a3
+	.CANDIDATE_DETAIL a3, a5, a0, d0
+	movea.l a5, a3
+	movea.l a1, a5
+	.for package.ROW_BYTES / 4
+	move.l (a3)+, (a1)+
+	.endfor
+	.for package.Detail.RoleReserved / 4
+	move.l (a0)+, (a1)+
+	.endfor
+	rts
+	.bend  ; bindCandidate
+
 ; Disprove a necessary name predicate before unsupported rejection selection.
 ; A true duplicate rejection retains the existing terminal unsupported failure.
 namePredicates	.block
 	movem.l d1-d7/a0-a6, -(sp)
 	moveq #0, d7
-	move.w package.Row.RoleCount(a5), d7
+	move.w Attempt.Detail+package.Detail.RoleCount(a5), d7
 	cmpi.w #16, d7
 	bhi.w invalid
 	move.l d7, d0
-	mulu.w #PROJECTION_BYTES, d0
+	mulu.w #package.LINK_BYTES, d0
 	add.l package.Row.RoleInputs(a5), d0
 	bcs.w invalid
 	movea.l package.Context.Package(a2), a6
 	cmp.l package.Header.Bytes(a6), d0
 	bhi.w invalid
-	movea.l a6, a4
-	adda.l package.Row.RoleInputs(a5), a4
+	movea.l a6, a3
+	adda.l package.Row.RoleInputs(a5), a3
 next
 	tst.w d7
 	beq.w good
+	.LINKED_PROJECTION a6, a3, a4, d0
 	cmpi.b #package.PROJECTION_NAME_UNIQUENESS, package.Projection.Kind(a4)
 	bne.w advance
 	bsr.w matchNameFacts
@@ -718,7 +754,7 @@ next
 	tst.l d0
 	bne.w done
 advance
-	adda.w #PROJECTION_BYTES, a4
+	addq.l #package.LINK_BYTES, a3
 	subq.w #1, d7
 	bra.w next
 good
@@ -1022,6 +1058,7 @@ knownRegister	.block
 	bsr.w exactName
 	tst.l d0
 	bne.w done
+	moveq #-1, d3
 	bsr.w findRegisterClass
 done
 	movem.l (sp)+, d1-d4/a0-a1/a6
@@ -1029,27 +1066,33 @@ done
 	rts
 	.bend  ; knownRegister
 
-; D1.W=name ID. Returns D0=0 and D2.W=class for the first register row,
-; 1 for an unknown name. The package is admitted; clobbers D4/A6.
+; D1.W=name ID, D3.W=required class (0..254) or -1 for any class.
+; D0=1 for unknown, 0 with D2.W=class for a known name. Prefer a row
+; of the required class. A different class proves a mismatch only after
+; checking every occurrence of that name. Clobbers D4/A6.
 findRegisterClass	.block
 	movea.l package.Context.Package(a2), a6
 	jsr candidateRanges.registerSpan
 	move.l d0, d4
+	moveq #1, d0
 loop
 	tst.l d4
-	beq.w no
+	beq.w done
 	cmp.w (a6), d1
-	beq.w yes
+	bne.w next
+	moveq #0, d0
+	moveq #0, d2
+	move.w 2(a6), d2
+	tst.w d3
+	bmi.w done
+	cmp.w d2, d3
+	beq.w done
+next
 	addq.l #package.REGISTER_BYTES, a6
 	subq.l #1, d4
 	bra.w loop
-yes
-	moveq #0, d2
-	move.w 2(a6), d2
-	moveq #0, d0
-	rts
-no
-	moveq #1, d0
+done
+	tst.l d0
 	rts
 	.bend  ; findRegisterClass
 
@@ -1117,9 +1160,9 @@ done
 requiredForms	.block
 	movem.l d1-d4/a0-a1/a6, -(sp)
 	moveq #0, d2
-	move.b package.Row.RequiredForm2(a5), d2
+	move.b Attempt.Detail+package.Detail.RequiredForm2(a5), d2
 	lsl.w #8, d2
-	move.b package.Row.RequiredForms(a5), d2
+	move.b Attempt.Detail+package.Detail.RequiredForms(a5), d2
 	moveq #0, d3
 next
 	move.l d2, d4
@@ -1314,7 +1357,7 @@ done
 ; All other caller state is preserved; CCR reflects D0.
 tupleClasses	.block
 	movem.l d1-d4/a0-a1/a4, -(sp)
-	lea package.Row.TupleClasses(a5), a4
+	lea Attempt.Detail+package.Detail.TupleClasses(a5), a4
 	moveq #0, d3
 next
 	moveq #0, d4
@@ -1323,7 +1366,7 @@ next
 	move.b 0(a4, d3.w), d4
 	bra.w classReady
 thirdClass
-	move.b package.Row.TupleClass2(a5), d4
+	move.b Attempt.Detail+package.Detail.TupleClass2(a5), d4
 classReady
 	tst.b d4
 	beq.w advance
@@ -1352,8 +1395,9 @@ done
 	rts
 	.bend  ; tupleClasses
 
-; A0/A1 bound one operand; D4.B is required class + 1. Only the exact
-; compiled-scalar/one-or-two-name wrapper can prove a base-register mismatch.
+; A0/A1 bound one operand, D4.B is required class + 1. Accept only the
+; exact scalar(name[,name]) or (scalar,name[,name]) shape. The same
+; package-class requirement applies to the second tuple item in both.
 ; D0=0 unknown/matches, 1 mismatch; others preserved.
 tupleOperandClass	.block
 	movem.l d1-d5/a0-a1/a3/a6, -(sp)
@@ -1361,6 +1405,12 @@ tupleOperandClass	.block
 	sub.l a0, d0
 	cmpi.l #9, d0
 	blo.w unknown
+	moveq #abi.PRVM_TOKEN_KIND_OPEN_PAREN, d5
+	cmp.b (a0), d5
+	bne.w scalarStart
+	addq.l #1, a0
+	moveq #abi.PRVM_TOKEN_KIND_COMMA, d5
+scalarStart
 	jsr expression.capsuleSpan
 	tst.l d0
 	bne.w unknown
@@ -1381,7 +1431,7 @@ oneName
 	bne.w unknown
 baseName
 	lea 0(a0, d1.l), a3
-	cmpi.b #abi.PRVM_TOKEN_KIND_OPEN_PAREN, (a3)
+	cmp.b (a3), d5
 	bne.w unknown
 	lea 1(a3), a0
 	lea 5(a3), a1
@@ -1400,10 +1450,9 @@ baseName
 lookup
 	move.w d5, d1
 	move.w d4, d3
-	bsr.w findRegisterClass
-	tst.l d0
-	bne.w unknown
 	subq.w #1, d3
+	bsr.w findRegisterClass
+	bne.w unknown
 	cmp.w d2, d3
 	beq.w unknown
 	moveq #1, d0
@@ -1587,7 +1636,7 @@ table
 unstableWiden	.block
 	tst.w UnstableZero
 	beq.w stable
-	tst.b package.Row.Unstable(a5)
+	tst.b Attempt.Detail+package.Detail.Unstable(a5)
 	beq.w stable
 	bsr.w hasWiderRow
 	tst.l d0
@@ -1599,7 +1648,7 @@ stable
 
 ; Conservative metadata scan; no register spellings or target widths.
 hasWiderRow	.block
-	movem.l d1-d4/a0-a1, -(sp)
+	movem.l d1-d4/a0-a1/a3, -(sp)
 	movea.l package.Context.Package(a2), a0
 	move.l package.Header.RowCount(a0), d1
 	movea.l a0, a1
@@ -1619,8 +1668,9 @@ next
 	move.b package.Row.Owner(a5), d2
 	cmp.b package.Row.Owner(a1), d2
 	bne.w advance
-	move.b package.Row.WidthRank(a5), d2
-	cmp.b package.Row.WidthRank(a1), d2
+	.CANDIDATE_DETAIL a0, a1, a3, d0
+	move.b Attempt.Detail+package.Detail.WidthRank(a5), d2
+	cmp.b package.Detail.WidthRank(a3), d2
 	bhs.w advance
 	cmpi.b #RECIPE_UNSUPPORTED, package.Row.Recipe(a1)
 	beq.w advance
@@ -1633,9 +1683,9 @@ advance
 no
 	moveq #0, d0
 done
-	movem.l (sp)+, d1-d4/a0-a1
+	movem.l (sp)+, d1-d4/a0-a1/a3
 	rts
-	.bend
+	.bend  ; hasWiderRow
 
 semantic
 	bsr.w project
@@ -1645,7 +1695,7 @@ semantic
 	; its positional reference cancels an actual same-section address.
 	tst.w CheckedBranch
 	beq.w ordinaryWiden
-	tst.b package.Row.Unstable(a5)
+	tst.b Attempt.Detail+package.Detail.Unstable(a5)
 	beq.w resolvedInputs
 	bsr.w hasWiderRow
 	tst.l d0
@@ -1665,7 +1715,7 @@ resolvedInputs
 	bsr.w prepareExecution
 	move.l package.Context.Pc(a2), encoding.Context.Pc(a6)
 	move.w package.Context.Pass(a2), encoding.Context.Pass(a6)
-	move.b package.Row.Unstable(a5), encoding.Context.Unstable(a6)
+	move.b Attempt.Detail+package.Detail.Unstable(a5), encoding.Context.Unstable(a6)
 	move.b UnstableZero+1, encoding.Context.TargetEpochUnstable(a6)
 	clr.w encoding.Context.Defer(a6)
 	tst.w Unresolved
@@ -1674,7 +1724,7 @@ resolvedInputs
 	move.b #1, encoding.Context.HasSymbol(a6)
 branchStateReady
 	move.l #Records, encoding.Context.Input(a6)
-	move.w package.Row.InputCount(a5), encoding.Context.InputCount(a6)
+	move.w Attempt.Detail+package.Detail.InputCount(a5), encoding.Context.InputCount(a6)
 	move.w #4, encoding.Context.FirstInputLen(a6)
 	tst.w CheckedBranch
 	beq.w ordinary
@@ -1704,7 +1754,7 @@ executeSemantic
 	cmpi.l #references.NO_BASE, ScalarOriginalIdentity
 	beq.w recipeReady
 	move.l ScalarOriginalIdentity, Selected+Result.RecipeIdentity
-	move.w package.Row.Program(a5), Selected+Result.RecipeProgram
+	move.w Attempt.Detail+package.Detail.Program(a5), Selected+Result.RecipeProgram
 recipeReady
 	moveq #0, d0
 	cmpi.b #RECIPE_SEMANTIC_TABLE, package.Row.Recipe(a5)
@@ -1724,7 +1774,7 @@ copyPayload
 	bra.w copyPayload
 payloadReady
 	moveq #0, d0
-	move.w package.Row.TableProgram(a5), d0
+	move.w Attempt.Detail+package.Detail.TableProgram(a5), d0
 	bsr.w programId
 	tst.l d0
 	bne.w bad
@@ -1746,11 +1796,11 @@ sequenceCandidate
 	bne.w return
 	; A width-selecting position fixup must cancel its source section
 	; before it can win. A cross-section reference tries the wider row.
-	tst.b package.Row.Unstable(a5)
+	tst.b Attempt.Detail+package.Detail.Unstable(a5)
 	bne.w checkedWidth
 	; A narrow range may have rejected an unavailable value. Keep
 	; the fallback during discovery, then reselect before allocation.
-	tst.b package.Row.WidthRank(a5)
+	tst.b Attempt.Detail+package.Detail.WidthRank(a5)
 	beq.w ordinaryWidth
 	tst.w Unresolved
 	bne.w replayWidth
@@ -1802,34 +1852,25 @@ bad
 ; SEMV interfaces. Match stages validate projections; encode stages append bytes.
 sequence	.block
 	movem.l d2-d7/a2-a5, -(sp)
-	suba.w #ROW_BYTES, sp
-	movea.l sp, a0
-	movea.l a5, a1
-	moveq #ROW_BYTES/4-1, d0
-copyRow
-	move.l (a1)+, (a0)+
-	dbf d0, copyRow
 	moveq #0, d7
-	move.w package.Row.InputCount(a5), d7
+	move.w Attempt.Detail+package.Detail.InputCount(a5), d7
 	beq.w bad
 	cmpi.w #8, d7
 	bhi.w bad
 	movea.l package.Context.Package(a2), a4
 	move.l package.Row.Inputs(a5), d0
 	move.l d7, d1
-	mulu.w #12, d1
+	mulu.w #package.LINK_BYTES, d1
 	add.l d0, d1
 	bcs.w bad
-	cmp.l package.Header.Bytes(a4), d1
+	cmp.l package.Header.ProjectionLinks(a4), d1
 	bhi.w bad
 	adda.l d0, a4
-	movea.l sp, a5
-	; The private row copy reuses the guard word for its encoding phase.
-	; Selection checks the untouched package row after this routine returns.
+	; The caller already owns the active copy. No package writes or second copy.
 	clr.w SEQUENCE_PHASE(a5)
 	moveq #0, d6
 	moveq #0, d0
-	move.w package.Row.TableProgram(a5), d0
+	move.w Attempt.Detail+package.Detail.TableProgram(a5), d0
 	cmpi.w #MISSING_PROGRAM, d0
 	beq.w loop
 	; Package table prefix precedes operand-only semantic stages. Programs
@@ -1856,6 +1897,11 @@ prefixBad
 	bra.w bad
 loop
 	movem.l d6-d7/a4, -(sp)
+	move.w (a4), d0
+	mulu.w #package.STAGE_BYTES, d0
+	movea.l package.Context.Package(a2), a4
+	add.l package.Header.Stages(a4), d0
+	adda.l d0, a4
 	moveq #0, d0
 	move.b package.SequenceStage.Kind(a4), d0
 	cmpi.b #2, d0
@@ -1866,8 +1912,8 @@ loop
 	bne.w stageBad
 	tst.w package.SequenceStage.InputCount(a4)
 	beq.w stageBad
-	move.w package.SequenceStage.Program(a4), package.Row.Program(a5)
-	move.w package.SequenceStage.InputCount(a4), package.Row.InputCount(a5)
+	move.w package.SequenceStage.Program(a4), Attempt.Detail+package.Detail.Program(a5)
+	move.w package.SequenceStage.InputCount(a4), Attempt.Detail+package.Detail.InputCount(a5)
 	move.l package.SequenceStage.Inputs(a4), package.Row.Inputs(a5)
 	move.w d0, -(sp)
 	cmpi.w #2, d0
@@ -1876,7 +1922,7 @@ loop
 	bne.w projectStage
 	tst.w SEQUENCE_PHASE(a5)
 	bne.w discardKind
-	cmpi.w #MISSING_PROGRAM, package.Row.Program(a5)
+	cmpi.w #MISSING_PROGRAM, Attempt.Detail+package.Detail.Program(a5)
 	bne.w discardKind
 projectStage
 	bsr.w project
@@ -1917,7 +1963,7 @@ encodeStage
 	clr.w encoding.Context.Unstable(a6)
 	clr.b encoding.Context.HasSymbol(a6)
 	move.l #Records, encoding.Context.Input(a6)
-	move.w package.Row.InputCount(a5), encoding.Context.InputCount(a6)
+	move.w Attempt.Detail+package.Detail.InputCount(a5), encoding.Context.InputCount(a6)
 	move.w #4, encoding.Context.FirstInputLen(a6)
 	jsr encoding.semantic
 	tst.l d0
@@ -1937,7 +1983,7 @@ fixupStage
 	move.l package.Context.Pc(a2), encoding.Context.Pc(a6)
 	move.w package.Context.Pass(a2), encoding.Context.Pass(a6)
 	move.l #Records, encoding.Context.Input(a6)
-	move.w package.Row.InputCount(a5), encoding.Context.InputCount(a6)
+	move.w Attempt.Detail+package.Detail.InputCount(a5), encoding.Context.InputCount(a6)
 	move.w #7, encoding.Context.FirstInputLen(a6)
 	jsr encoding.semantic
 	tst.l d0
@@ -1951,7 +1997,7 @@ fixupExecuted
 	bra.w next
 next
 	movem.l (sp)+, d6-d7/a4
-	adda.w #12, a4
+	addq.l #package.LINK_BYTES, a4
 	subq.w #1, d7
 	bne.w loop
 	tst.w SEQUENCE_PHASE(a5)
@@ -1972,7 +2018,7 @@ projectionBad
 beforeEncoding
 	tst.w SEQUENCE_PHASE(a5)
 	bne.w discardKind
-	cmpi.w #MISSING_PROGRAM, package.Row.TableProgram(a5)
+	cmpi.w #MISSING_PROGRAM, Attempt.Detail+package.Detail.TableProgram(a5)
 	bne.w discardKind
 	addq.l #2, sp
 	movem.l (sp)+, d6-d7/a4
@@ -1984,7 +2030,6 @@ stageBad
 bad
 	moveq #1, d0
 done
-	adda.w #ROW_BYTES, sp
 	movem.l (sp)+, d2-d7/a2-a5
 	rts
 	.bend  ; sequence
@@ -2212,7 +2257,7 @@ big
 ; Resolve Row.Program. Returns D0 status, D2 kind, A1/D1 bytes.
 program	.block
 	moveq #0, d0
-	move.w package.Row.Program(a5), d0
+	move.w Attempt.Detail+package.Detail.Program(a5), d0
 	bra.w programId
 	.bend  ; program
 
@@ -2242,11 +2287,11 @@ bad
 ; Materialize Row projections in the existing CSEM little-endian scalar ABI.
 project	.block
 	moveq #0, d7
-	move.w package.Row.InputCount(a5), d7
+	move.w Attempt.Detail+package.Detail.InputCount(a5), d7
 	cmpi.w #16, d7
 	bhi.w bad
 	move.l d7, d0
-	mulu.w #PROJECTION_BYTES, d0
+	mulu.w #package.LINK_BYTES, d0
 	move.l package.Row.Inputs(a5), d1
 	add.l d1, d0
 	bcs.w bad
@@ -2254,6 +2299,7 @@ project	.block
 	cmp.l package.Header.Bytes(a4), d0
 	bhi.w bad
 	adda.l d1, a4
+	move.l a4, Attempt.ProjectionLink(a5)
 	lea Records, a3
 	moveq #0, d6
 loop
@@ -2263,6 +2309,9 @@ loop
 	beq.w recordReady
 	move.b #4, (a3)+
 recordReady
+	movea.l Attempt.ProjectionLink(a5), a4
+	movea.l package.Context.Package(a2), a0
+	.LINKED_PROJECTION a0, a4, a4, d0
 	clr.w ScalarObservation
 	moveq #0, d0
 	move.b package.Projection.Operand(a4), d0
@@ -2527,7 +2576,7 @@ store
 	swap d3
 	ror.w #8, d3
 	move.l d3, (a3)+
-	adda.w #PROJECTION_BYTES, a4
+	addq.l #package.LINK_BYTES, Attempt.ProjectionLink(a5)
 	addq.w #1, d6
 	bra.w loop
 done
@@ -2667,12 +2716,12 @@ invalid
 ; The Hunk caller rejects section-bearing operands without a package fixup.
 projectFixup	.block
 	moveq #0, d7
-	move.w package.Row.InputCount(a5), d7
+	move.w Attempt.Detail+package.Detail.InputCount(a5), d7
 	beq.w bad
 	cmpi.w #16, d7
 	bhi.w bad
 	move.l d7, d0
-	mulu.w #PROJECTION_BYTES, d0
+	mulu.w #package.LINK_BYTES, d0
 	move.l package.Row.Inputs(a5), d1
 	add.l d1, d0
 	bcs.w bad
@@ -2680,6 +2729,7 @@ projectFixup	.block
 	cmp.l package.Header.Bytes(a4), d0
 	bhi.w bad
 	adda.l d1, a4
+	move.l a4, Attempt.ProjectionLink(a5)
 	lea Records, a3
 	moveq #0, d6
 nextFixupInput
@@ -2689,6 +2739,9 @@ nextFixupInput
 	beq.w inputReady
 	move.b #7, (a3)+
 inputReady
+	movea.l Attempt.ProjectionLink(a5), a4
+	movea.l package.Context.Package(a2), a0
+	.LINKED_PROJECTION a0, a4, a4, d0
 	.SELECTION_POSITION_PROJECTION Selection, package.Projection.Kind(a4)
 	cmpi.b #package.PROJECTION_CONSTANT, package.Projection.Kind(a4)
 	beq.w constantValue
@@ -2801,7 +2854,7 @@ affineIdentity
 	cmpi.b #package.PROJECTION_TUPLE_MEMBER, package.Projection.Kind(a4)
 	beq.w flatTarget
 	; Only the first scalar operand drives width selection.
-	tst.b package.Row.Unstable(a5)
+	tst.b Attempt.Detail+package.Detail.Unstable(a5)
 	beq.w ordinaryAffine
 	tst.b package.Projection.Operand(a4)
 	bne.w ordinaryAffine
@@ -2875,7 +2928,7 @@ valueReady
 	ror.w #8, d3
 	move.l d3, (a3)+
 	move.w ProjectedTarget, (a3)+
-	adda.w #PROJECTION_BYTES, a4
+	addq.l #package.LINK_BYTES, Attempt.ProjectionLink(a5)
 	addq.w #1, d6
 	bra.w nextFixupInput
 constantValue
@@ -3790,13 +3843,13 @@ done
 rememberValueRefusal	.block
 	tst.l ValueDiagnostic+package.DiagnosticResult.Text
 	bne.w done
-	tst.w package.Row.Diagnostic(a5)
+	tst.w Attempt.Detail+package.Detail.Diagnostic(a5)
 	beq.w done
 	movem.l d1-d2/a0-a1, -(sp)
 	movea.l package.Context.Package(a2), a0
 	adda.l package.Header.DiagnosticPool(a0), a0
 	moveq #0, d2
-	move.w package.Row.Diagnostic(a5), d2
+	move.w Attempt.Detail+package.Detail.Diagnostic(a5), d2
 	lea -1(a0, d2.l), a0
 	lea package.DIAGNOSTIC_LENGTHS(a0), a1
 	moveq #0, d2

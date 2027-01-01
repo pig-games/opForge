@@ -1,5 +1,6 @@
 //! Statement mnemonics do not reserve bare source-expression names.
 use super::*;
+use crate::native_runtime_package::inspect;
 use vm::binary_source_package::{BinarySourcePackage, CandidateRecipe, Projection};
 
 const SOURCE: &str = r#".cpu 68020
@@ -91,7 +92,7 @@ fn dictionary_offsets(wire: &[u8]) -> BTreeMap<String, usize> {
 #[test]
 fn compact_mnemonic_dictionary_roles() {
     let wire = wire();
-    assert_eq!(&wire[..4], b"BS54");
+    assert_eq!(&wire[..4], b"BS55");
     let offsets = dictionary_offsets(&wire);
     for spelling in ["reset", "word", "m68020", "68020"] {
         assert_eq!(wire[offsets[spelling] + 5], 0, "{spelling} is contextual");
@@ -402,16 +403,16 @@ fn compact_mnemonic_member_package_projection() {
                     && wire[row + 2] == candidate.qualifier.unwrap() + 1
                     && wire[row + 3] == 6
                     && wire[row + 4] == candidate.owner_rank
-                    && word(row + 6) == candidate.priority
-                    && wire[row + 16] == candidate.width_rank
-                    && word(row + 20) == candidate.mode
+                    && word(inspect::detail(&wire, row).unwrap()) == candidate.priority
+                    && wire[inspect::detail(&wire, row).unwrap() + 6] == candidate.width_rank
+                    && word(inspect::detail(&wire, row).unwrap() + 10) == candidate.mode
             })
             .nth(ordinal)
             .expect("serialized canonical member candidate");
         // The package exports the member-value program. The full source
         // above must independently match live Rust in a fresh native run.
         assert_eq!(wire[row + 5], 9, "canonical member sequence");
-        assert_eq!(word(row + 10), 2);
+        assert_eq!(word(inspect::detail(&wire, row).unwrap() + 4), 2);
         assert_eq!(stages[0].program, None);
         let (class, opcode) = match inputs[0] {
             Projection::Constant(0x3038) => (0, 0x38),
@@ -422,22 +423,21 @@ fn compact_mnemonic_member_package_projection() {
             stages[0].inputs,
             [Projection::Register { operand: 1, class }]
         );
-        let sequence = u32::from_be_bytes(wire[row + 12..row + 16].try_into().unwrap()) as usize;
-        assert_eq!([wire[sequence], wire[sequence + 12]], [0, 1]);
-        assert_eq!(word(sequence + 4), 1);
-        assert_eq!(word(sequence + 12 + 4), 3);
+        let sequence = inspect::inputs(&wire, row).unwrap();
+        assert_eq!([wire[sequence[0]], wire[sequence[1]]], [0, 1]);
+        assert_eq!(word(sequence[0] + 4), 1);
+        assert_eq!(word(sequence[1] + 4), 3);
         assert_ne!(
-            word(sequence + 12 + 2),
+            word(sequence[1] + 2),
             u16::MAX,
             "executable semantic program"
         );
-        let guard =
-            u32::from_be_bytes(wire[sequence + 8..sequence + 12].try_into().unwrap()) as usize;
+        let guard = inspect::stage_inputs(&wire, sequence[0]).unwrap()[0];
         assert_eq!(&wire[guard..guard + 4], &[1, 1, 0, class as u8]);
-        let offset =
-            u32::from_be_bytes(wire[sequence + 20..sequence + 24].try_into().unwrap()) as usize;
+        let encoded_inputs = inspect::stage_inputs(&wire, sequence[1]).unwrap();
+        let offset = encoded_inputs[0];
         assert_eq!(&wire[offset..offset + 8], &[3, 0, 0, 0, 0, 0, 0x30, opcode]);
-        let offset = offset + 12;
+        let offset = encoded_inputs[1];
         let Projection::RequiredValueProgram { source, .. } = &inputs[1] else {
             unreachable!()
         };
@@ -447,7 +447,10 @@ fn compact_mnemonic_member_package_projection() {
         assert_eq!(&wire[offset..offset + 2], &[2, *operand]);
         assert_eq!(word(offset + 2), *qualifier);
         assert_ne!(word(offset + 8), u16::MAX, "required member value program");
-        assert_eq!(&wire[offset + 12..offset + 16], &[1, 1, 0, class as u8]);
+        assert_eq!(
+            &wire[encoded_inputs[2]..encoded_inputs[2] + 4],
+            &[1, 1, 0, class as u8]
+        );
         projections[class as usize] += 1;
     }
     assert!(

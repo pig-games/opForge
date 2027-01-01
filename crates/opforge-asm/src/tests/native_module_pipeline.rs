@@ -261,6 +261,8 @@ mod data_deltas;
 mod direct_owners;
 #[path = "native_module_move_geometry.rs"]
 mod move_geometry;
+#[path = "native_module_prepared_pages.rs"]
+mod prepared_pages;
 #[path = "native_module_publication_cases.rs"]
 mod publication_cases;
 #[path = "native_module_real_sources.rs"]
@@ -272,8 +274,10 @@ mod template_dependencies;
 
 fn private_cases() -> Vec<PrivateCase> {
     let outputs = PRIVATE_OUTPUTS;
+    let [eviction, includes] = prepared_pages::cases();
     let mut cases = vec![
-        prepared_page_private_case(),
+        eviction,
+        includes,
         private_wide_interface_case(false),
         PrivateCase {
             name: "private-real-text-names",
@@ -350,18 +354,8 @@ fn private_cases() -> Vec<PrivateCase> {
             ],
             accepted_modules: 0,
         },
-        PrivateCase {
-            name: "private-active-include-reference-fallback-once",
-            files: vec![
-                ("entry.asm", format!(".module main\n.cpu 68020\n.use provider\n.section code,kind=code\n.long provider.entry\n.endsection\n.section data,kind=data\n.byte $55\n.endsection\n{outputs}")),
-                ("library/provider.asm", ".module provider\n.cpu 68020\n.priv\nLOAD .macro file\n.include .file\n.endmacro\n.pub\n.section code,kind=code\nentry .block\n.LOAD \"parts/payload.inc\"\n.byte $6b\n.bend\n.endsection\n.endmodule\n".into()),
-                ("library/parts/payload.inc", ".byte $7a\n".into()),
-                // Invocation-relative resolution must not use the root copy.
-                ("parts/payload.inc", ".byte $99\n".into()),
-            ],
-            accepted_modules: 0,
-        },
     ];
+    cases.extend(prepared_pages::active_includes());
     cases.extend(template_dependencies::cases());
     cases.extend(publication_cases::cases());
     cases.extend(cancellation::cases());
@@ -425,60 +419,9 @@ fn private_wide_interface_case(aliased_projection: bool) -> PrivateCase {
     }
 }
 
-// Each include forces ordinary replay exactly once. Eligible suppliers between
-// those inclusions make admission read the appended prepared suffix repeatedly,
-// crossing the four-page payload cache before another ordinary append.
-fn prepared_page_private_case() -> PrivateCase {
-    const FILLERS: [&str; 5] = [
-        "library/filler0.asm",
-        "library/filler1.asm",
-        "library/filler2.asm",
-        "library/filler3.asm",
-        "library/filler4.asm",
-    ];
-    const SUPPLIERS: [&str; 5] = [
-        "library/private0.asm",
-        "library/private1.asm",
-        "library/private2.asm",
-        "library/private3.asm",
-        "library/private4.asm",
-    ];
-    const PAYLOADS: [&str; 5] = [
-        "library/parts/payload0.inc",
-        "library/parts/payload1.inc",
-        "library/parts/payload2.inc",
-        "library/parts/payload3.inc",
-        "library/parts/payload4.inc",
-    ];
-    let mut files = vec![(
-        "entry.asm",
-        ".module main\n.cpu 68020\n.use private4\n.section code,kind=code\n.byte private4.VALUE\n.endsection\n.region ram,0,$3ffff\n.place code in ram\n.output \"build/module.bin\",format=bin,sections=code\n.output \"build/module.hunk\",format=hunk,sections=code\n.endmodule\n".into(),
-    )];
-    for index in 0..5 {
-        let dependency = if index == 0 {
-            String::new()
-        } else {
-            format!(".use private{}\n", index - 1)
-        };
-        files.push((FILLERS[index], format!(
-            ".module filler{index}\n.cpu 68020\n{dependency}.priv\nLOAD .macro file\n.include .file\n.endmacro\n.section code,kind=code\n.LOAD \"parts/payload{index}.inc\"\n.endsection\n.endmodule\n"
-        )));
-        files.push((SUPPLIERS[index], format!(
-            ".module private{index}\n.cpu 68020\n.use filler{index}\n.pub\nVALUE .const {index}\n.section code,kind=code\n.long {index}\n.endsection\n.endmodule\n"
-        )));
-        let values = vec![(0x40 + index).to_string(); 16].join(",");
-        files.push((PAYLOADS[index], format!(".byte {values}\n").repeat(2048)));
-    }
-    PrivateCase {
-        name: "private-prepared-page-read-append-eviction",
-        files,
-        accepted_modules: 5,
-    }
-}
-
 // Validate actual serialized block ranges before classifying initialized payload.
 // Interface-only objects may carry semantic bytes; file length is not code size.
-fn object_has_payload(bytes: &[u8]) -> bool {
+fn initialized_blocks(bytes: &[u8]) -> Vec<&[u8]> {
     assert!(bytes.len() >= 36, "complete module header");
     let word =
         |offset: usize| u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
@@ -489,7 +432,7 @@ fn object_has_payload(bytes: &[u8]) -> bool {
         blocks >= 36 && table_end <= bytes.len(),
         "complete block directory"
     );
-    let mut initialized = false;
+    let mut initialized = Vec::new();
     for index in 0..count {
         let row = blocks + index * 32;
         let offset = word(row + 4);
@@ -498,7 +441,9 @@ fn object_has_payload(bytes: &[u8]) -> bool {
             offset >= word(24) && offset.checked_add(length).unwrap() <= bytes.len(),
             "initialized block must refer to actual object bytes"
         );
-        initialized |= length != 0;
+        if length != 0 {
+            initialized.push(&bytes[offset..offset + length]);
+        }
     }
     initialized
 }
@@ -529,18 +474,8 @@ fn private_oracle(case: &PrivateCase) -> (Vec<u8>, Vec<u8>) {
     let hunk = fs::read(dir.0.join("build/module.hunk")).unwrap();
     let segments = hunk::segments(&hunk).unwrap();
     match case.name {
-        "private-prepared-page-read-append-eviction" => {
-            let mut expected = Vec::new();
-            for index in 0u32..5 {
-                expected.extend(std::iter::repeat_n(0x40 + index as u8, 64 * 512));
-                expected.extend(index.to_be_bytes());
-            }
-            expected.push(4);
-            assert_eq!(
-                binary, expected,
-                "include payload must execute exactly once"
-            );
-            assert!(binary.len() > 4 * 32768);
+        prepared_pages::EVICTION | prepared_pages::INCLUDES => {
+            prepared_pages::check_binary(&binary);
             assert_eq!(segments.len(), 1);
         }
         "private-real-text-names" => {
@@ -660,10 +595,12 @@ fn private_oracle(case: &PrivateCase) -> (Vec<u8>, Vec<u8>) {
         "private-placement-reference-fallback" => {
             assert!(binary.windows(2).any(|bytes| bytes == [0xa5, 0x5a]));
         }
-        "private-active-include-reference-fallback-once" => {
-            assert_eq!(binary.iter().filter(|byte| **byte == 0x7a).count(), 1);
-            assert_eq!(binary.iter().filter(|byte| **byte == 0x6b).count(), 1);
-            assert!(!binary.contains(&0x99));
+        prepared_pages::FALLBACK | prepared_pages::PUBLISHED => {
+            assert_eq!(
+                binary,
+                [0x7a, 0x6b, 0, 0, 0, 0, 0x55],
+                "expected the provider include once, never the root copy"
+            );
         }
         "private-warning-reference-fallback-once" => {
             assert!(binary.windows(2).any(|bytes| bytes == [0, 0x6b]));
@@ -1042,6 +979,11 @@ fn private_pipeline_native_cases(progress: bool, disk: bool, mut cases: Vec<Priv
                             io[0], io[1], markers.len(), io[2]
                         );
                     }
+                    if !reference {
+                        let images = objects.iter().map(|(_, image)| image.as_slice());
+                        prepared_pages::check_objects(case.name, images.clone());
+                        cancellation::check_objects(case.name, images);
+                    }
                     if let Some((semantic, payload)) = publication_cases::object_counts(case.name)
                         .or_else(|| real_sources::object_counts(case.name))
                         .or_else(|| cancellation::object_counts(case.name))
@@ -1057,7 +999,7 @@ fn private_pipeline_native_cases(progress: bool, disk: bool, mut cases: Vec<Priv
                         };
                         let actual_payload = objects
                             .iter()
-                            .filter(|(_, bytes)| object_has_payload(bytes))
+                            .filter(|(_, bytes)| !initialized_blocks(bytes).is_empty())
                             .count();
                         assert_eq!(
                             (objects.len() - actual_payload, actual_payload),

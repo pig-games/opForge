@@ -1,5 +1,5 @@
 @database opForge.guide
-@remark Markdown SHA-256 5a49af88bf5bbc27c8d354bae2705087625b91e291e1898cf8049ae4330bf04b
+@remark Markdown SHA-256 a6d3a89edad101520fb2539117942b7b674a71bbd0dde4ddefffcac5793cf7ef
 @index INDEX
 
 @node MAIN "opForge Reference Manual"
@@ -4930,7 +4930,7 @@ invocation:
 
 @{b}AmigaOS.@{ub}
 
-The @{b}AmigaOS@{ub} CLI also accepts --runtime-package FILE for explicit BS54
+The @{b}AmigaOS@{ub} CLI also accepts --runtime-package FILE for explicit BS55
 input and -d/--dialect NAME to select a package dialect.
 --reference-modules preserves the shared preparation path. The incremental
 and scratch options below are specific to @{b}AmigaOS@{ub}. Use the @{b}AmigaOS@{ub}
@@ -6351,8 +6351,11 @@ fallback for low-level library calls; supply an explicit execution model
 for standalone helpers where required.
 
 @{b}AmigaOS.@{ub} Each family's common.opn is a BCM1 dictionary. Each CPU's .opn is
-a BFA2 container with dialect index and BS54 capsules. The loader reads
-and validates the packages actually reached, reusing the family dictionary
+a BFA2 container with dialect index and BS55 capsules. BS55 shares
+repeated instruction and operand records within each target. This storage
+change applies to all CPU families. Regenerate any explicit runtime
+capsules with the same builder as the executable. The loader reads and
+validates the packages actually reached, reusing the family dictionary
 during preparation and retaining the needed execution slices for layout. A
 target embedded in the executable takes precedence over the external
 package for that target; the default package catalogs use external files.
@@ -6502,7 +6505,7 @@ their leading hyphens; directives without their leading dot.
 - @{"binary output" link 83-output-specifications}
 - @{".block" link block-endblock-bend}
 - @{"booleans" link 32-strings-escapes-and-boolean}
-- @{"BS54" link 92-amigaos-packages-progress-a}
+- @{"BS55" link 92-amigaos-packages-progress-a}
 - @{"BSS" link 81-named-sections}
 - @{".bwhile" link while-bwhile-endwhile}
 - @{".byte" link byte-db-dcb}

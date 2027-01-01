@@ -1,7 +1,10 @@
 //! Component proof for the actual native package validator, independent of CLI loading.
 use super::*;
-use crate::native_runtime_package::{DICTIONARY_CAPACITY, NAME_DOMAIN};
+use crate::native_runtime_package::{self as wire, inspect, DICTIONARY_CAPACITY, NAME_DOMAIN};
 use std::path::PathBuf;
+
+#[path = "binary_source_package_validation/indexed.rs"]
+mod indexed;
 
 const BRANCH_PLAN_OFFSET: usize = 204;
 const BRANCH_PLAN_BYTES_OFFSET: usize = 208;
@@ -46,11 +49,12 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
     let valid = prepare_package(&core, &resolved).unwrap();
     let rows = u32::from_be_bytes(valid[16..20].try_into().unwrap()) as usize;
     let count = u32::from_be_bytes(valid[20..24].try_into().unwrap()) as usize;
+    let detail = inspect::detail(&valid, rows).unwrap();
     assert!(count > 0);
-    assert_eq!(&valid[..4], b"BS54");
+    assert_eq!(&valid[..4], b"BS55");
     assert!(rows + count * crate::native_runtime_package::ROW <= valid.len());
-    assert_eq!(&valid[rows + 34..rows + 36], &[0, 0]);
-    assert!(valid[rows + 32] <= 11);
+    assert_eq!(&valid[detail + 24..detail + 26], &[0, 0]);
+    assert_eq!((valid[rows + 3], valid[detail + 22]), (1, 0));
     let mut invalid_ds = valid.clone();
     let name_count = u16::from_be_bytes(valid[62..64].try_into().unwrap());
     invalid_ds[crate::native_runtime_package::DS_DIRECTIVE
@@ -65,9 +69,10 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
         ..crate::native_runtime_package::WARNING_DIRECTIVE + 2]
         .copy_from_slice(&name_count.to_be_bytes());
     let mut reserved = valid.clone();
-    reserved[rows + 35] = 1;
+    reserved[detail + 25] = 1;
     let mut form = valid.clone();
-    form[rows + 32] = 12;
+    // A real wrapper code, invalid on this single-operand row.
+    form[detail + 22] = 12;
     let mut cases = vec![
         ("valid-package", valid.clone(), 0),
         ("invalid-ds-directive-id", invalid_ds, 1),
@@ -206,28 +211,29 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>, u32)> {
     }
     let role_row = (0..count)
         .map(|index| rows + index * crate::native_runtime_package::ROW)
-        .find(|row| u16::from_be_bytes(valid[row + 36..row + 38].try_into().unwrap()) != 0)
+        .find(|&row| inspect::detail_word(&valid, row, 26).unwrap() != 0)
         .expect("generated package includes independent operand roles");
+    let role_detail = inspect::detail(&valid, role_row).unwrap();
     let mut role_reserved = valid.clone();
-    role_reserved[role_row + 39] = 1;
+    role_reserved[role_detail + 29] = 1;
     cases.push(("nonzero-role-reserved", role_reserved, 1));
     let mut role_count = valid.clone();
-    role_count[role_row + 36..role_row + 38].copy_from_slice(&17_u16.to_be_bytes());
+    role_count[role_detail + 26..role_detail + 28].copy_from_slice(&17_u16.to_be_bytes());
     cases.push(("excessive-role-count", role_count, 1));
     let mut role_absent = valid.clone();
-    role_absent[role_row + 36..role_row + 38].fill(0);
+    role_absent[role_detail + 26..role_detail + 28].fill(0);
     cases.push(("absent-role-nonzero-offset", role_absent, 1));
     for (name, offset) in [
         ("role-header-overlap", 4_u32),
         (
             "role-odd-offset",
-            u32::from_be_bytes(valid[role_row + 40..role_row + 44].try_into().unwrap()) | 1,
+            u32::from_be_bytes(valid[role_row + 12..role_row + 16].try_into().unwrap()) | 1,
         ),
         ("role-out-of-bounds", valid.len() as u32),
         ("role-span-overflow", u32::MAX),
     ] {
         let mut malformed = valid.clone();
-        malformed[role_row + 40..role_row + 44].copy_from_slice(&offset.to_be_bytes());
+        malformed[role_row + 12..role_row + 16].copy_from_slice(&offset.to_be_bytes());
         cases.push((name, malformed, 1));
     }
     for (name, offset, value) in [
@@ -562,10 +568,12 @@ fn compact_package_validation_component_fixture_contract() {
     let valid = &cases[0].1;
     let rows = u32::from_be_bytes(valid[16..20].try_into().unwrap()) as usize;
     let count = u32::from_be_bytes(valid[20..24].try_into().unwrap()) as usize;
+    let detail = inspect::detail(valid, rows).unwrap();
     let role_row = (0..count)
         .map(|index| rows + index * crate::native_runtime_package::ROW)
-        .find(|row| u16::from_be_bytes(valid[row + 36..row + 38].try_into().unwrap()) != 0)
+        .find(|&row| inspect::detail_word(valid, row, 26).unwrap() != 0)
         .unwrap();
+    let role_detail = inspect::detail(valid, role_row).unwrap();
     let loop_offset = u32::from_be_bytes(valid[196..200].try_into().unwrap()) as usize;
     let branch_offset = u32::from_be_bytes(
         valid[BRANCH_PLAN_OFFSET..BRANCH_PLAN_OFFSET + 4]
@@ -683,14 +691,16 @@ fn compact_package_validation_component_fixture_contract() {
                 };
                 metadata + relative..metadata + relative + 1
             }
-            "nonzero-row-reserved" => rows + 35..rows + 36,
-            "invalid-third-form" => rows + 32..rows + 33,
-            "nonzero-role-reserved" => role_row + 38..role_row + 40,
-            "excessive-role-count" | "absent-role-nonzero-offset" => role_row + 36..role_row + 38,
+            "nonzero-row-reserved" => detail + 25..detail + 26,
+            "invalid-third-form" => detail + 22..detail + 23,
+            "nonzero-role-reserved" => role_detail + 28..role_detail + 30,
+            "excessive-role-count" | "absent-role-nonzero-offset" => {
+                role_detail + 26..role_detail + 28
+            }
             "role-header-overlap"
             | "role-odd-offset"
             | "role-out-of-bounds"
-            | "role-span-overflow" => role_row + 40..role_row + 44,
+            | "role-span-overflow" => role_row + 12..role_row + 16,
             "expression-absent"
             | "expression-header-overlap"
             | "expression-odd-offset"
@@ -852,7 +862,12 @@ fn compact_package_validation_component_fs_uae() {
     };
     let root = workspace_root();
     let scratch = Scratch::new();
-    let mut cases = fixtures();
+    let mut cases: Vec<_> = fixtures()
+        .into_iter()
+        .map(|(name, bytes, status)| (name.to_owned(), bytes, status))
+        .collect();
+    cases.extend(indexed::fixtures(&cases[0].1));
+    cases.extend(indexed::catalog());
     let selected = std::env::var("OPFORGE_PACKAGE_VALIDATION_CASES").ok();
     if let Some(names) = &selected {
         assert!(names

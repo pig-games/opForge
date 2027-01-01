@@ -1,8 +1,8 @@
 # Operand projection semantics and storage
 
-Current BS41 projection semantics and storage, 9 November 2026. Exact immutable
-array sharing was implemented in `079e1f5d` under BS40; the broader shared
-projection VM was not selected. Keep the qualified fixed-descriptor executor and frozen reference.
+[BS55 storage](../architecture/native-package-candidates.md) shares immutable
+projection records and ordered ID lists. It retains the fixed-descriptor
+executor. The earlier array experiment below records its own baseline.
 
 ## Retained responsibilities
 
@@ -27,10 +27,10 @@ Rust implementation is included in the native budget below.
 
 ## Execution effects
 
-Current package references identify immutable ordered arrays of 12-byte
-projection descriptors by count and package-relative offset. Operand slots are
-0–2 under current native bounds. Constants need no source operand. Expression
-paths use their existing bounded four-byte operations. References and programs
+A package-relative offset and count select an ordered span of 16-bit IDs.
+Each ID names a 12-byte projection descriptor. Repeated IDs preserve repeated
+uses. Constants need no source operand. Expression paths use their existing
+bounded four-byte operations. References and programs
 contain offsets and numeric package identities, never process pointers.
 
 Refutation, raw register-role binding and prepared evaluation retain different
@@ -123,7 +123,9 @@ operations can still be shared when their effects are actually identical.
 
 ## Shared immutable array storage
 
-The qualified 68020 package changes as follows:
+The original BS40 experiment at `079e1f5d` measured these changes in the
+68020 package. See [BS55 measurements](../performance/apollo-68080-package-growth.md)
+for the current catalog.
 
 | Item | Reference | Shared arrays |
 | --- | ---: | ---: |

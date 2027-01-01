@@ -3,6 +3,11 @@
 ; @opforge-evidence: level=D; role=permanent-contract; authority=focused-contract; lifecycle=permanent
 	.module opforge.assembler.output.artifacts
 	.cpu 68020
+.ifdef OPFORGE_NATIVE_68080
+	.use opforge.platform.copy_span (replay080 as copyGroup)
+.else
+	.use opforge.platform.copy_span (replay020 as copyGroup)
+.endif
 	.use opforge.assembler.api as api
 	.use opforge.assembler.layout.assembly as assembly
 	.use opforge.assembler.layout.sections as sections

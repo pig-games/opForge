@@ -7,6 +7,7 @@
 	.use opforge.assembler.source.payload_bounds as payloads
 	.use opforge.assembler.prepare.operand_binding as binding
 	.use opforge.packages.format as package
+	.include "../../packages/candidate_tables.i"
 	.pub
 CHILD_DISCARD = 0
 CHILD_KEEP = 1
@@ -662,21 +663,30 @@ bad
 
 ; A3=row,A5=package. D4=valid role mask,D0/CCR=status. D2/D3/A4 scratch.
 rowDemand	.block
+	move.l a0, -(sp)
 	moveq #0, d4
 	moveq #0, d3
-	move.w package.Row.RoleCount(a3), d3
+	move.w package.Row.Detail(a3), d0
+	cmp.w package.Header.DetailCount+2(a5), d0
+	bhs.w bad
+	.CANDIDATE_DETAIL a5, a3, a4, d0
+	move.w package.Detail.RoleCount(a4), d3
 	beq.w good
 	cmpi.w #16, d3
 	bhi.w bad
 	move.l d3, d0
-	mulu.w #12, d0
+	mulu.w #package.LINK_BYTES, d0
 	add.l package.Row.RoleInputs(a3), d0
 	bcs.w bad
 	cmp.l package.Header.Bytes(a5), d0
 	bhi.w bad
-	movea.l a5, a4
-	adda.l package.Row.RoleInputs(a3), a4
+	movea.l a5, a0
+	adda.l package.Row.RoleInputs(a3), a0
 role
+	move.w (a0), d0
+	cmp.w package.Header.ProjectionCount+2(a5), d0
+	bhs.w bad
+	.LINKED_PROJECTION a5, a0, a4, d0
 	cmpi.b #package.PROJECTION_NAME_UNIQUENESS, package.Projection.Kind(a4)
 	bne.w nextRole
 	tst.w package.Projection.Class(a4)
@@ -693,14 +703,16 @@ role
 	bhs.w bad
 	bset d2, d4
 nextRole
-	adda.w #12, a4
+	addq.l #package.LINK_BYTES, a0
 	subq.w #1, d3
 	bne.w role
 good
 	moveq #0, d0
+	movea.l (sp)+, a0
 	rts
 bad
 	moveq #1, d0
+	movea.l (sp)+, a0
 	rts
 	.bend  ; rowDemand
 

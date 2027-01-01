@@ -8,6 +8,9 @@ use clap::Parser;
 use cli_core::{run_with_validated_cli_with_context, validate_cli, Cli};
 use serde_json::{json, Value};
 
+#[path = "native_68080_selfhost.rs"]
+mod profiles;
+
 // Optional case `capture_mode` and preparation environment use the same explicit
 // values. Unset preserves the resident reference path.
 pub(super) fn capture_mode(value: Option<&str>) -> &'static str {
@@ -226,6 +229,17 @@ fn changed_source_bytes(original: &[u8], mutation: &Value) -> Vec<u8> {
         &original[offset + before.len()..],
     ]
     .concat()
+}
+
+fn fresh_phase_token(image: &[u8]) -> String {
+    format!(
+        "{}-{}",
+        opforge_self_host_package_digest(image),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )
 }
 
 fn phase_marker_name(phase: &str, marker: &str) -> String {
@@ -616,14 +630,7 @@ fn full_selfhost_comparison(budget_failure_diagnostic: bool) {
         oracle
     });
     let final_oracle = changed_oracle.as_deref().unwrap_or(&oracle);
-    let phase_token = format!(
-        "{}-{}",
-        opforge_self_host_package_digest(&image),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    );
+    let phase_token = fresh_phase_token(&image);
     let files = owned
         .iter()
         .map(|(path, bytes)| OpforgeNativeCliGuestFile {

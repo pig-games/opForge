@@ -1,4 +1,4 @@
-//! Build BS54 runtime packages for the native assembler from the shared runtime model.
+//! Build BS55 runtime packages for the native assembler from the shared runtime model.
 //! Lower resolved target metadata into numeric dictionaries, candidate records and
 //! VM programs, then serialize an offset-based, big-endian package. CPU semantics
 //! come from the shared package definitions; no project source is consumed here.
@@ -21,6 +21,10 @@ mod path_layout_tests;
 mod projection_array_tests;
 
 mod binary_metadata_package;
+mod candidate_tables;
+pub(crate) use candidate_tables::*;
+#[cfg(test)]
+pub(crate) mod inspect;
 
 use package::{
     decode_encoding_program, inline_head_policy_program, macro_descriptor_program,
@@ -60,17 +64,15 @@ pub(crate) const NAME_DOMAIN: usize = OPERAND_SOURCE_BYTES + 4;
 pub(crate) const DICTIONARY_CAPACITY: usize = NAME_DOMAIN + 8;
 pub(crate) const ERROR_DIRECTIVE: usize = DICTIONARY_CAPACITY + 4;
 pub(crate) const WARNING_DIRECTIVE: usize = ERROR_DIRECTIVE + 2;
-pub(crate) const HEADER: usize = WARNING_DIRECTIVE + 2;
+pub(crate) const HEADER: usize = EXCLUSION_END + 4;
 const DICTIONARY_COUNT: usize = 12;
 const DIAGNOSTIC_POOL: usize = 160;
 const BUILTIN_SPLIT_NAME: usize = 174;
-const ROW_DIAGNOSTIC: usize = 34;
 const DICTIONARY_LIMIT: u32 = u16::MAX as u32;
 // The path reader requires four-byte offsets independently of header growth.
 const PATHS_OFFSET: usize = HEADER.next_multiple_of(4);
 const BRANCH_PLAN: usize = 204;
 const BRANCH_PLAN_BYTES: usize = 208;
-pub(crate) const ROW: usize = 44;
 const PROJECTION_DEFAULT_SCALAR: u8 = 31;
 const PROJECTION_BARE_REGISTER_UPDATE: u8 = 32;
 const PROJECTION_CALL_INDEX: u8 = 33;
@@ -79,31 +81,8 @@ const PROJECTION_CALL_REGISTER_CHOICE: u8 = 35;
 const PROJECTION_CALL_VALUE: u8 = 36;
 const PROJECTION_TUPLE_MEMBER: u8 = 37;
 const SCALAR_EXACT_SIGNED: u16 = 2;
-const ROLE_COUNT: usize = 36;
-const ROLE_RESERVED: usize = 38;
-const ROLE_INPUTS: usize = 40;
-const ROLE_LIMIT: usize = 16;
+const PROJECTION_LIMIT: usize = 16;
 const SCALAR_ADDRESS_IDENTITY: u16 = 1;
-
-// Only finalized ordered descriptor bytes enter this package-local index.
-// Rejected candidates and sequences stage their arrays before publishing offsets.
-#[derive(Default)]
-struct ProjectionArrays(BTreeMap<Vec<u8>, u32>);
-
-impl ProjectionArrays {
-    fn intern(&mut self, out: &mut Vec<u8>, bytes: Vec<u8>) -> Result<u32, String> {
-        if bytes.is_empty() {
-            return Ok(0);
-        }
-        if let Some(offset) = self.0.get(&bytes) {
-            return Ok(*offset);
-        }
-        let offset = long(out.len())?;
-        out.extend_from_slice(&bytes);
-        self.0.insert(bytes, offset);
-        Ok(offset)
-    }
-}
 
 struct Program<'a> {
     kind: u16,
@@ -328,14 +307,14 @@ struct DictionaryBinding {
     roles: DictionaryRoleFlags,
 }
 
-/// A BS54 block and its complete acquisition-owned name identities.
+/// A BS55 block and its complete acquisition-owned name identities.
 /// The name index is the existing wire identity; spellings retain interner order.
 pub(crate) struct PreparedPackage {
     pub(crate) bytes: Vec<u8>,
     pub(crate) names: Vec<String>,
 }
 
-/// Prepare a self-contained BS54 block for one resolved package hierarchy.
+/// Prepare a self-contained BS55 block for one resolved package hierarchy.
 /// Offsets and lengths are big-endian and relative to the block start.
 /// Unsupported candidate recipes remain explicit rows, never silent omissions.
 pub fn prepare_package(
@@ -349,7 +328,7 @@ pub fn prepare_package(
 
 /// Retain the package-owned names plus the directive, policy, CPU and builtin
 /// identities appended by acquisition preparation. No identities are recovered
-/// from dictionary witnesses, and exposing them does not change BS54 bytes.
+/// from dictionary witnesses, and exposing them does not change BS55 bytes.
 pub(crate) fn prepare_package_with_names(
     core: &RuntimeModelCore,
     resolved: &ResolvedHierarchy,
@@ -863,7 +842,7 @@ fn prepare_numeric_package(
         )
     });
     let mut out = vec![0; PATHS_OFFSET];
-    out[..4].copy_from_slice(b"BS54");
+    out[..4].copy_from_slice(b"BS55");
     set_word(&mut out, 192, builtin_len);
     set_word(&mut out, BUILTIN_SPLIT_NAME, builtin_split);
     set_word(&mut out, 194, fill_id);
@@ -918,54 +897,8 @@ fn prepare_numeric_package(
     }
     let programs_offset = out.len();
     reserve(&mut out, programs.rows.len(), PROGRAM_BYTES)?;
-    let mut exclusions = BTreeMap::new();
-    let mut projection_arrays = ProjectionArrays::default();
-    for (index, candidate) in candidates.iter().enumerate() {
-        let row = rows_offset + index * ROW;
-        if let Some(rejection) = &candidate.structural_diagnostic {
-            write_structural_diagnostic(
-                &mut out,
-                row,
-                candidate,
-                rejection,
-                &programs,
-                &mut projection_arrays,
-            )?;
-        } else {
-            write_candidate(
-                &mut out,
-                row,
-                candidate,
-                &names,
-                &programs,
-                &mut projection_arrays,
-            )?;
-        }
-        // This runtime has at most three operands. Predicates on other operands
-        // cannot disprove a candidate here and remain unsupported barriers.
-        let supported_exclusions: Vec<_> = candidate
-            .known_name_excluded
-            .iter()
-            .copied()
-            .filter(|(operand, _)| *operand < 3)
-            .collect();
-        if !supported_exclusions.is_empty() {
-            let offset = if let Some(offset) = exclusions.get(&supported_exclusions) {
-                *offset
-            } else {
-                let offset = long(out.len())?;
-                push_word(&mut out, word(supported_exclusions.len())?);
-                for (operand, name) in &supported_exclusions {
-                    push_word(&mut out, u16::from(*operand));
-                    push_word(&mut out, *name);
-                }
-                exclusions.insert(supported_exclusions, offset);
-                offset
-            };
-            set_long(&mut out, rows_offset + index * ROW + 24, offset);
-        }
-    }
-    let diagnostic_pool = out.len();
+    let mut diagnostics = Vec::new();
+    let mut diagnostic_offsets = vec![0; candidates.len()];
     let mut diagnostic_records = BTreeMap::new();
     let unknown_mnemonic_code = format!(
         "{}{}",
@@ -977,18 +910,17 @@ fn prepare_numeric_package(
             .iter()
             .any(|row| row.value_diagnostics.is_some() || row.structural_diagnostic.is_some())
     {
-        push_word(&mut out, 0); // optional unknown mnemonic template
+        push_word(&mut diagnostics, 0); // optional unknown mnemonic template
     }
     if core.has_declared_diagnostic_code(&unknown_mnemonic_code) {
         let message = core.diag_message(&unknown_mnemonic_code, "", &[]);
         let (head, tail) = split_diagnostic(&message, "{source_mnemonic}", &unknown_mnemonic_code)?;
         let offset = append_diagnostic(
-            &mut out,
-            diagnostic_pool,
+            &mut diagnostics,
             &mut diagnostic_records,
             [head, tail, "", ""],
         )?;
-        set_word(&mut out, diagnostic_pool, offset);
+        set_word(&mut diagnostics, 0, offset);
     }
     for (index, candidate) in candidates.iter().enumerate() {
         if candidate.value_diagnostics.is_none() && candidate.structural_diagnostic.is_none() {
@@ -1008,8 +940,7 @@ fn prepare_numeric_package(
                 .transpose()?
                 .unwrap_or_default();
             append_diagnostic(
-                &mut out,
-                diagnostic_pool,
+                &mut diagnostics,
                 &mut diagnostic_records,
                 [range_head, range_tail, align_head, align_tail],
             )?
@@ -1028,16 +959,34 @@ fn prepare_numeric_package(
                 (message.as_str(), "")
             };
             append_diagnostic(
-                &mut out,
-                diagnostic_pool,
+                &mut diagnostics,
                 &mut diagnostic_records,
                 [head, tail, "", ""],
             )?
         };
-        set_word(&mut out, rows_offset + index * ROW + ROW_DIAGNOSTIC, offset);
+        diagnostic_offsets[index] = offset;
     }
-    if !diagnostic_records.is_empty() {
-        set_long(&mut out, DIAGNOSTIC_POOL, long(diagnostic_pool)?);
+
+    let mut tables = CandidateTables::default();
+    for (index, candidate) in candidates.iter().enumerate() {
+        let row = if let Some(rejection) = &candidate.structural_diagnostic {
+            write_structural_diagnostic(rejection, &programs, &mut tables)?
+        } else {
+            write_candidate(candidate, &names, &programs, &mut tables)?
+        };
+        let start = rows_offset + index * ROW;
+        tables.row(
+            &mut out[start..start + ROW],
+            candidate,
+            row,
+            diagnostic_offsets[index],
+        )?;
+    }
+    tables.publish(&mut out, rows_offset..registers_offset)?;
+    if !diagnostics.is_empty() {
+        let offset = long(out.len())?;
+        set_long(&mut out, DIAGNOSTIC_POOL, offset);
+        out.extend_from_slice(&diagnostics);
         align(&mut out);
     }
     let mut program_offsets = Vec::with_capacity(programs.rows.len());
@@ -1232,7 +1181,7 @@ fn prepare_numeric_package(
         (184, long(expression_offset)?),
         (188, long(expression_plan.len())?),
         (144, long(member_bindings_offset)?),
-        (148, long(package.member_bindings.len())?),
+        (148, table_count(package.member_bindings.len())?),
         (164, long(declaration_plan_offset)?),
         (168, long(declaration_plan.len())?),
         (152, long(head_policy_offset)?),
@@ -1241,11 +1190,11 @@ fn prepare_numeric_package(
         (DICTIONARY_COUNT, dictionary_count),
         (DICTIONARY_CAPACITY, dictionary_count),
         (16, long(rows_offset)?),
-        (20, long(candidates.len())?),
+        (20, table_count(candidates.len())?),
         (24, long(registers_offset)?),
-        (28, long(registers.len())?),
+        (28, table_count(registers.len())?),
         (32, long(programs_offset)?),
-        (36, long(programs.rows.len())?),
+        (36, table_count(programs.rows.len())?),
         (40, long(tokenizer_offset)?),
         (44, long(tokenizer_length)?),
         (68, properties.max_program_address),
@@ -1360,7 +1309,6 @@ fn split_diagnostic<'a>(
 
 fn append_diagnostic(
     out: &mut Vec<u8>,
-    pool: usize,
     interned: &mut BTreeMap<Vec<u8>, u16>,
     parts: [&str; 4],
 ) -> Result<u16, String> {
@@ -1376,7 +1324,7 @@ fn append_diagnostic(
     if let Some(&offset) = interned.get(&record) {
         return Ok(offset);
     }
-    let offset = word(out.len() - pool + 1)?;
+    let offset = word(out.len() + 1)?;
     out.extend_from_slice(&record);
     interned.insert(record, offset);
     Ok(offset)
@@ -1385,13 +1333,10 @@ fn append_diagnostic(
 /// A diagnostic-only row uses the existing projection wire for structural
 /// guards, with arity and the optional syntax test in otherwise idle fields.
 fn write_structural_diagnostic(
-    out: &mut Vec<u8>,
-    row: usize,
-    candidate: &NumericCandidate,
     rejection: &NumericStructuralDiagnostic,
     programs: &Programs<'_>,
-    arrays: &mut ProjectionArrays,
-) -> Result<(), String> {
+    tables: &mut CandidateTables,
+) -> Result<Candidate, String> {
     use package::StructuralDiagnosticOperand::*;
     let syntax = match rejection.syntax {
         None => MISSING,
@@ -1415,33 +1360,23 @@ fn write_structural_diagnostic(
             return Err("structural diagnostic requires a register predicate".into());
         }
     }
-    let offset = arrays.intern(out, bytes)?;
-    set_word(out, row, candidate.mnemonic);
-    out[row + 2] = qualifier(candidate.qualifier)?;
-    out[row + 3] = 254;
-    out[row + 4] = candidate.owner_rank;
-    out[row + 5] = 10;
-    set_word(out, row + 6, candidate.priority);
-    set_word(
-        out,
-        row + 8,
-        u16::from(rejection.arity) | if rejection.matching_arity { 0 } else { 0x0100 },
-    );
-    set_word(out, row + 10, word(rejection.projections.len())?);
-    set_long(out, row + 12, offset);
-    set_word(out, row + 20, candidate.mode);
-    set_word(out, row + 28, syntax);
-    Ok(())
+    Ok(Candidate {
+        shape: 254,
+        recipe: 10,
+        program: u16::from(rejection.arity) | if rejection.matching_arity { 0 } else { 0x0100 },
+        input_count: word(rejection.projections.len())?,
+        inputs: tables.projections(&bytes)?,
+        table: syntax,
+        ..Candidate::default()
+    })
 }
 
 fn write_candidate(
-    out: &mut Vec<u8>,
-    row: usize,
     candidate: &NumericCandidate,
     names: &[String],
     programs: &Programs<'_>,
-    arrays: &mut ProjectionArrays,
-) -> Result<(), String> {
+    tables: &mut CandidateTables,
+) -> Result<Candidate, String> {
     let table = programs
         .tables
         .get(&(candidate.mnemonic, candidate.qualifier, candidate.mode))
@@ -1567,10 +1502,12 @@ fn write_candidate(
             )
         })
         .collect::<Vec<_>>();
-    if !filtered_tuple_arities_covered(inputs) {
+    if execution_inputs.len() > PROJECTION_LIMIT || !filtered_tuple_arities_covered(inputs) {
         recipe = 6;
     }
-    let sequence_offset = if let CandidateRecipe::SemanticSequence { stages } = &candidate.recipe {
+    let sequence_offset = if recipe == 6 {
+        None
+    } else if let CandidateRecipe::SemanticSequence { stages } = &candidate.recipe {
         let mut bound;
         let stages = if let Some(operand) = value_triple_immediate {
             bound = stages.clone();
@@ -1579,7 +1516,7 @@ fn write_candidate(
         } else {
             stages
         };
-        let offset = write_sequence(out, stages, programs, arrays)?;
+        let offset = write_sequence(stages, programs, tables)?;
         if offset.is_none() {
             recipe = 6;
         }
@@ -1631,36 +1568,8 @@ fn write_candidate(
     } else if let Some(offset) = sequence_offset {
         offset
     } else {
-        arrays.intern(out, projections)?
+        tables.projections(&projections)?
     };
-    set_word(out, row + 30, candidate.state_guard);
-    set_word(out, row, candidate.mnemonic);
-    out[row + 2] = qualifier(candidate.qualifier)?;
-    // Incomplete sequences must not become terminal coarse-shape barriers.
-    out[row + 3] = if (value_triple_immediate.is_some() || register_quad) && recipe != 9 {
-        255
-    } else {
-        shape
-    };
-    out[row + 4] = candidate.owner_rank;
-    out[row + 5] = recipe;
-    set_word(out, row + 6, candidate.priority);
-    set_word(out, row + 8, program);
-    set_word(
-        out,
-        row + 10,
-        if recipe == 6 {
-            0
-        } else if let CandidateRecipe::SemanticSequence { stages } = &candidate.recipe {
-            word(stages.len())?
-        } else {
-            word(execution_inputs.len())?
-        },
-    );
-    set_long(out, row + 12, inputs_offset);
-    out[row + 16] = candidate.width_rank;
-    out[row + 17] = u8::from(candidate.unstable_widen);
-    out[row + 18] = candidate.member_excluded;
     let (required_forms, tuple_classes) = match &candidate.recipe {
         CandidateRecipe::Unsupported { plan } => {
             let plan = name(names, *plan)?;
@@ -1676,20 +1585,6 @@ fn write_candidate(
         ),
         _ => (0, 0),
     };
-    out[row + 19] = required_forms as u8;
-    out[row + 32] = (required_forms >> 8) as u8;
-    out[row + 33] = (tuple_classes >> 24) as u8;
-    set_word(out, row + 20, candidate.mode);
-    set_word(out, row + 22, tuple_classes as u16);
-    set_word(
-        out,
-        row + 28,
-        if recipe == 7 || (recipe == 9 && sequence_needs_prefix) {
-            table
-        } else {
-            MISSING
-        },
-    );
     let mut bound_roles;
     let roles = if let Some(operand) = value_triple_immediate.filter(|_| recipe == 9) {
         bound_roles = candidate.roles.clone();
@@ -1700,8 +1595,38 @@ fn write_candidate(
     } else {
         &candidate.roles
     };
-    write_roles(out, row, roles, programs, arrays)?;
-    Ok(())
+    let (role_count, roles) = write_roles(roles, programs, tables)?;
+    Ok(Candidate {
+        // Incomplete sequences must not become terminal coarse-shape barriers.
+        shape: if (value_triple_immediate.is_some() || register_quad) && recipe != 9 {
+            255
+        } else {
+            shape
+        },
+        recipe,
+        program,
+        input_count: if recipe == 6 {
+            0
+        } else if let CandidateRecipe::SemanticSequence { stages } = &candidate.recipe {
+            word(stages.len())?
+        } else {
+            word(execution_inputs.len())?
+        },
+        inputs: inputs_offset,
+        width: candidate.width_rank,
+        unstable: candidate.unstable_widen,
+        member_excluded: candidate.member_excluded,
+        forms: required_forms,
+        tuple_classes,
+        table: if recipe == 7 || (recipe == 9 && sequence_needs_prefix) {
+            table
+        } else {
+            MISSING
+        },
+        guard: candidate.state_guard,
+        role_count,
+        roles,
+    })
 }
 
 // The native triple shapes are coarser than these operand orders. Use
@@ -1776,17 +1701,12 @@ fn bind_immediate_slot(inputs: &mut [Projection], operand: u8) {
 // execution inputs. A missing transport for any view keeps the entire proof
 // absent; the later encoder still owns rejection and value evaluation.
 fn write_roles(
-    out: &mut Vec<u8>,
-    row: usize,
     roles: &[Projection],
     programs: &Programs<'_>,
-    arrays: &mut ProjectionArrays,
-) -> Result<(), String> {
-    set_word(out, row + ROLE_COUNT, 0);
-    set_word(out, row + ROLE_RESERVED, 0);
-    set_long(out, row + ROLE_INPUTS, 0);
-    if roles.is_empty() || roles.len() > ROLE_LIMIT {
-        return Ok(());
+    tables: &mut CandidateTables,
+) -> Result<(u16, u32), String> {
+    if roles.is_empty() || roles.len() > PROJECTION_LIMIT {
+        return Ok((0, 0));
     }
     let mut bytes = Vec::new();
     let arities = tuple_arities(roles.iter());
@@ -1799,13 +1719,10 @@ fn write_roles(
             continue;
         }
         if !write_bound_projection(&mut bytes, role, programs, &arities)? {
-            return Ok(());
+            return Ok((0, 0));
         }
     }
-    let offset = arrays.intern(out, bytes)?;
-    set_word(out, row + ROLE_COUNT, word(roles.len())?);
-    set_long(out, row + ROLE_INPUTS, offset);
-    Ok(())
+    Ok((word(roles.len())?, tables.projections(&bytes)?))
 }
 
 fn sequence_prefix_table(mut bytes: &[u8]) -> bool {
@@ -2270,16 +2187,14 @@ fn write_bound_projection(
 // Each descriptor carries only stage kind, program and bounded projection slice.
 // Projection-only match stages never invoke an emitting program.
 fn write_sequence(
-    out: &mut Vec<u8>,
     stages: &[SemanticStage],
     programs: &Programs<'_>,
-    arrays: &mut ProjectionArrays,
+    tables: &mut CandidateTables,
 ) -> Result<Option<u32>, String> {
     if stages.is_empty() || stages.len() > 8 {
         return Ok(None);
     }
-    let mut descriptors = vec![0; stages.len() * 12];
-    let mut inputs = Vec::with_capacity(stages.len());
+    let mut pending = Vec::with_capacity(stages.len());
     let arities = tuple_arities(
         stages
             .iter()
@@ -2287,8 +2202,8 @@ fn write_sequence(
             .flat_map(|stage| &stage.inputs),
     );
     let mut encoded = false;
-    for (index, stage) in stages.iter().enumerate() {
-        let descriptor = index * 12;
+    for stage in stages {
+        let mut descriptor = [0; 12];
         let program = stage
             .program
             .and_then(|id| programs.semantics.get(&id).copied())
@@ -2313,7 +2228,7 @@ fn write_sequence(
         // Keep those canonical rows as barriers until both executors support matching.
         if !supported
             || stage.inputs.is_empty()
-            || stage.inputs.len() > 16
+            || stage.inputs.len() > PROJECTION_LIMIT
             || (stage.program.is_none()
                 && stage
                     .inputs
@@ -2322,32 +2237,25 @@ fn write_sequence(
         {
             return Ok(None);
         }
-        descriptors[descriptor] = if stage.fixup {
+        descriptor[0] = if stage.fixup {
             2
         } else {
             u8::from(stage.program.is_some())
         };
-        set_word(&mut descriptors, descriptor + 2, program);
-        set_word(&mut descriptors, descriptor + 4, word(stage.inputs.len())?);
+        set_word(&mut descriptor, 2, program);
+        set_word(&mut descriptor, 4, word(stage.inputs.len())?);
         let mut bytes = Vec::new();
         for input in &stage.inputs {
             if !write_bound_projection(&mut bytes, input, programs, &arities)? {
                 return Ok(None);
             }
         }
-        inputs.push(bytes);
+        pending.push((descriptor, bytes));
     }
     if !encoded {
         return Ok(None);
     }
-    let start = out.len();
-    let offset = long(start)?;
-    out.extend_from_slice(&descriptors);
-    for (index, bytes) in inputs.into_iter().enumerate() {
-        let inputs_offset = arrays.intern(out, bytes)?;
-        set_long(out, start + index * 12 + 8, inputs_offset);
-    }
-    Ok(Some(offset))
+    tables.sequence(pending).map(Some)
 }
 
 fn encode_path(
@@ -3039,72 +2947,59 @@ mod dictionary_role_contract_tests {
         );
         let mut fixed = accumulator.clone();
         fixed.recipe = CandidateRecipe::None;
-        let mut wire = vec![0; ROW];
-        write_candidate(
-            &mut wire,
+        let wire = inspect::candidate(&fixed, &names, &programs);
+        let row = inspect::rows(&wire).unwrap()[0];
+        let detail = inspect::detail(&wire, row).unwrap();
+        assert_eq!(
+            wire[row + 5],
             0,
-            &fixed,
-            &names,
-            &programs,
-            &mut ProjectionArrays::default(),
-        )
-        .unwrap();
-        assert_eq!(wire[5], 0, "fixed opcode execution remains operand-free");
-        assert_eq!(&wire[10..16], &[0; 6]);
-        assert_eq!(
-            u16::from_be_bytes(wire[ROLE_COUNT..ROLE_COUNT + 2].try_into().unwrap()),
-            1
+            "fixed opcode execution remains operand-free"
         );
-        let offset =
-            u32::from_be_bytes(wire[ROLE_INPUTS..ROLE_INPUTS + 4].try_into().unwrap()) as usize;
+        assert_eq!(inspect::word(&wire, detail + 4).unwrap(), 0);
+        assert!(inspect::inputs(&wire, row).unwrap().is_empty());
+        let roles = inspect::roles(&wire, row).unwrap();
+        assert_eq!(roles.len(), 1);
+        let offset = roles[0];
         assert_eq!(wire[offset], 4, "role uses the existing named projection");
-        assert_eq!(
-            u16::from_be_bytes(wire[offset + 2..offset + 4].try_into().unwrap()),
-            expected_name
-        );
+        assert_eq!(inspect::word(&wire, offset + 2).unwrap(), expected_name);
         assert_eq!(&wire[offset + 8..offset + 10], &MISSING.to_be_bytes());
         let unsupported_plan = intern(&mut names, "opaque-future-encoding").unwrap();
         fixed.recipe = CandidateRecipe::Unsupported {
             plan: unsupported_plan,
         };
-        let mut unsupported = vec![0; ROW];
-        write_candidate(
-            &mut unsupported,
-            0,
-            &fixed,
-            &names,
-            &programs,
-            &mut ProjectionArrays::default(),
-        )
-        .unwrap();
-        assert_eq!(unsupported[5], 6);
-        assert_eq!(&unsupported[ROLE_COUNT..], &wire[ROLE_COUNT..]);
+        let unsupported = inspect::candidate(&fixed, &names, &programs);
+        let unsupported_row = inspect::rows(&unsupported).unwrap()[0];
+        assert_eq!(unsupported[unsupported_row + 5], 6);
+        let unsupported_roles = inspect::roles(&unsupported, unsupported_row).unwrap();
+        assert_eq!(unsupported_roles.len(), 1);
+        assert_eq!(
+            &unsupported[unsupported_roles[0]..unsupported_roles[0] + 12],
+            &wire[offset..offset + 12]
+        );
 
         let prepared = prepare_package(&core, &resolved).unwrap();
-        assert_eq!(&prepared[..4], b"BS54");
-        let rows = u32::from_be_bytes(prepared[16..20].try_into().unwrap()) as usize;
-        let count = u32::from_be_bytes(prepared[20..24].try_into().unwrap()) as usize;
-        let records = prepared[rows..rows + count * ROW].as_chunks::<ROW>().0;
+        assert_eq!(&prepared[..4], b"BS55");
+        let records = inspect::rows(&prepared).unwrap();
+        let count = records.len();
         assert!(
-            records.iter().any(|row| {
-                u16::from_be_bytes(row[..2].try_into().unwrap()) == accumulator.mnemonic
-                    && row[3] == 9
-                    && u16::from_be_bytes(row[ROLE_COUNT..ROLE_COUNT + 2].try_into().unwrap()) == 1
+            records.iter().any(|&row| {
+                inspect::word(&prepared, row).unwrap() == accumulator.mnemonic
+                    && prepared[row + 3] == 9
+                    && inspect::roles(&prepared, row).unwrap().len() == 1
             }),
             "generated accumulator row retains independent role metadata"
         );
         let mut accumulator_offsets = BTreeSet::new();
         let mut accumulator_rows = 0;
         for row in records {
-            if u16::from_be_bytes(row[ROLE_COUNT..ROLE_COUNT + 2].try_into().unwrap()) != 1 {
+            let roles = inspect::roles(&prepared, row).unwrap();
+            if roles.len() != 1 {
                 continue;
             }
-            let offset =
-                u32::from_be_bytes(row[ROLE_INPUTS..ROLE_INPUTS + 4].try_into().unwrap()) as usize;
+            let offset = roles[0];
             if prepared[offset] == 4
                 && prepared[offset + 1] == 0
-                && u16::from_be_bytes(prepared[offset + 2..offset + 4].try_into().unwrap())
-                    == expected_name
+                && inspect::word(&prepared, offset + 2).unwrap() == expected_name
             {
                 accumulator_rows += 1;
                 accumulator_offsets.insert(offset);
@@ -3493,6 +3388,7 @@ mod dictionary_role_contract_tests {
         assert_eq!(dictionary["shared"].roles.0, 3);
     }
 }
+
 fn intern(names: &mut Vec<String>, value: &str) -> Result<u16, String> {
     if let Some(index) = names
         .iter()
@@ -3595,28 +3491,24 @@ mod sequence_wire_tests {
                     inputs: vec![Projection::Expression(0)],
                 },
             };
-            let mut wire = vec![0; ROW];
-            let mut arrays = ProjectionArrays::default();
-            write_candidate(
-                &mut wire,
-                0,
+            let wire = inspect::candidate(
                 &candidate,
                 &["instruction".into(), "direct".into(), "direct".into()],
                 &programs,
-                &mut arrays,
-            )
-            .unwrap();
-            assert_eq!(wire[5], expected_recipe);
+            );
+            let row = inspect::rows(&wire).unwrap()[0];
+            assert_eq!(wire[row + 5], expected_recipe);
+            let mut tables = CandidateTables::default();
             let sequence = [SemanticStage {
                 program: Some(7),
                 fixup: false,
                 inputs: vec![Projection::Expression(0)],
             }];
-            let original = wire.clone();
-            let result = write_sequence(&mut wire, &sequence, &programs, &mut arrays).unwrap();
+            let original = tables.clone();
+            let result = write_sequence(&sequence, &programs, &mut tables).unwrap();
             assert_eq!(result.is_none(), expected_recipe == 6);
             if expected_recipe == 6 {
-                assert_eq!(wire, original, "rejected sequence published bytes");
+                assert_eq!(tables, original, "rejected sequence published bytes");
             }
         }
     }
@@ -3660,19 +3552,18 @@ mod sequence_wire_tests {
                 inputs: vec![Projection::TargetExpression(0)],
             },
         ];
-        let mut wire = vec![0; 32];
+        let mut tables = CandidateTables::default();
+        let wire = inspect::sequence(&stages, &programs, &mut tables)
+            .unwrap()
+            .unwrap();
+        let row = inspect::rows(&wire).unwrap()[0];
+        let sequence = inspect::inputs(&wire, row).unwrap();
+        assert_eq!(wire[sequence[1]], 2);
+        let target = inspect::stage_inputs(&wire, sequence[1]).unwrap()[0];
         assert_eq!(
-            write_sequence(
-                &mut wire,
-                &stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
-            Some(32)
+            &wire[target..target + 12],
+            &[15, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0]
         );
-        assert_eq!(wire[44], 2);
-        assert_eq!(&wire[68..80], &[15, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0]);
         let member_stages = [
             stages[0].clone(),
             SemanticStage {
@@ -3684,54 +3575,32 @@ mod sequence_wire_tests {
                 }],
             },
         ];
+        let wire = inspect::sequence(&member_stages, &programs, &mut tables)
+            .unwrap()
+            .unwrap();
+        let row = inspect::rows(&wire).unwrap()[0];
+        let sequence = inspect::inputs(&wire, row).unwrap();
+        let member = inspect::stage_inputs(&wire, sequence[1]).unwrap()[0];
         assert_eq!(
-            write_sequence(
-                &mut wire,
-                &member_stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
-            Some(80)
+            &wire[member..member + 12],
+            &[16, 0, 0, 3, 0, 0, 0, 0, 255, 255, 0, 0]
         );
-        assert_eq!(&wire[116..128], &[16, 0, 0, 3, 0, 0, 0, 0, 255, 255, 0, 0]);
-        let original = wire.clone();
+        let original = tables.clone();
         programs.rows[1].kind = SemanticProgramKind::Encoding as u16;
-        assert_eq!(
-            write_sequence(
-                &mut wire,
-                &stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
-            None
-        );
-        assert_eq!(wire, original);
-        assert_eq!(
-            write_sequence(
-                &mut wire,
-                &member_stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
-            None
-        );
-        assert_eq!(wire, original);
+        for stages in [&stages, &member_stages] {
+            assert_eq!(
+                write_sequence(stages, &programs, &mut tables).unwrap(),
+                None
+            );
+            assert_eq!(tables, original);
+        }
         programs.rows[1].kind = SemanticProgramKind::Fixup as u16;
         programs.rows[1].bytes = &[];
         assert_eq!(
-            write_sequence(
-                &mut wire,
-                &member_stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
+            write_sequence(&member_stages, &programs, &mut tables).unwrap(),
             None
         );
-        assert_eq!(wire, original);
+        assert_eq!(tables, original);
     }
 
     #[test]
@@ -3756,19 +3625,17 @@ mod sequence_wire_tests {
                 inputs: vec![Projection::Constant(1)],
             },
         ];
-        let mut wire = Vec::new();
+        let wire = inspect::sequence(&stages, &programs, &mut CandidateTables::default())
+            .unwrap()
+            .unwrap();
+        let row = inspect::rows(&wire).unwrap()[0];
+        let sequence = inspect::inputs(&wire, row).unwrap();
+        assert_eq!(wire[sequence[0]], 0);
+        let member = inspect::stage_inputs(&wire, sequence[0]).unwrap()[0];
         assert_eq!(
-            write_sequence(
-                &mut wire,
-                &stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
-            Some(0)
+            &wire[member..member + 12],
+            &[19, 1, 0, 42, 0, 0, 0, 0, 255, 255, 0, 0]
         );
-        assert_eq!(wire[0], 0);
-        assert_eq!(&wire[24..36], &[19, 1, 0, 42, 0, 0, 0, 0, 255, 255, 0, 0]);
     }
 
     #[test]
@@ -3793,19 +3660,13 @@ mod sequence_wire_tests {
                 inputs: vec![Projection::Constant(1)],
             },
         ];
-        let mut wire = vec![0xa5; 16];
-        let original = wire.clone();
+        let mut tables = CandidateTables::default();
+        let original = tables.clone();
         assert_eq!(
-            write_sequence(
-                &mut wire,
-                &stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
+            write_sequence(&stages, &programs, &mut tables).unwrap(),
             None
         );
-        assert_eq!(wire, original);
+        assert_eq!(tables, original);
     }
 
     #[test]
@@ -4025,18 +3886,10 @@ mod sequence_wire_tests {
             structural_diagnostic: None,
             recipe: CandidateRecipe::Unsupported { plan: 3 },
         };
-        let mut wire = vec![0; ROW];
-        write_candidate(
-            &mut wire,
-            0,
-            &candidate,
-            &names,
-            &Programs::default(),
-            &mut ProjectionArrays::default(),
-        )
-        .unwrap();
-        assert_eq!(wire[5], 6);
-        assert_eq!(wire[19], 11);
+        let wire = inspect::candidate(&candidate, &names, &Programs::default());
+        let row = inspect::rows(&wire).unwrap()[0];
+        assert_eq!(wire[row + 5], 6);
+        assert_eq!(wire[inspect::detail(&wire, row).unwrap() + 9], 11);
         let mut downgraded = candidate;
         downgraded.recipe = CandidateRecipe::SemanticSequence {
             stages: vec![
@@ -4067,19 +3920,12 @@ mod sequence_wire_tests {
                 },
             ],
         };
-        let mut wire = vec![0; ROW];
-        write_candidate(
-            &mut wire,
-            0,
-            &downgraded,
-            &names,
-            &Programs::default(),
-            &mut ProjectionArrays::default(),
-        )
-        .unwrap();
-        assert_eq!(wire[5], 6);
-        assert_eq!(wire[19], 11);
-        assert_eq!(&wire[22..24], &[9, 0]);
+        let wire = inspect::candidate(&downgraded, &names, &Programs::default());
+        let row = inspect::rows(&wire).unwrap()[0];
+        let detail = inspect::detail(&wire, row).unwrap();
+        assert_eq!(wire[row + 5], 6);
+        assert_eq!(wire[detail + 9], 11);
+        assert_eq!(&wire[detail + 12..detail + 14], &[9, 0]);
     }
 
     #[test]
@@ -4490,42 +4336,36 @@ mod sequence_wire_tests {
                 ],
             },
         ];
-        let mut wire = vec![0; 80];
+        let mut tables = CandidateTables::default();
+        let wire = inspect::sequence(&stages, &programs, &mut tables)
+            .unwrap()
+            .unwrap();
+        let row = inspect::rows(&wire).unwrap()[0];
+        let sequence = inspect::inputs(&wire, row).unwrap();
+        assert_eq!(&wire[sequence[0]..sequence[0] + 4], &[0, 0, 255, 255]);
+        assert_eq!(&wire[sequence[1]..sequence[1] + 4], &[1, 0, 0, 0]);
+        let matched = inspect::stage_inputs(&wire, sequence[0]).unwrap();
+        let encoded = inspect::stage_inputs(&wire, sequence[1]).unwrap();
+        assert_eq!(matched.len(), 2);
+        assert_eq!(encoded.len(), 2);
+        assert_eq!(&wire[matched[0]..matched[0] + 4], &[14, 0, 0, 3]);
+        assert_eq!(&wire[matched[1]..matched[1] + 4], &[13, 0, 0, 4]);
         assert_eq!(
-            write_sequence(
-                &mut wire,
-                &stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
-            Some(80)
+            &wire[matched[1] + 4..matched[1] + 8],
+            &65538i32.to_be_bytes()
         );
-        assert_eq!(&wire[80..84], &[0, 0, 255, 255]);
-        assert_eq!(&wire[92..96], &[1, 0, 0, 0]);
-        assert_eq!(&wire[88..92], &104u32.to_be_bytes());
-        assert_eq!(&wire[100..104], &128u32.to_be_bytes());
-        assert_eq!(&wire[104..108], &[14, 0, 0, 3]);
-        assert_eq!(&wire[116..120], &[13, 0, 0, 4]);
-        assert_eq!(&wire[120..124], &65538i32.to_be_bytes());
-        assert_eq!(&wire[126..128], &[3, 2]);
-        assert_eq!(wire[128], 11);
-        assert_eq!(&wire[138..140], &[3, 1]);
-        assert_eq!(wire[140], 12);
-        assert_eq!(&wire[150..152], &[3, 0]);
-        let original = wire.clone();
+        assert_eq!(&wire[matched[1] + 10..matched[1] + 12], &[3, 2]);
+        assert_eq!(wire[encoded[0]], 11);
+        assert_eq!(&wire[encoded[0] + 10..encoded[0] + 12], &[3, 1]);
+        assert_eq!(wire[encoded[1]], 12);
+        assert_eq!(&wire[encoded[1] + 10..encoded[1] + 12], &[3, 0]);
+        let original = tables.clone();
         programs.rows[0].kind = SemanticProgramKind::Fixup as u16;
         assert_eq!(
-            write_sequence(
-                &mut wire,
-                &stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
+            write_sequence(&stages, &programs, &mut tables).unwrap(),
             None
         );
-        assert_eq!(wire, original, "non-encoding stages must not serialize");
+        assert_eq!(tables, original, "non-encoding stages must not serialize");
         programs.rows[0].kind = SemanticProgramKind::Encoding as u16;
         for unsupported in [
             vec![stages[0].clone()],
@@ -4537,31 +4377,18 @@ mod sequence_wire_tests {
             }],
         ] {
             assert_eq!(
-                write_sequence(
-                    &mut wire,
-                    &unsupported,
-                    &programs,
-                    &mut ProjectionArrays::default()
-                )
-                .unwrap(),
+                write_sequence(&unsupported, &programs, &mut tables).unwrap(),
                 None
             );
-            assert_eq!(wire, original, "unsupported sequence must roll back");
+            assert_eq!(tables, original, "unsupported sequence must roll back");
         }
         programs.semantics.clear();
-        let original = wire.clone();
         assert_eq!(
-            write_sequence(
-                &mut wire,
-                &stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
+            write_sequence(&stages, &programs, &mut tables).unwrap(),
             None
         );
         assert_eq!(
-            wire, original,
+            tables, original,
             "unsupported stage must leave no partial wire body"
         );
     }
@@ -4603,42 +4430,39 @@ mod sequence_wire_tests {
                 }],
             },
         ];
-        let mut wire = vec![0; 80];
+        let mut tables = CandidateTables::default();
+        let mut wire = inspect::sequence(&stages, &programs, &mut tables)
+            .unwrap()
+            .unwrap();
+        let row = inspect::rows(&wire).unwrap()[0];
+        let sequence = inspect::inputs(&wire, row).unwrap();
+        assert_eq!(inspect::word(&wire, sequence[0] + 4).unwrap(), 3);
+        let matched = inspect::stage_inputs(&wire, sequence[0]).unwrap();
+        let encoded = inspect::stage_inputs(&wire, sequence[1]).unwrap();
+        for projection in [matched[0], encoded[0]] {
+            assert_eq!(&wire[projection..projection + 4], &[13, 0, 0, 4]);
+            assert_eq!(&wire[projection + 4..projection + 8], &[0, 1, 0, 2]);
+            assert_eq!(&wire[projection + 10..projection + 12], &[2, 1]);
+        }
         assert_eq!(
-            write_sequence(
-                &mut wire,
-                &stages,
-                &programs,
-                &mut ProjectionArrays::default()
-            )
-            .unwrap(),
-            Some(80)
+            &wire[matched[1]..matched[1] + 12],
+            &[23, 0, 0, 1, 0, 0, 0, 0, 255, 255, 2, 1]
         );
-        assert_eq!(&wire[84..86], &3u16.to_be_bytes());
-        assert_eq!(&wire[104..108], &[13, 0, 0, 4]);
-        assert_eq!(&wire[108..112], &[0, 1, 0, 2]);
-        assert_eq!(&wire[114..116], &[2, 1]);
-        assert_eq!(&wire[116..128], &[23, 0, 0, 1, 0, 0, 0, 0, 255, 255, 2, 1]);
-        assert_eq!(&wire[128..132], &[14, 0, 0, 2]);
-        assert_eq!(&wire[140..144], &[13, 0, 0, 4]);
-        assert_eq!(&wire[144..148], &[0, 1, 0, 2]);
-        assert_eq!(&wire[150..152], &[2, 1]);
+        assert_eq!(&wire[matched[2]..matched[2] + 4], &[14, 0, 0, 2]);
         assert!(filtered_tuple_arities_covered(&stages[0].inputs));
+        let original_tables = tables.clone();
         let original = wire.clone();
         for item in [2, 3, 255] {
             let mut invalid = stages.clone();
             invalid[0].inputs[1] = Projection::TupleIdentityScale { operand: 0, item };
             assert_eq!(
-                write_sequence(
-                    &mut wire,
-                    &invalid,
-                    &programs,
-                    &mut ProjectionArrays::default()
-                )
-                .unwrap(),
+                write_sequence(&invalid, &programs, &mut tables).unwrap(),
                 None
             );
-            assert_eq!(wire, original, "invalid identity item must roll back");
+            assert_eq!(
+                tables, original_tables,
+                "invalid identity item must roll back"
+            );
         }
         let conflicting = tuple_arities(
             [

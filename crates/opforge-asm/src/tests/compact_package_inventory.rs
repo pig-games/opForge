@@ -1,5 +1,6 @@
-//! Host-only BS54 inventory; generation and explicit rejection rows are not native proof.
-use super::{prepare_package, DIAGNOSTIC_POOL, DS_DIRECTIVE, HEADER, ROW, ROW_DIAGNOSTIC};
+//! Host-only BS55 inventory; generation and explicit rejection rows are not native proof.
+use super::{prepare_package, DIAGNOSTIC_POOL, DS_DIRECTIVE, HEADER, ROW};
+use crate::native_runtime_package::inspect;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -36,10 +37,10 @@ fn region(bytes: &[u8], offset: usize, count: usize, width: usize) -> Result<&[u
 
 fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, String> {
     if bytes.len() < HEADER
-        || bytes.get(..4) != Some(b"BS54")
+        || bytes.get(..4) != Some(b"BS55")
         || number(bytes, 4, 4)? != bytes.len()
     {
-        return Err("invalid BS54 header".into());
+        return Err("invalid BS55 header".into());
     }
     if number(bytes, DS_DIRECTIVE, 2)? >= number(bytes, 62, 2)? {
         return Err("invalid DS directive ID".into());
@@ -244,7 +245,7 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
     {
         return Err("invalid runtime target identity".into());
     }
-    let rows = region(bytes, number(bytes, 16, 4)?, number(bytes, 20, 4)?, ROW)?;
+    let rows = inspect::rows(bytes)?;
     let programs = region(
         bytes,
         number(bytes, 32, 4)?,
@@ -325,31 +326,32 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
                     .transpose()?, "plan": name(*plan as usize)?}));
         }
     }
-    for (index, row) in rows.as_chunks::<ROW>().0.iter().enumerate() {
-        let diagnostic = number(row, ROW_DIAGNOSTIC, 2)?;
+    for (index, &offset) in rows.iter().enumerate() {
+        let row = region(bytes, offset, ROW, 1)?;
+        let detail = region(bytes, inspect::detail(bytes, offset)?, super::DETAIL, 1)?;
+        let diagnostic = number(detail, 24, 2)?;
         check_diagnostic(diagnostic)?;
         if row[5] == 10 && (row[3] != 254 || diagnostic == 0) {
             return Err("invalid structural diagnostic row".into());
         }
-        let roles = number(row, super::ROLE_COUNT, 2)?;
-        let offset = number(row, super::ROLE_INPUTS, 4)?;
-        if roles > super::ROLE_LIMIT
-            || number(row, super::ROLE_RESERVED, 2)? != 0
-            || (roles == 0 && offset != 0)
-            || (roles != 0 && (offset < HEADER || offset % 2 != 0))
-            || offset
-                .checked_add(roles * 12)
-                .is_none_or(|end| end > number(bytes, 72, 4).unwrap_or(0))
-        {
+        let roles = number(detail, 26, 2)?;
+        if roles > super::PROJECTION_LIMIT || number(detail, 28, 2)? != 0 {
             return Err("invalid operand role table".into());
         }
-        region(bytes, offset, roles, 12)?;
+        inspect::roles(bytes, offset)?;
+        let inputs = inspect::inputs(bytes, offset)?;
+        if row[5] == 9 {
+            for stage in inputs {
+                inspect::stage_inputs(bytes, stage)?;
+            }
+        }
+        inspect::exclusions(bytes, offset)?;
         *recipes.entry(row[5]).or_default() += 1;
         if row[5] != 6 {
             continue;
         }
         let mnemonic = number(row, 0, 2)?;
-        let mode = number(row, 20, 2)?;
+        let mode = number(detail, 10, 2)?;
         let qualifier = if row[2] == 0 {
             None
         } else {
@@ -390,8 +392,8 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
                     == usize::from(row[2])
                 && (row[3] == 255 || name(candidate.shape as usize)? == shape)
                 && candidate.owner_rank == row[4]
-                && candidate.priority as usize == number(row, 6, 2)?
-                && candidate.width_rank == row[16]
+                && candidate.priority as usize == number(detail, 0, 2)?
+                && candidate.width_rank == detail[6]
             {
                 if let CandidateRecipe::Unsupported { plan } = &candidate.recipe {
                     let plan = name(*plan as usize)?;
@@ -408,7 +410,7 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         rejection_barriers += usize::from(declared_rejection);
         unsupported.push(json!({"row": index, "mnemonic": name(mnemonic)?, "qualifier": qualifier,
             "mode": name(mode)?, "wire_shape": row[3], "shape": shape, "owner_rank": row[4],
-            "priority": number(row,6,2)?, "width_rank": row[16],
+            "priority": number(detail,0,2)?, "width_rank": detail[6],
             "classification": if declared_rejection { "declared_rejection_barrier" } else { "other_or_unclassified_barrier" },
             "intermediate_plans": reasons}));
     }
@@ -420,7 +422,8 @@ fn inventory(bytes: &[u8], package: &BinarySourcePackage) -> Result<Value, Strin
         "table_mode_counts": table_modes,
         "semantic_program_count": package.semantic_programs.len(),
         "value_program_count": package.value_programs.len(),
-        "candidate_count": rows.len()/ROW, "intermediate_candidate_count": package.candidates.len(),
+        "candidate_count": rows.len(), "intermediate_candidate_count": package.candidates.len(),
+        "candidate_storage": inspect::candidate_storage(bytes)?,
         "instruction_coverage": if rows.is_empty() { "no_compact_instruction_candidates" } else { "requires_native_qualification" },
         "final_recipe_counts": recipes, "final_unsupported_count": unsupported.len(),
         "declared_rejection_barrier_count": rejection_barriers,
@@ -575,7 +578,11 @@ fn all_preparable_packages_have_ordered_candidate_lookup_keys() {
             .iter()
             .map(|row| (row[4], u16::from_be_bytes([row[0], row[1]]), row[2]));
         assert!(keys.is_sorted(), "{label}: candidate rows are out of order");
-        println!("{label}: {count} ordered rows");
+        let storage = inspect::candidate_storage(&bytes).unwrap();
+        println!(
+            "{label}: {count} ordered rows, {} candidate bytes",
+            storage["total_bytes"]
+        );
     }
 }
 
@@ -676,7 +683,7 @@ fn compact_package_inventory_export() {
             targets.push(target);
         }
     }
-    let report = json!({"format": "BS54", "scope": "host generation only; no native execution or parity claim",
+    let report = json!({"format": "BS55", "scope": "host generation only; no native execution or parity claim",
         "unsupported_reason_note": "Final recipe 6 rows are rejection barriers. Nonempty matches consisting entirely of Unsupported semv.reject.v1 declarations identify package rejections. Other or unclassified barriers do not prove gaps in legal instruction support. Empty plans can mean later wire lowering rejected the form. Zero candidates means no compact instruction coverage, not complete support.",
         "summary": {"targets": targets.len(), "generated": successful, "failed": targets.len()-successful,
             "canonical_cpus": registry.cpu_ids().len(), "pipelines_without_instruction_candidates": empty_pipelines,

@@ -349,10 +349,10 @@ Host names may contain spaces/parentheses; a unique IPv4 address is required.
 access. Defaults are volume `Development` and a one-hour assembly timeout.
 Each invocation creates its own remote directory and local result tree; completed
 results record `remote_host`.
-The current script validates BS40 package headers, mapped source preamble and
+The current script validates BS55 package headers, mapped source preamble and
 exact source/package/image bytes before transfer, then round-trips all inputs
 before execution. Filename components must fit the 30-byte classic limit. A
-fresh matching BS40 bundle is required for the current helper.
+fresh matching BS55 bundle is required for the current helper.
 Guest `Date` brackets assembly at one-second resolution, excluding transfer;
 host command time includes connection and Shell setup. Success requires fresh
 case-bound markers, explicit guest exit zero and exact full-Hunk output. A timeout
@@ -436,16 +436,15 @@ adjacent-colon decisions. The native adapter presents two logical tokens and
 maps the returned cursor to a physical token index, including composed-name
 recipes; the writer uses that index to distinguish package heads from values.
 
-BS40 is the current compact package format; the producer writes `BS40` and the
-native package owner checks the matching magic. Only the latest contract is
-supported; regenerate packages after changing the format. Its 246-byte header
-removes the packed-macro and spelling-only programs. Reserved regions occupy bytes
-96–97, 160–163 and 172–175. TextPlan/TextPlanBytes are at 212/216, and the named DS directive
-ID is at 220. Shared statement compilation, matching and head-selection pairs
-are at 222/226, 230/234 and 238/242. Their bounded programs lie after RuntimeBytes;
-package validation uses the owning shared PRVM validators and checks head
-identities against the name table. These fields do not select CPU semantics or
-introduce native VM revision dispatch.
+The current [BS55 capsule](../architecture/native-package-candidates.md)
+has a 310-byte big-endian header. The native package owner checks the
+matching magic and validates the immutable tables before lending them to
+consumers. Regenerate all packages and the native executable together.
+TextPlan/TextPlanBytes are at 212/216, the named DS directive ID at 220
+and statement compilation, matching and head-selection pairs at 222/226,
+230/234 and 238/242. The preparation programs lie after RuntimeBytes.
+Admission invokes the owning PRVM validators and checks head identities
+against the name table. Native VMs have no revision fields or dispatch.
 
 Generated macro calls now use one TKVM pass over a transient grammar head and
 expanded arguments. The ordinary call-descriptor program selects boundaries;
@@ -467,23 +466,22 @@ Bin/Hex/S-record controls, plus the existing Hunk BSS regression, match live Rus
 This is focused qualification; complete opcore and current-source self-host remain
 pending. [Measurements](../performance/vm-efficiency.md#shared-byte-reservations-bs37)
 record this slice's separate cost.
-Candidate rows are 44 bytes: offsets
-0–31 retain their previous fields, byte 32 carries the third-operand form nibble,
-byte 33 the third tuple class (class + 1), and word 34 is reserved zero.
-Word 36 holds independent operand-role count, word 38 is reserved zero, and long
-40 is the package-relative offset of a flat 12-byte projection array. An absent
-array has count and offset zero; identical complete arrays share offsets. Roles
-come from canonical selectors before encoding transport drops inputs. Fixed
-opcodes and unsupported encoders can therefore retain structural binding roles.
-Unknown predicates retain no partial role proof. Shapes
-11/12/13 carry direct and immediate three-operand forms; 14 represents
-register/immediate, 15 register/register/direct and 16 register/register/register.
-These are structural distinctions; package projections own classes and semantics.
-Projection kind 27 selects a
-wrapped register child from call argument 0/1 on operand 0–2, using the same
-class/value-program/argument fields as kind 24; no callee or opcode spelling is
-interpreted by native transport. Raw colon normalization remains unsupported.
-Target flags at 130 request structural
+
+A 16-byte candidate slot holds the lookup key, owner, recipe, detail ID and
+two link offsets. A 30-byte detail holds priority, program, predicates,
+diagnostic reference and input and role counts. The links use word IDs in
+separate stage and projection streams. An absent span has count and offset
+zero. Roles come from canonical selectors before encoding transport drops
+inputs. Fixed opcodes and unsupported encoders can therefore retain
+structural binding roles.
+Unknown predicates retain no partial role proof. Shapes 11/12/13 carry
+direct and immediate three-operand forms. Shape 14 represents register/immediate,
+15 register/register/direct and 16 register/register/register. Package
+projections own classes and semantics. Projection kind 27 selects a wrapped
+register child from call argument 0/1 on operand 0–2, using the same
+class/value-program/argument fields as kind 24. Native transport does not
+interpret callee or opcode spellings. Raw colon normalization remains unsupported.
+Target flags at 114 request structural
 wrapper preservation (bit 0) and nested preparation (bit 1) from canonical projections.
 Tuple register/value/qualified projections use kinds 11/12/13. Descriptor
 bytes 10/11 hold arity and item index: arity 2/3 is exact, while 0 allows only
@@ -500,8 +498,8 @@ and encoding; native code only validates the structural wrapper.
 Kind 26 traverses package-owned numeric expression paths. Its Class word is
 path byte length (4–32, a multiple of four), Literal is a package-base-relative
 path offset and Reserved is zero. The standard value-program field remains
-available. Deduplicated path programs occupy the arena between the 262-byte
-header and candidate rows; projection descriptor arrays stay contiguous.
+available. Deduplicated paths and masks occupy the aligned arena between the header
+and candidate rows. The projection dictionary remains contiguous.
 Each step is `opcode:u8, argument:u8, parameter:u16` in big-endian order:
 indirect/bracket unwrap (1/2), tuple child 0–2 (3), register/class (4), qualified
 register/class (5), scale (6), or member value/field ID (7). Container parameters
@@ -535,28 +533,19 @@ are executable; other path
 operations, terminals and call-child forms remain explicit unsupported boundaries. Typed
 scalar/wrapped-value and
 numeric tuple-name projections retain addressing predicates without source text
-or CPU-specific native parsing. Its header is 228 bytes, with
-big-endian block-relative fields. The canonical target identity remains at
-offset 124 (length at 128); the preparation-only file plan offset and length are
-at 132 and 136. Built-in `.emit` identity/CPU word width are at 140/142; its
-shared data-plan offset/length at 144/148 remains in the runtime prefix. The
-preparation-only inline metadata program is at 152/156. Contextual member-binding
-offset/count at 160/164 select eight-byte rows derived from canonical selector
-projections. Head-policy offset/length are at 168/172, PRVM version at 176 and
-a zero reserved word at 178. Declaration-plan offset/length are at 180/184, its
-PRVM version at 188 and a zero reserved word at 190. Numeric state-plan
-offset/length are at 192/196. Expression-program offset/length are at 200/204,
-with no EXVM version field. The core `.len` name ID is at 208 and the word at
-210 is reserved zero. The shared numeric PRVM loop plan uses offset 212 and length
-216 for counted/iterable `.for` and conditional `.while` envelopes. The shared
-BranchPlan uses offset 220 and length 224 for `.if`/`.elseif`/`.else`/`.endif`.
-Dictionary
-role bit 3 marks core builtins, excluded from
-ordinary lexical-name lookup. Dot-call binding resolves builtin names before
-EXVM execution; generic call trees still carry opaque numeric IDs. The word at
-offset 30 of each 44-byte candidate row is a
-one-based state guard, zero when unguarded. Dictionary role bit 2 is reserved
-for state-argument spellings and excluded from ordinary name lookup. These
+or CPU-specific native parsing.
+
+See [Header](../../native/motorola68000/amigaos/packages/format.asm)
+for field positions. The target key and flags, shared data plan,
+eight-byte member bindings, state, expression, loop and branch plans live
+in the retained runtime region. The file and inline metadata plans are
+preparation-only. The header stores both the `.emit` and `.fill` directive
+identities and the CPU word width. They must match the packed data program.
+Dictionary role bit 3 marks core builtins, excluded from ordinary lexical-name
+lookup. Dot-call binding resolves builtin names before EXVM execution.
+Generic call trees still carry opaque numeric IDs. The word at detail offset
+20 is a one-based state guard, zero when unguarded. Dictionary role bit 2
+is reserved for state-argument spellings and excluded from ordinary name lookup. These
 policies and the state plan stay inside the retained RuntimeBytes prefix.
 The state plan's 24-byte header gives the default, directive, guard and
 instruction-action tables. Each 12-byte action row binds a resolved head,

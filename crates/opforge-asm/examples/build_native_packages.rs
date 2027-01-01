@@ -82,6 +82,9 @@ fn run(args: Args) -> Result<(), String> {
             &build.output_dir,
         )?;
         let uses_library = select_engine(&mut config.defines, args.standalone)?;
+        if defined(&config.defines, "OPFORGE_NATIVE_68080") {
+            verify_apollo_moves(&native, &build_dir)?;
+        }
         assemble(&cli, &config, &executable)?;
         if uses_library {
             let library = build.output_dir.join(RUNTIME_LIBRARY);
@@ -124,23 +127,61 @@ fn run(args: Args) -> Result<(), String> {
     Ok(())
 }
 
-fn select_engine(defines: &mut Vec<String>, standalone: bool) -> Result<bool, String> {
-    let has_define = |name| {
-        defines.iter().any(|define| {
-            let symbol = define
-                .split_once('=')
-                .map_or(define.as_str(), |(key, _)| key);
-            symbol.trim().eq_ignore_ascii_case(name)
-        })
+fn defined(defines: &[String], name: &str) -> bool {
+    defines.iter().any(|define| {
+        let symbol = define
+            .split_once('=')
+            .map_or(define.as_str(), |(key, _)| key);
+        symbol.trim().eq_ignore_ascii_case(name)
+    })
+}
+
+// Private module compilation requires the original package throughout each
+// object. Assemble the Apollo source with opForge and check the flat groups
+// shared with a native bootstrap. Never rewrite a developer's source tree.
+fn verify_apollo_moves(native: &Path, work: &Path) -> Result<(), String> {
+    let source = native.with_file_name("host").join("moves.asm");
+    let (cli, config) = assembly_config(&source, &[], &[], work)?;
+    let path = work.join("moves.bin");
+    assemble(&cli, &config, &path)?;
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+
+    let ([a, b, c, d], []) = bytes.as_chunks::<4>() else {
+        return Err("moves.asm must produce two eight-byte copy groups".into());
     };
-    let explicit_runtime = has_define(RUNTIME_ENGINE);
+    let mut text = String::from(
+        "; Generated from moves.asm using opForge. The private compiler stays on 68020.\n",
+    );
+    for (name, first, second) in [("replay080", a, b), ("append080", c, d)] {
+        text.push_str(&format!(
+            "{name}\t.segment\n\t.long ${:08x}, ${:08x}\n\t.endsegment\n",
+            u32::from_be_bytes(*first),
+            u32::from_be_bytes(*second)
+        ));
+    }
+    let include = native.join("platform/copy_span_68080.i");
+    if !std::fs::read_to_string(&include).is_ok_and(|stored| stored == text) {
+        let fresh = work.join("copy_span_68080.i");
+        std::fs::write(&fresh, text).map_err(|e| e.to_string())?;
+        return Err(format!(
+            "{} is stale or unavailable. Review {}",
+            include.display(),
+            fresh.display()
+        ));
+    }
+    Ok(())
+}
+
+fn select_engine(defines: &mut Vec<String>, standalone: bool) -> Result<bool, String> {
+    let explicit_runtime = defined(defines, RUNTIME_ENGINE);
     if explicit_runtime && standalone {
         return Err(format!("--standalone conflicts with -D {RUNTIME_ENGINE}"));
     }
     if explicit_runtime {
         return Ok(true);
     }
-    if standalone || has_define(STATIC_ENGINE) || has_define(HUNK_SERVICES) {
+    if standalone || defined(defines, STATIC_ENGINE) || defined(defines, HUNK_SERVICES) {
         return Ok(false);
     }
     defines.push(RUNTIME_ENGINE.into());
@@ -190,4 +231,35 @@ fn assemble(cli: &Cli, config: &CliConfig, output: &Path) -> Result<(), String> 
         return Err(format!("assembly did not create {}", output.display()));
     }
     Ok(())
+}
+
+#[test]
+fn apollo_rejects_stale_bootstrap_groups_without_overwriting_them() {
+    use std::fs;
+    let profile = "OPFORGE_NATIVE_68080";
+    assert!(!defined(&[], profile));
+    assert!(defined(&[format!("{profile}=0")], profile));
+
+    let tmp = std::env::temp_dir().join(format!("opforge-page-moves-{}", std::process::id()));
+    fs::create_dir(&tmp).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/motorola68000");
+    let native = tmp.join("amigaos");
+    let relative = "platform/copy_span_68080.i";
+    fs::create_dir_all(native.join("platform")).unwrap();
+    fs::create_dir(tmp.join("host")).unwrap();
+    fs::copy(source.join("host/moves.asm"), tmp.join("host/moves.asm")).unwrap();
+
+    let cached = native.join(relative);
+    fs::write(&cached, "stale").unwrap();
+    let error = verify_apollo_moves(&native, &tmp).unwrap_err();
+    assert!(error.contains("is stale"), "{error}");
+    assert_eq!(fs::read_to_string(&cached).unwrap(), "stale");
+    let fresh = fs::read(tmp.join("copy_span_68080.i")).unwrap();
+    assert_eq!(
+        fresh,
+        fs::read(source.join("amigaos").join(relative)).unwrap()
+    );
+    fs::write(cached, fresh).unwrap();
+    verify_apollo_moves(&native, &tmp).unwrap();
+    fs::remove_dir_all(tmp).unwrap();
 }

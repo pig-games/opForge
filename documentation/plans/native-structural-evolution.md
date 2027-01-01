@@ -125,8 +125,9 @@ empty token map. Fragment recipes and declaration context remain supported.
 
 The packed inventory executor, spelling-only lexer and ordinal plan merger are
 gone, together with their Rust VMs/program generators and package fields. The
-current BS41 retains the resulting 246-byte container header, down from 262;
-surviving PRVM service identities retain their values and their one v1 contract.
+BS41 header used 246 bytes at that checkpoint. The
+[current layout](../architecture/native-package-candidates.md) adds a candidate
+directory. Surviving PRVM services retain their identities and v1 contract.
 No older-container compatibility reader is retained.
 Existing frontend fragment staging remains; workspace shrinks **7,468 B per
 session**, rather than crediting all old spelling scratch as removable.
@@ -463,10 +464,10 @@ reservations now share one section geometry; expression compilation removes its
 temporary tree, expression execution shares one loop and statement invocation
 removes caller-wide tables. Generated macro calls share one parse and now accept
 the same nested parenthesized argument envelope as Rust. Runtime packages share
-identical projection arrays. Every VM uses its own current v1 contract; semantic
-kind remains distinct from revision. OPCP revision 2 and native BS41 require
-regenerating packages together. Native VM revision arguments, fields and checks
-are gone. Hunk field accounting rejects symbolic values that lack relocation or
+identical projections and ordered ID arrays. Each VM keeps its own v1
+contract and distinct semantic kind. Regenerate native BS55 packages with
+their consumers. The portable OPCP container remains at revision 2.
+Native VM revision arguments, fields and checks are gone. Hunk field accounting rejects symbolic values that lack relocation or
 position-independence coverage, even beside a valid relative field. Native DOS
 metadata buffers are aligned independently of caller stack layout. Intended
 source syntax is unchanged. Tagged release notes remain untouched; no upcoming

@@ -105,18 +105,21 @@ Rebuild the loader and package tree together to install the new target.
 
 Host package generation shares the Rust hierarchy/runtime model.
 [`native_runtime_package.rs`](../crates/opforge-asm/src/native_runtime_package.rs)
-lowers a selected target into the BS54 capsule consumed by the native assembler.
+lowers a selected target into the BS55 capsule consumed by the native assembler.
 [`native_package_build.rs`](../crates/opforge-asm/src/native_package_build.rs)
-emits a BFA2 file for each CPU with its dialect index and compact BS54
+emits a BFA2 file for each CPU with its dialect index and compact BS55
 capsules. A BCM1 `common.opn` contains the dictionary entries used by every
 CPU in the family. The loader reads only reached targets and validates each
 capsule against the common dictionary. Reached CPUs share that dictionary
 during preparation. Layout retains only each reached target's execution
 prefix. Package generation runs on the Rust host.
-When upgrading a deployment with `.bin` CPU support packages, run the builder
-above into a fresh output directory. Deploy the rebuilt `opforge`, its runtime
-library, and the generated `cpu-support/` tree together whenever the native
-package contract changes.
+BS55 shares [candidate details and operand records](../documentation/architecture/native-package-candidates.md)
+inside each target. This affects every CPU family, including builds that embed
+targets. Run the builder above into a fresh directory. Deploy the rebuilt
+`opforge`, `libs/opforge.library` and the generated `cpu-support/` tree together.
+Replace explicit runtime capsules too. Earlier capsules fail validation.
+The standalone build needs no runtime library.
+
 Sequential `.cpu` directives use packages generated in the same catalog build.
 The native assembler resolves each reached target from that catalog and keeps
 the selected CPU active for following source, including after an include or macro

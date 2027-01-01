@@ -177,6 +177,51 @@ fn apollo() -> Vec<Case> {
                   f2 18 70 80 f2 3c 44 28 3d cc cc cd 20 70 04 00 4c 7c 30 03 00 00 47 18",
             ),
         ),
+        // Multiple candidates try the same scalar syntax. A different span
+        // or a new line must still get its own proof, even at the same offset.
+        explicit(
+            "scalar-two-lines",
+            " move.l #1+2,d0\n move.l #3-2,d1",
+            Some("20 3c 00 00 00 03 22 3c 00 00 00 01"),
+        ),
+        explicit(
+            "scalar-two-displacements",
+            " move.l (10,a0),(12,a1)",
+            Some("23 68 00 0a 00 0c"),
+        ),
+        explicit(
+            "scalar-incomplete-next-line",
+            " move.l #1+2,d0\n move.l #1+,d1",
+            None,
+        ),
+        explicit(
+            "scalar-missing-destination-term",
+            " move.l 4(a0),8(a1)\n move.l 4(a0),8+(a1)",
+            None,
+        ),
+        // Both displacement spellings carry the base in the second item.
+        // Test an unsupported earlier row, plus forms where its required
+        // class really does match or the operand is incomplete.
+        case(
+            "tuple-paired",
+            "68020",
+            " move.l (10,a0),(12,a1)\n move.l 10(a0),12(a1)",
+            Some("23 68 00 0a 00 0c 23 68 00 0a 00 0c"),
+        ),
+        case(
+            "tuple-indexed",
+            "68080",
+            " move.l (10,a0,d0.w),(12,a1)\n move.w (2,a2),(4,a2)",
+            Some("23 70 00 0a 00 0c 35 6a 00 02 00 04"),
+        ),
+        case("tuple-pc-020", "68020", " move.l (10,pc),(12,a1)", None),
+        case("tuple-bad-class", "68080", " move.l (10,d0),(12,a1)", None),
+        case(
+            "tuple-missing-index",
+            "68080",
+            " move.l (10,a0,),(12,a1)",
+            None,
+        ),
         // Mixed profile: the long divide before the CPU switch uses the current
         // 68080 reserved-zero tail; the 68881 operations retain classic words.
         case(

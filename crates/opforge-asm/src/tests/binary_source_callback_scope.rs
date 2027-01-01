@@ -1,5 +1,6 @@
 //! Private forward callbacks using an aliased public frame from another module.
 use super::*;
+use crate::native_runtime_package::inspect;
 use vm::binary_source_package::BinarySourcePackage;
 
 const SOURCE: &str = r#".module opforge.assembler.driver
@@ -160,7 +161,7 @@ fn compact_branch_compound_target_rejection_fs_uae() {
     );
 }
 
-fn branch_wire() -> (Vec<u8>, usize) {
+fn branch_wire() -> (Vec<u8>, usize, usize) {
     let core = RuntimeModelCore::from_registry(&default_registry()).unwrap();
     let resolved = core.resolve_pipeline("m68020", None).unwrap();
     let numeric = BinarySourcePackage::prepare(&core, &resolved).unwrap();
@@ -180,25 +181,26 @@ fn branch_wire() -> (Vec<u8>, usize) {
             u16::from_be_bytes(wire[row..row + 2].try_into().unwrap()) == name
                 && wire[row + 2] == qualifier
                 && wire[row + 3] == 1
-                && u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap()) == 0
+                && inspect::detail_word(&wire, row, 0).unwrap() == 0
         })
         .unwrap();
     assert_eq!(wire[row + 5], 5);
-    let inputs = u32::from_be_bytes(wire[row + 12..row + 16].try_into().unwrap()) as usize;
-    (wire, inputs + 12)
+    let inputs = inspect::inputs(&wire, row).unwrap();
+    let (opcode, target) = (inputs[0], inputs[1]);
+    (wire, opcode, target)
 }
 
 #[test]
 fn compact_branch_package_binds_optional_address_identity() {
-    let (wire, target) = branch_wire();
-    assert_eq!(&wire[..4], b"BS54");
+    let (wire, opcode, target) = branch_wire();
+    assert_eq!(&wire[..4], b"BS55");
     assert_eq!(&wire[target..target + 2], &[0, 0]);
     assert_eq!(
         u16::from_be_bytes(wire[target + 10..target + 12].try_into().unwrap()),
         1
     );
     assert_eq!(
-        u16::from_be_bytes(wire[target - 2..target].try_into().unwrap()),
+        u16::from_be_bytes(wire[opcode + 10..opcode + 12].try_into().unwrap()),
         0,
         "opcode input must not request target identity"
     );
@@ -221,7 +223,7 @@ fn reject_wire(wire: &[u8], source: &str, origin: Option<&str>) {
 #[test]
 #[ignore = "requires configured FS-UAE; superseded package magic must reject"]
 fn compact_branch_superseded_contract_rejection_fs_uae() {
-    let (mut wire, _) = branch_wire();
+    let (mut wire, _, _) = branch_wire();
     wire[..4].copy_from_slice(b"BS15");
     reject_wire(&wire, &callback_isolation_source(), None);
 }
@@ -229,8 +231,8 @@ fn compact_branch_superseded_contract_rejection_fs_uae() {
 #[test]
 #[ignore = "requires configured FS-UAE; unknown scalar flags and non-target slots must reject"]
 fn compact_branch_scalar_flags_rejection_fs_uae() {
-    let (wire, target) = branch_wire();
-    for (field, flags) in [(target + 10, 2u16), (target - 2, 1u16)] {
+    let (wire, opcode, target) = branch_wire();
+    for (field, flags) in [(target + 10, 2u16), (opcode + 10, 1u16)] {
         let mut invalid = wire.clone();
         invalid[field..field + 2].copy_from_slice(&flags.to_be_bytes());
         reject_wire(&invalid, SOURCE, Some("[file 00000001, line 00000007]"));
@@ -263,11 +265,11 @@ fn compact_branch_nonbranch_identity_flag_rejection_fs_uae() {
             u16::from_be_bytes(wire[row..row + 2].try_into().unwrap()) == name
                 && wire[row + 2] == qualifier
                 && wire[row + 3] == 8
-                && u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap()) == 115
+                && inspect::detail_word(&wire, row, 0).unwrap() == 115
         })
         .unwrap();
-    let stage = u32::from_be_bytes(wire[row + 12..row + 16].try_into().unwrap()) as usize;
-    let input = u32::from_be_bytes(wire[stage + 8..stage + 12].try_into().unwrap()) as usize;
+    let stage = inspect::inputs(&wire, row).unwrap()[0];
+    let input = inspect::stage_inputs(&wire, stage).unwrap()[0];
     assert_eq!(wire[input], 0);
     wire[input + 10..input + 12].copy_from_slice(&1u16.to_be_bytes());
     let source = callback_isolation_source().replace("#Context", "#8");

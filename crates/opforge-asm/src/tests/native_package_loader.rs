@@ -6,6 +6,9 @@ use crate::native_package_build::{build_native_packages, EmbedSelection, NativeP
 use clap::Parser;
 use cli_core::{run_with_cli_with_context, run_with_validated_cli_with_context, validate_cli, Cli};
 
+#[path = "native_package_loader/catalog.rs"]
+mod catalog;
+
 fn assemble_cli(root: &Path, build: &NativePackageBuild) -> Vec<u8> {
     let mut args = vec![
         "opForge".to_string(),

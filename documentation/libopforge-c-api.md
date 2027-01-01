@@ -68,9 +68,9 @@ Input in column one is an instruction. Locations refer to line 1 of the
 supplied text, with one-based columns.
 
 All three fragment entry points accept the same fixed instructions. The
-built-in 68080 package checks the mnemonic, size and operand combination. The 68k
-family checks whether the operands and the instruction itself can be encoded
-without knowing the instruction address.
+built-in 68080 package checks the mnemonic. The 68k family checks that the
+instruction is independent of its address. The selected encoder checks the
+size and operand combination.
 
 | Fixed form | Examples |
 |---|---|
@@ -80,13 +80,36 @@ without knowing the instruction address.
 | Address indirect | `not.l (a0)`, `cmp.l (a0),d7` |
 | Postincrement and predecrement | `move.l (a1)+,-(sp)`, `vmove16 v2,(a1)+` |
 | Signed literal displacement from An or SP | `lea -12(sp),a3`, `move.l 4(a0),-8(a1)`, `movea.l 8(sp),a0` |
+| Memory through a pointer | `add.l ([8,sp]),d0`, `move.l d0,([4,sp],8)` |
+| Index applied before reading the pointer | `move.l ([sp,d0.l*4],8),d0` |
+| Index applied after reading the pointer | `move.l ([4,sp],d0.l*4),d0` |
 | Literal immediate for `moveq`, `addq` or `subq` | `moveq #-1,d0`, `addq.l #1,4(a3)` |
 
-A displacement must be between −32768 and 32767. `0(a0)` retains the
-displacement word. Use `(a0)` for the shorter mode. Ordinary Apollo GAS
+An ordinary `d16(An)` displacement must be between −32768 and 32767.
+`0(a0)` retains the displacement word. Use `(a0)` for the shorter mode. Apollo GAS
 uses `0.w(a0)` to force the same word. A fixed result has no fixup and
-contains exactly the package bytes. For example, `move.l 4(a0),-8(a1)`
+contains exactly the instruction bytes. For example, `move.l 4(a0),-8(a1)`
 returns `23 68 00 04 FF F8`.
+
+For a GCC `"m"` operand, `([4,sp],8)` first reads the pointer at `sp + 4`,
+then accesses memory at that pointer plus 8. `move.l d0,([4,sp],8)` returns
+`2F 80 01 62 00 04 00 08`. The fragment accepts `([bd,An],od)`, including
+`([An])`, with one optional index. The base is A0–A7 or SP. Omit
+either displacement with its comma. Zero or absent fields take no bytes.
+Other literal displacements independently use a signed word or long, up to
+the signed 32-bit limits. Use `.W` or `.L` on the index register (D0–D7,
+A0–A7 or SP). The optional multiplier is 1, 2, 4 or 8.
+
+- `([bd,An,Xn.L*scale],od)` indexes a table of pointers. For example,
+  `([sp,d0.l*4],8)` reads a pointer from a table on the stack and accesses
+  the longword at offset 8 from that pointer.
+- `([bd,An],Xn.L*scale,od)` indexes relative to the loaded pointer.
+  For example, `([4,sp],d0.l*4)` indexes an array of longwords.
+
+Memory indirection is limited to fixed scalar instructions. Both operands
+of a `move` can use it. The API rejects a symbol, the PC, an unsized index,
+two indexes on one address or a relocation in such an instruction.
+This spelling support is local to the instruction API.
 
 For single-result long multiplication, the current 68080 package leaves
 the low six extension bits clear. `muls.l d1,d2` returns `4C 01 28 00`
@@ -98,8 +121,8 @@ direct operand in a complete instruction. The fragment API rejects
 vector operands with symbolic fixups and retired 64-bit spellings such
 as `padd.b d0,d1,d2`, `psub.b d0,d1,d2` and `store d1,(a0)+`.
 
-The fixed path excludes generic immediates subject to shortening, indexed
-operands, absolute addresses, symbols, arithmetic expressions, the location
+The fixed path excludes generic immediates subject to shortening, other
+indexed operands, absolute addresses, symbols, arithmetic expressions, the location
 counter, PC-relative operands and branches. All three calls exclude label
 definitions, directives, macros, comments and multiple instructions.
 Any unexpected output fixup or unrepresented relocation vetoes emission.

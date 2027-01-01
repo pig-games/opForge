@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! GCC's fixed memory operands. Lower to the same full-extension operands
+//! used by the 68k family, without synthesizing instructions or fixups.
+
+use super::{
+    fixed_operand, register, register_name, requires_layout, signed_literal, Input, Rejection,
+};
+use crate::m68k::operand::{
+    AbsoluteSize, FullExtensionBase, FullExtensionIndex, MemoryIndirectionKind, Operand,
+};
+use crate::m68k::M68KFamilyHandler;
+use opcore::expression::{expr_span, expression_contains};
+use opcore::macro_processor::macro_arguments;
+use opcore::parser::{BinaryOp, Expr};
+use opcore::tokenizer::Span;
+use registry::family::{AssemblerContext, EncodeOutcome, FamilyHandler};
+
+/// The generic wrapper parser treats a lone parenthesized item as an
+/// expression. Expose the bracket wrapper only for a complete ([..])
+/// operand, preserving all columns. Never remove nested parentheses or
+/// accept a bare [..] as a pointer dereference.
+pub(super) fn normalize(line: &mut String) -> [bool; 2] {
+    if !line.contains('[') {
+        return [false; 2];
+    }
+    let Some((_, args)) = line.trim_start().split_once(char::is_whitespace) else {
+        return [false; 2];
+    };
+    let mut offset = line.len() - args.len();
+    let mut wrapped = [None; 2];
+    for (slot, arg) in wrapped.iter_mut().zip(macro_arguments(args)) {
+        let start = offset + arg.len() - arg.trim_start().len();
+        offset += arg.len() + 1;
+        let arg = arg.trim();
+        let Some(body) = arg.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+            continue;
+        };
+        let Some(inner) = body
+            .trim()
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+        else {
+            continue;
+        };
+        if !inner.contains(['[', ']', '(', ')']) {
+            *slot = Some((start, start + arg.len() - 1));
+        }
+    }
+    wrapped.map(|positions| {
+        let Some((left, right)) = positions else {
+            return false;
+        };
+        line.replace_range(left..left + 1, " ");
+        line.replace_range(right..right + 1, " ");
+        true
+    })
+}
+
+/// A checked family instruction. Only literal values and registers can
+/// reach the encoder. Neither the opcode nor its fields depend on layout.
+pub struct FixedMemory<'a> {
+    mnemonic: &'a str,
+    operands: Vec<Operand>,
+}
+
+impl FixedMemory<'_> {
+    pub fn mnemonic(&self) -> &str {
+        self.mnemonic
+    }
+
+    pub fn encode(&self, ctx: &dyn AssemblerContext) -> EncodeOutcome<Vec<u8>> {
+        M68KFamilyHandler::new()
+            .encode_instruction(self.mnemonic, &self.operands, ctx)
+            .into_outcome()
+    }
+}
+
+type Failure = (Rejection, Option<Span>);
+
+fn invalid(expr: &Expr) -> Failure {
+    let reason = if expression_contains(
+        expr,
+        |e| matches!(e, Expr::Identifier(name, _) if !crate::m68k::is_register(name) && index_register(e).is_none()),
+    ) {
+        Rejection::Symbol
+    } else {
+        Rejection::Unsupported
+    };
+    (reason, Some(expr_span(expr)))
+}
+
+/// A zero displacement uses the null field. Each of the two remaining
+/// displacements independently selects the smallest signed width.
+fn displacement(expr: &Expr) -> Result<Option<(Expr, AbsoluteSize)>, Failure> {
+    let n = signed_literal(expr)
+        .and_then(|n| i32::try_from(n).ok())
+        .ok_or_else(|| invalid(expr))?;
+    Ok(match n {
+        0 => None,
+        -32768..=32767 => Some((expr.clone(), AbsoluteSize::Word)),
+        _ => Some((expr.clone(), AbsoluteSize::Long)),
+    })
+}
+
+fn index_register(expr: &Expr) -> Option<FullExtensionIndex> {
+    // GCC supplies an explicit width. GAS and the family have different
+    // defaults for a bare index. Admit one scale only.
+    let reg = match expr {
+        Expr::Binary {
+            op: BinaryOp::Multiply,
+            left,
+            ..
+        } => left.as_ref(),
+        _ => expr,
+    };
+    let (Expr::Register(name, _) | Expr::Identifier(name, _)) = reg else {
+        return None;
+    };
+    let (base, _) = name.split_once('.')?;
+    if !register_name(base, b'D') && !register_name(base, b'A') {
+        return None;
+    }
+    M68KFamilyHandler::parse_full_extension_index(expr).ok()?
+}
+
+fn full_extension(inner: &Expr, rest: &[Expr], span: Span) -> Result<Operand, Failure> {
+    let (base_displacement, base, preindex) = match inner {
+        Expr::Tuple(fields, _) => match fields.as_slice() {
+            [base, index] if register(base, b'A') => (None, base, Some(index)),
+            [bd, base] => (displacement(bd)?, base, None),
+            [bd, base, index] => (displacement(bd)?, base, Some(index)),
+            _ => return Err(invalid(inner)),
+        },
+        base => (None, base, None),
+    };
+    if !register(base, b'A') {
+        return Err(invalid(base));
+    }
+    let (name, _) = M68KFamilyHandler::parse_address_register(base).ok_or_else(|| invalid(base))?;
+    // Inside the brackets the index selects the pointer. Outside, it
+    // selects an element relative to the pointer just loaded. With no
+    // index, the architecture uses the preindexed form with index suppressed.
+    let (kind, index, outer) = if let Some(expr) = preindex {
+        let index = index_register(expr).ok_or_else(|| invalid(expr))?;
+        (MemoryIndirectionKind::Preindexed, Some(index), rest)
+    } else if let Some(index) = rest.first().and_then(index_register) {
+        (MemoryIndirectionKind::Postindexed, Some(index), &rest[1..])
+    } else {
+        (MemoryIndirectionKind::Preindexed, None, rest)
+    };
+    let outer_displacement = match outer {
+        [] => None,
+        [od] => displacement(od)?,
+        _ => return Err(invalid(&outer[0])),
+    };
+    Ok(Operand::FullExtension {
+        base_displacement,
+        base: FullExtensionBase::Address(name),
+        index,
+        memory_indirection: Some(kind),
+        outer_displacement,
+        span,
+    })
+}
+
+fn parts(expr: &Expr, wrapped: bool) -> Option<(&Expr, &[Expr])> {
+    match expr {
+        Expr::IndirectLong(inner, _) if wrapped => Some((inner, &[])),
+        Expr::Indirect(tuple, _) => {
+            let Expr::Tuple(items, _) = tuple.as_ref() else {
+                return None;
+            };
+            let [Expr::IndirectLong(inner, _), rest @ ..] = items.as_slice() else {
+                return None;
+            };
+            Some((inner, rest))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn analyze<'a>(
+    input: &Input,
+    mnemonic: &'a str,
+    operands: &[Expr],
+    quick: bool,
+) -> Result<FixedMemory<'a>, Failure> {
+    let family = M68KFamilyHandler::new();
+    let mut parsed = Vec::with_capacity(operands.len());
+    for (index, expr) in operands.iter().enumerate() {
+        if requires_layout(expr) {
+            return Err((Rejection::Layout, Some(expr_span(expr))));
+        }
+        let operand = if let Some((inner, rest)) = parts(expr, input.wrapped_brackets[index]) {
+            full_extension(inner, rest, expr_span(expr))?
+        } else {
+            fixed_operand(expr, quick && index == 0).ok_or_else(|| invalid(expr))?;
+            family
+                .parse_single_operand(expr)
+                .map_err(|_| invalid(expr))?
+        };
+        parsed.push(operand);
+    }
+    if !parsed
+        .iter()
+        .any(|op| matches!(op, Operand::FullExtension { .. }))
+    {
+        return Err((Rejection::Unsupported, None));
+    }
+    Ok(FixedMemory {
+        mnemonic,
+        operands: parsed,
+    })
+}

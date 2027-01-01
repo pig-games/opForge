@@ -178,6 +178,9 @@ int main(int argc, char **argv) {
         || !check_rejected("move.l x(a0),d1", 15, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
         || !check_rejected("lea 0(pc),a0", 12, OPFORGE_FRAGMENT_NEEDS_LAYOUT)
         || !check_rejected("move.l 32768(a0),d1", 19, OPFORGE_FRAGMENT_INVALID)
+        || !check_rejected("move.l ([4,pc]),d0", 18, OPFORGE_FRAGMENT_NEEDS_LAYOUT)
+        || !check_rejected("move.l ([_x,sp]),d0", 19, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
+        || !check_rejected("move.l ([4,sp],),d0", 19, OPFORGE_FRAGMENT_INVALID)
         || !check_rejected("padd.b d0,d1,d2", 15, OPFORGE_FRAGMENT_INVALID)
         || !check_fixed("vadd.b v0,v1,v2", 15, "\xfe\x00\x12\x10", 4)
         || !check_fixed("vmove16 v2,(a1)+", 16, "\x0e\xc2\x54\x19", 4)
@@ -185,6 +188,11 @@ int main(int argc, char **argv) {
         || !check_fixed("mulu.l d1,d2", 12, "\x4c\x01\x20\x00", 4)
         || !check_fixed("add.l d1,d0!", 11, "\xd0\x81", 2)
         || !check_fixed("move.l (a1)+,-(sp)", 18, "\x2f\x19", 2)
+        || !check_fixed("add.l ([8,sp]),d0", 17, "\xd0\xb7\x01\x61\x00\x08", 6)
+        || !check_fixed("move.l ([sp,d0.l*4],8),d0", 25, "\x20\x37\x0d\x12\x00\x08", 6)
+        || !check_fixed("move.l d0,([4,sp],8)", 20, "\x2f\x80\x01\x62\x00\x04\x00\x08", 8)
+        || !check_fixed("move.l ([8,sp],d0.l*4),([4,sp],8)", 33,
+                        "\x2f\xb7\x0d\x25\x00\x08\x01\x62\x00\x04\x00\x08", 12)
         || !check_fixed("move.l 4(a0),-8(a1)", 19, "\x23\x68\x00\x04\xff\xf8", 6))
         return 3;
     if (opforge_asm_request_init(&req, sizeof(req)) != OPFORGE_STATUS_OK) return 1;

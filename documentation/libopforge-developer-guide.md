@@ -337,9 +337,22 @@ For a host assembler that owns section layout, use the
 [single-instruction API](libopforge-c-api.md#single-68080-instructions).
 The [68k family](../crates/opforge-families/src/m68k/fragment.rs) recognizes
 fixed operands, one symbolic operand and implicit PC dependencies. All
-three entry points share this analysis. The package validates and encodes
-the instruction. The [fragment facade](../crates/opforge-asm/src/fragment.rs)
-rejects unrepresented relocations or unexpected VM fixups.
+three entry points share this analysis. The
+[fragment facade](../crates/opforge-asm/src/fragment.rs) requires the
+selected package and rejects unrepresented relocations or unexpected VM fixups.
+
+The [memory-indirect adapter](../crates/opforge-families/src/m68k/fragment/memory_indirect.rs)
+handles GCC's fixed pointer operands before package instruction selection.
+For a complete `([8,sp])` operand it blanks just the enclosing parentheses
+so the runtime parser retains the bracket expression and source columns.
+It checks each literal and register and constructs the family's typed
+`FullExtension` operand. The package must recognize the mnemonic. The
+existing 68k family encoder checks the combination and emits the complete
+instruction, including both extension sequences for a memory-to-memory
+`move`. This route cannot bind symbols or return fixups. A package failure
+never triggers a retry through it. Standalone assembly uses its usual grammar.
+
+Instructions with a host obligation always use the package encoder.
 
 - For an absolute address or immediate, bind the external symbol and
   require one matching VM field. Check the offset, width, byte order,

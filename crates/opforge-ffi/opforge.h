@@ -320,9 +320,14 @@ void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
  * on the returned report, then release it with opforge_asm_report_free.
  * The three encoders return COMPLETE with no fixup for fixed forms using
  * D0-D7, A0-A7, (An), (An)+, -(An) or signed literal d16(An), including SP.
+ * Scalar instructions can access memory through a pointer at ([bd,An],od).
+ * One optional Xn.W or Xn.L index (Dn or An, optional *1, *2, *4 or *8)
+ * goes after An inside the brackets to index a pointer table, or after
+ * the brackets before od to index the loaded pointer. Either signed
+ * 32-bit literal displacement can be omitted. No symbols or PC here.
  * Fixed 128-bit AMMX instructions may also use V0-V31 directly.
  * Vector operands cannot be combined with symbolic fixups.
- * The package checks each combination. 0(An) retains its displacement.
+ * opForge checks each combination. 0(An) retains its displacement.
  * Only MOVEQ, ADDQ and SUBQ accept numeric immediates. See
  * documentation/libopforge-c-api.md for the full operand contract. */
 opforge_asm_report *opforge_asm_encode_68080_instruction(const char *source, size_t len);

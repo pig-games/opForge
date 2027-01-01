@@ -484,7 +484,7 @@ impl M68KFamilyHandler {
         ))
     }
 
-    pub(super) fn parse_full_extension_index(
+    pub(crate) fn parse_full_extension_index(
         expr: &Expr,
     ) -> Result<Option<FullExtensionIndex>, FamilyParseError> {
         if matches!(expr, Expr::Placeholder(_)) {
@@ -1459,7 +1459,7 @@ impl M68KFamilyHandler {
         }
     }
 
-    pub(super) fn parse_single_operand(
+    pub(crate) fn parse_single_operand(
         &self,
         expr: &Expr,
     ) -> Result<FamilyOperand, FamilyParseError> {

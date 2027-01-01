@@ -3,7 +3,8 @@
 
 use super::*;
 use families::m68k::fragment::{
-    analyze, branch_word_offset, is_extension_aligned, prepare, Mode, Reference, Rejection,
+    analyze, branch_word_offset, is_extension_aligned, prepare, Instruction, Mode, Reference,
+    Rejection,
 };
 use vm::fixup_vm::{PortableOutputFixup, PortableOutputFixupKind};
 
@@ -87,9 +88,11 @@ fn encode_fragment(source: &str, mode: Mode) -> Result<InstructionFragment, Frag
     }
     if source.is_empty()
         || source.trim_start().starts_with('.')
-        || !source
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b" \t.,()#+-$_".contains(&b))
+        || !source.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || b" \t.,()[]#+-$_".contains(&b)
+                || (b == b'*' && source.contains('['))
+        })
     {
         return Err(fragment_error(
             source,
@@ -178,7 +181,7 @@ fn encode(
         .as_deref()
         .filter(|_| stmt.label.is_none())
         .ok_or_else(|| error(Need::None, "expected an instruction without a label", None))?;
-    let plan =
+    let instruction =
         analyze(&input, mnemonic, &stmt.operands).map_err(|(reason, span)| match reason {
             Rejection::Symbol => error(
                 Need::UnresolvedSymbol,
@@ -195,6 +198,26 @@ fn encode(
                 error(Need::None, "unsupported instruction or operand form", span)
             }
         })?;
+    let plan = match instruction {
+        Instruction::Package(plan) => plan,
+        Instruction::Family(fixed) => {
+            let model = line
+                .current_runtime_model()
+                .ok_or_else(|| error(Need::None, "instruction package unavailable", None))?;
+            if !model
+                .supports_mnemonic(line.cpu.as_str(), None, fixed.mnemonic())
+                .map_err(|err| error(Need::None, &err.to_string(), None))?
+            {
+                return Err(error(Need::None, "unsupported instruction", None));
+            }
+            let bytes = fixed
+                .encode(line)
+                .map_err(|err| error(Need::None, &err.message, err.span))?
+                .filter(|bytes| !bytes.is_empty())
+                .ok_or_else(|| error(Need::None, "invalid instruction operands", None))?;
+            return Ok(InstructionFragment { bytes, fixup: None });
+        }
+    };
     if let Reference::Branch(_) = plan.reference {
         // Only this validated single target may defer. Use the package's
         // first-pass placeholder without assuming a PC or evaluating an addend.

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Classify 68k operand dependencies for single-instruction embedding.
-//! The package decides operand legality, sizes and encoding.
+//! The package and the existing typed family encoder own instruction legality
+//! and encoding. Fragment analysis never assembles opcodes or patches bytes.
 
 use super::{parse_fpu_mnemonic, parse_mnemonic, FpuMnemonicKind, MnemonicKind as Kind};
 use opcore::expression::{expr_span, expression_contains, parse_number_text};
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::tokenizer::Span;
 use std::borrow::Cow;
+
+mod memory_indirect;
+pub use memory_indirect::FixedMemory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejection {
@@ -20,6 +24,10 @@ fn register(expr: &Expr, prefix: u8) -> bool {
     let (Expr::Register(name, _) | Expr::Identifier(name, _)) = expr else {
         return false;
     };
+    register_name(name, prefix)
+}
+
+fn register_name(name: &str, prefix: u8) -> bool {
     matches!(name.as_bytes(), [letter, b'0'..=b'7'] if letter.to_ascii_uppercase() == prefix)
         || (prefix == b'A' && name.eq_ignore_ascii_case("sp"))
 }
@@ -64,6 +72,13 @@ pub enum Mode {
     Relaxable,
 }
 
+/// Memory indirection is a fixed-only family route. It cannot consume a
+/// package fixup, defer a target, or retry a rejected package instruction.
+pub enum Instruction<'a> {
+    Package(Plan<'a>),
+    Family(FixedMemory<'a>),
+}
+
 /// Package inputs and the single obligation to return to the host.
 pub struct Plan<'a> {
     pub mnemonic: &'a str,
@@ -87,14 +102,17 @@ pub struct Input {
     pub line: String,
     mode: Mode,
     local_label: Option<String>,
+    wrapped_brackets: [bool; 2],
 }
 
 pub fn prepare(mut line: String, mode: Mode) -> Input {
     let local_label = normalize_branch_label(&mut line, mode);
+    let wrapped_brackets = memory_indirect::normalize(&mut line);
     Input {
         line,
         mode,
         local_label,
+        wrapped_brackets,
     }
 }
 
@@ -161,7 +179,11 @@ impl Extension {
 
 /// Only accept effective addresses whose encoding is independent of the
 /// instruction's address. A missing output fixup alone cannot prove this.
-fn fixed_effective_address(expr: &Expr) -> Option<Extension> {
+fn fixed_operand(expr: &Expr, quick_source: bool) -> Option<Extension> {
+    if quick_source {
+        return matches!(expr, Expr::Immediate(value, _) if signed_literal(value).is_some())
+            .then_some(Extension::None);
+    }
     let inline = match expr {
         Expr::Indirect(inner, _) => match inner.as_ref() {
             Expr::Tuple(items, _) => {
@@ -212,7 +234,7 @@ fn pc_source(expr: &Expr) -> Option<(&Expr, Expr)> {
 }
 
 /// Normalize spelling aliases without selecting encodings.
-fn symbolic_mnemonic<'a>(mnemonic: &'a str, operands: &[Expr]) -> &'a str {
+fn canonical_mnemonic<'a>(mnemonic: &'a str, operands: &[Expr]) -> &'a str {
     match operands {
         [_, dst] if register(dst, b'A') && mnemonic.eq_ignore_ascii_case("move.l") => "MOVEA.L",
         [_, dst] if register(dst, b'A') && mnemonic.eq_ignore_ascii_case("lea.l") => "LEA",
@@ -283,6 +305,13 @@ fn relative_target(expr: &Expr) -> Result<ExternalOperand<'_>, (Rejection, Optio
         .ok_or((Rejection::Layout, Some(expr_span(expr))))
 }
 
+fn requires_layout(expr: &Expr) -> bool {
+    expression_contains(expr, |e| {
+        matches!(e, Expr::Dollar(_))
+            || matches!(e, Expr::Register(n, _) | Expr::Identifier(n, _) if n.eq_ignore_ascii_case("pc"))
+    })
+}
+
 /// Admit at most one symbolic address, immediate or branch target.
 /// All other operands must be independent of layout, even if the package
 /// emits no fixup for them.
@@ -291,10 +320,25 @@ pub fn analyze<'a>(
     input: &'a Input,
     mnemonic: &'a str,
     operands: &'a [Expr],
-) -> Result<Plan<'a>, (Rejection, Option<Span>)> {
+) -> Result<Instruction<'a>, (Rejection, Option<Span>)> {
     let mode = input.mode;
     let kind = parse_mnemonic(mnemonic).map(|m| m.kind);
     let quick = matches!(kind, Some(Kind::Moveq | Kind::Addq | Kind::Subq));
+    if input.line.contains(['[', ']']) {
+        if integer_branch(kind) || matches!(kind, Some(Kind::Dbcc(_))) {
+            return Err((Rejection::Layout, None));
+        }
+        if kind.is_none() || operands.len() > input.wrapped_brackets.len() {
+            return Err((Rejection::Unsupported, None));
+        }
+        return memory_indirect::analyze(
+            input,
+            canonical_mnemonic(mnemonic, operands),
+            operands,
+            quick,
+        )
+        .map(Instruction::Family);
+    }
     let mut symbolic_index = None;
     let mut plan = Plan {
         mnemonic,
@@ -313,7 +357,7 @@ pub fn analyze<'a>(
             target.name = local;
         }
         plan.reference = Reference::Branch(target);
-        return Ok(plan);
+        return Ok(Instruction::Package(plan));
     }
     for (index, expr) in operands.iter().enumerate() {
         if mode == Mode::Relaxable && index == 0 && operands.len() <= 2 {
@@ -328,10 +372,7 @@ pub fn analyze<'a>(
                 continue;
             }
         }
-        if expression_contains(expr, |e| {
-            matches!(e, Expr::Dollar(_))
-                || matches!(e, Expr::Register(n, _) | Expr::Identifier(n, _) if n.eq_ignore_ascii_case("pc"))
-        }) {
+        if requires_layout(expr) {
             return Err((Rejection::Layout, Some(expr_span(expr))));
         }
         if expression_contains(
@@ -369,21 +410,20 @@ pub fn analyze<'a>(
         return Err((Rejection::Layout, None));
     }
     if symbolic_index.is_some() {
-        plan.mnemonic = symbolic_mnemonic(mnemonic, operands);
+        plan.mnemonic = canonical_mnemonic(mnemonic, operands);
     }
     // Only the quick forms have a fixed-size literal immediate here.
     for (index, operand) in operands.iter().enumerate() {
         if symbolic_index == Some(index) {
             continue;
         }
-        let extension = if quick && index == 0 {
-            matches!(operand, Expr::Immediate(value, _) if signed_literal(value).is_some())
-                .then_some(Extension::None)
-        } else if kind == Some(Kind::Movem) && symbolic_index.is_some() {
+        let extension = if kind == Some(Kind::Movem) && symbolic_index.is_some() {
             register_mask(operand).then_some(Extension::RegisterMask)
         } else {
-            fixed_effective_address(operand).or_else(|| {
-                (symbolic_index.is_none() && vector_register(operand)).then_some(Extension::None)
+            let quick_source = quick && index == 0;
+            fixed_operand(operand, quick_source).or_else(|| {
+                (!quick_source && symbolic_index.is_none() && vector_register(operand))
+                    .then_some(Extension::None)
             })
         }
         .ok_or((Rejection::Unsupported, Some(expr_span(operand))))?;
@@ -392,7 +432,7 @@ pub fn analyze<'a>(
             *other = extension;
         }
     }
-    Ok(plan)
+    Ok(Instruction::Package(plan))
 }
 
 #[cfg(test)]

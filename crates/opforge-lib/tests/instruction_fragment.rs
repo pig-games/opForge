@@ -53,6 +53,82 @@ fn fixed_effective_addresses_are_complete_in_all_fragment_modes() {
         ("storemask v1,d0,(a0)+", &[0xfe, 0x18, 0x10, 0x04]),
         ("VAND (a2)+,V17,V31", &[0xfe, 0xda, 0x1f, 0x08]),
         ("VMOVE16 V2,(A1)+", &[0x0e, 0xc2, 0x54, 0x19]),
+        // Apollo GCC "m", "=m" and "+m". The address in memory must be
+        // dereferenced even when both displacement fields are null.
+        ("move.b ([a0]),d3", &[0x16, 0x30, 0x01, 0x51]),
+        ("move.w ([0,a1],0),d7", &[0x3e, 0x31, 0x01, 0x51]),
+        ("add.l ([8,sp]),d0", &[0xd0, 0xb7, 0x01, 0x61, 0, 8]),
+        (
+            "move.l ([4,sp],4),d0",
+            &[0x20, 0x37, 0x01, 0x62, 0, 4, 0, 4],
+        ),
+        (
+            "move.l d0,([4,sp],8)",
+            &[0x2f, 0x80, 0x01, 0x62, 0, 4, 0, 8],
+        ),
+        (
+            "move.l ([8,a5],4),a2",
+            &[0x24, 0x75, 0x01, 0x62, 0, 8, 0, 4],
+        ),
+        (
+            "not.l ([4,sp],-4)",
+            &[0x46, 0xb7, 0x01, 0x62, 0, 4, 0xff, 0xfc],
+        ),
+        (
+            "addq.l #1,([4,sp],-4)",
+            &[0x52, 0xb7, 0x01, 0x62, 0, 4, 0xff, 0xfc],
+        ),
+        ("move.l ([4,sp],d0.l*4),d0", &[0x20, 0x37, 0x0d, 0x25, 0, 4]),
+        ("move.l ([a0,d0.l*4]),d0", &[0x20, 0x30, 0x0d, 0x11]),
+        ("move.l ([sp,d0.l*4],8),d0", &[0x20, 0x37, 0x0d, 0x12, 0, 8]),
+        (
+            "move.l ([-8,a5,d0.l*4],8),d0",
+            &[0x20, 0x35, 0x0d, 0x22, 0xff, 0xf8, 0, 8],
+        ),
+        (
+            "move.l d1,([4,sp,a2.w*8],-8)",
+            &[0x2f, 0x81, 0xa7, 0x22, 0, 4, 0xff, 0xf8],
+        ),
+        (
+            "move.l ([sp,d0.l*4],8),([4,a3],d1.l*2,-8)",
+            &[0x27, 0xb7, 0x0d, 0x12, 0, 8, 0x1b, 0x26, 0, 4, 0xff, 0xf8],
+        ),
+        ("move.l ([a0],d3.l),d1", &[0x22, 0x30, 0x39, 0x15]),
+        (
+            "MOVE.L ([-4,A6],A3.W*2,-8),D2",
+            &[0x24, 0x36, 0xb3, 0x26, 0xff, 0xfc, 0xff, 0xf8],
+        ),
+        (
+            "move.l ( [4,sp] ),([8,sp])",
+            &[0x2f, 0xb7, 0x01, 0x61, 0, 4, 0x01, 0x61, 0, 8],
+        ),
+        (
+            "move.l ([8,sp],d0.l*4),([4,sp],8)",
+            &[0x2f, 0xb7, 0x0d, 0x25, 0, 8, 0x01, 0x62, 0, 4, 0, 8],
+        ),
+        (
+            "move.l ([-32768,a2],32767),d1",
+            &[0x22, 0x32, 0x01, 0x62, 0x80, 0, 0x7f, 0xff],
+        ),
+        (
+            "move.l d2,([32768,a3],-32769)",
+            &[
+                0x27, 0x82, 0x01, 0x73, 0, 0, 0x80, 0, 0xff, 0xff, 0x7f, 0xff,
+            ],
+        ),
+        (
+            "move.l ([-2147483648,a4],2147483647),d4",
+            &[
+                0x28, 0x34, 0x01, 0x73, 0x80, 0, 0, 0, 0x7f, 0xff, 0xff, 0xff,
+            ],
+        ),
+        (
+            "move.l ([-2147483648,sp,d1.w*8],2147483647),([2147483647,a1],sp.l*2,-2147483648)",
+            &[
+                0x23, 0xb7, 0x17, 0x33, 0x80, 0, 0, 0, 0x7f, 0xff, 0xff, 0xff, 0xfb, 0x37, 0x7f,
+                0xff, 0xff, 0xff, 0x80, 0, 0, 0,
+            ],
+        ),
     ] {
         assert_eq!(
             encode_68080_instruction(source).unwrap(),
@@ -110,6 +186,41 @@ fn fixed_address_admission_cannot_hide_a_reference_or_bypass_package_checks() {
         ("move.l v0,d0", None),
         ("vmove16 v2,4(a0)", None),
         ("vadd.b (pc),v1,v2", Layout),
+        ("move.l ([4,pc]),d0", Layout),
+        ("move.l ([$,sp],4),d0", Layout),
+        ("move.l (_x,pc),([4,sp])", Layout),
+        ("move.l ([_x,sp]),d0", UnresolvedSymbol),
+        ("move.l ([4,sp],_offset),d0", UnresolvedSymbol),
+        ("move.l ([4,sp],d1.l*4,_offset),d0", UnresolvedSymbol),
+        ("move.l ([4,sp]),_dst", UnresolvedSymbol),
+        ("move.l #_src,([4,sp])", UnresolvedSymbol),
+        ("move.l [4,sp],d0", None),
+        ("move.l (([4,sp]),4),d0", None),
+        ("move.l ([4,sp]),[8,sp]", None),
+        ("move.l ([4,sp],d0.l*4),d0 *", None),
+        ("move.l ([4,sp],),d0", None),
+        ("move.l ([4,sp],d0),d0", None),
+        ("move.l ([4,sp],d0.l*3),d0", None),
+        ("move.l ([4,sp],d0.l*2*4),d0", None),
+        ("move.l ([4,sp,d1.l*4],d2.l),d0", None),
+        ("move.l ([a0,d1]),d0", None),
+        ("move.l ([a0,d1.l*0]),d0", None),
+        ("move.l ([4,pc,d1.l]),d0", Layout),
+        ("move.l ([a0,d1.w*2],_offset),d0", UnresolvedSymbol),
+        ("move.l ([,a0]),d0", None),
+        ("move.l ([4,d0]),d0", None),
+        ("move.l ([4,a8]),d0", None),
+        ("move.l ([4+2,sp]),d0", None),
+        ("move.l ([4,sp],-2147483649),d0", None),
+        ("move.l ([2147483648,sp]),d0", None),
+        ("move.l #1,([4,sp])", None),
+        ("addq.l #9,([4,sp])", None),
+        ("move.l ([4,sp]),+(a1)", None),
+        ("vmove16 ([4,sp],4),v0", None),
+        ("fmove.s ([4,sp],4),fp0", None),
+        ("move.l ([4,sp]),d0,d1", None),
+        ("swap ([4,sp])", None),
+        ("bra ([4,sp])", Layout),
     ] {
         assert_eq!(
             encode_68080_instruction(source).unwrap_err().requirement,
@@ -124,6 +235,16 @@ fn fixed_address_admission_cannot_hide_a_reference_or_bypass_package_checks() {
             );
         }
     }
+}
+
+#[test]
+fn memory_indirect_diagnostics_use_the_original_source_columns() {
+    let text = "  move.l ([8,sp]),([4,sp],_unresolved)";
+    let error = encode_68080_relaxable_fragment(text).unwrap_err();
+    assert_eq!(error.requirement, FragmentRequirement::UnresolvedSymbol);
+    assert_eq!(error.diagnostic.source.as_deref(), Some(text));
+    assert_eq!(error.diagnostic.column, Some(text.find('_').unwrap() + 1));
+    assert_eq!(encode_68080_instruction("nop").unwrap(), [0x4e, 0x71]);
 }
 
 #[test]

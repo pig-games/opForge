@@ -31,6 +31,10 @@ The fixed transfers in `vmove_masks`, `vmove_diagnostic` and `bank_controls`
 now compute scaled addresses with LEA before the indirect transfer.
 The raw indexed controls remain historical experiments outside these modes.
 
+For freezes and reboots, [A6Load](a6load/README.md) compares memory
+and disk workloads independently of opForge. Its offline report reader
+also handles incomplete captures.
+
 For a native CLI exception, use the [Line-A capture checklist and offline
 mapper](line_a/README.md). It checks a saved alert against the original
 executable and listing. Its simulations are separate from hardware results.

@@ -4,6 +4,11 @@ These are **execution tests**, not opcode or emulator qualification. The expecte
 values are independently chosen integer, vector, or IEEE-754 bit patterns, not
 results from an assembler, an emulator, or the new CPU instructions themselves.
 
+The [Core 13083 follow-up](core13083.md) covers 112 targeted trials.
+A10/A11 worked for FLOAD.D and FSTORE.D. All 44 finite FSTORE.S inputs
+rounded to nearest-even at both destinations. TEX and REX selected D17
+independently of D1. VMOVE8 and VMOVE16 still selected A2/A3 for A10/A11.
+
 The [Core 13062 matrix](core13062.md) covers 5,526 cases in 94 jobs on
 EXP48.28 and ApolloOS 9.9.21b. Of 15 self-checks, 13 passed and two
 failed. The other 79 jobs returned raw observations. All 1,152
@@ -16,8 +21,8 @@ check the opcodes, alignment and reader context. All 200
 and short branches over MOVIW.L produced the expected results.
 The [count probes](core13062.md#vmove16c-count) distinguish the unsigned
 VMOVE16C byte limit from signed and narrower interpretations. Nine
-programs stayed out. See the [three outstanding issues](core13062.md#follow-up-on-core-13073)
-for the upper address, pixel and rounding results on a separate V4.
+programs stayed out. See the [earlier V4 comparison](core13062.md#follow-up-on-core-13073)
+for the upper address, pixel and rounding results on Core 13073.
 The A6000 totals exclude those reports.
 
 The [fixed VMOVE source modes](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/main/core/cpu-68080/prm/integer/move16.md)

@@ -441,7 +441,7 @@ ListingUnavailable	.byte "<source unavailable>"
 ListingUnavailableEnd
 ListingEof	.byte "<end of file>"
 ListingEofEnd
-ListingTitle	.byte "opForge Assembler | native | BS54", 10
+ListingTitle	.byte "opForge Assembler | native | BS55", 10
 ListingTitleEnd
 LISTING_TITLE_BYTES = ListingTitleEnd-ListingTitle
 	.align 2

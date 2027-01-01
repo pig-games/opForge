@@ -83,6 +83,9 @@ const COMPACT_MODE_SELECTOR_CHUNK_VERSION_V4: u16 = 4;
 const COMPACT_MODE_SELECTOR_CHUNK_VERSION_V5: u16 = 5;
 const COMPACT_MODE_SELECTOR_CHUNK_VERSION_V6: u16 = 6;
 const COMPACT_MODE_SELECTOR_CHUNK_VERSION_V7: u16 = 7;
+const COMPACT_MODE_SELECTOR_CHUNK_VERSION_V8: u16 = 8;
+const COMPACT_MODE_SELECTOR_CHUNK_VERSION_V9: u16 = 9;
+const COMPACT_MODE_SELECTOR_MAX_INFLATED_BYTES: usize = 16 * 1024 * 1024;
 const COMPACT_MODE_SELECTOR_THRESHOLD_BYTES: usize = 128 * 1024;
 const COMPACT_FORM_CHUNK_VERSION_V1: u16 = 1;
 const COMPACT_FORM_THRESHOLD_BYTES: usize = 8 * 1024;
@@ -1521,6 +1524,8 @@ pub const MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_PREFIX: &str = "call_arg_register
 /// consecutive register sequence and projects the first opaque index.
 /// Syntax: `call_arg_register_sequenceN.argA.argB.classC.alignK`.
 /// An optional `.callee=name` requires that dotted binary call and exact arity.
+/// Alternatively, `.distinct.callee=name` requires distinct physical indices
+/// in the same class and projects the first index.
 pub const MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_SEQUENCE_PREFIX: &str = "call_arg_register_sequence";
 pub const MODE_SELECTOR_PLAN_CALL_ARG_VALUE_PREFIX: &str = "call_arg_value";
 pub const MODE_SELECTOR_PLAN_CALL_ARG_MEMBER_PREFIX: &str = "call_arg_member";

@@ -46,6 +46,14 @@ layered DAG. The current retained reverse dependencies are below.
 `packages.validation.validate` owns program/register table geometry: bounded
 counts, aligned offsets, complete descriptors and program spans inside
 `Header.RuntimeBytes`. Callers pass the actual readable full-capsule length.
+The CPU capsule has its own 2 MiB bound, including the compact archive's
+eight-byte shared-dictionary prefix. The generator and loader enforce the
+same limit before validating the internal extents. Ordinary assembler
+work buffers retain their 1 MiB allocation limit. Package acquisition and
+runtime retention reserve only the requested extent rounded to eight bytes,
+not the maximum capsule size; smaller CPU packages therefore retain their
+existing allocation geometry.
+
 Successful admission permits readers to use those immutable offsets directly;
 they do not repeat table-size, addition-overflow or package-end checks.
 
@@ -197,7 +205,41 @@ diagnostics and cleanup.
 ## Instruction candidate selection
 
 The [candidate index](../../native/motorola68000/amigaos/packages/candidate_ranges.asm)
-belongs to one immutable package lease. Each of its 128 slots records the
+checks that owner numbers never decrease and that each owner's rows
+are ordered by numeric mnemonic and qualifier. It records an exclusive
+end for each owner. Missing or unordered indexes preserve the full scan.
+
+During preparation each frontend owns its own 514-byte index in scratch.
+Configuration rebuilds it on every package assignment. The
+[operand binder](../../native/motorola68000/amigaos/assembler/prepare/operand_binding.asm)
+keeps the next owner in its own call frame. It visits all matching ranges
+in package order, including every shape and diagnostic row. A different
+shape can still establish that a mnemonic exists. The unindexed entry
+points keep the same results by scanning the checked table.
+
+Within the indexed entry, the existing token pass also identifies
+operands without an opening parenthesis or bracket, a register
+candidate, or a request for member policy. These inputs still pass
+through split, shape and table validation. For a known mnemonic, the
+binder can omit trial copies when no owner supplies a diagnostic and no
+applicable role needs a path, wrapped scalar, name uniqueness check or
+projection beyond the reviewed set. Such a trial cannot change a
+register name, publish a call mask or add syntax facts. Invalid role
+counts or spans restart ordinary evaluation, which retains the order of
+failures. A path can fail its metadata bounds check even on a bare
+register. Review the guard alongside changes to projection behavior.
+
+Whole-operand reference coverage uses one bit per operand in a trial
+and one bit per operand in the successful union. The split step has
+already checked each span. A call projection can consume just one
+argument. Its first partial span initializes the trial byte mask.
+Only a complete row contributes either mask to the union. Publication
+expands the whole spans into the byte mask if a successful row needs
+call coverage. An opaque proof still preserves conservative reference
+handling. Each frame owns both masks and all offsets.
+
+Layout owns a separate index and cursor for one immutable package lease.
+Each of its 128 slots records the
 starting owner, numeric mnemonic, qualifier and operand shape. A hit returns
 the first possible row, the remaining span and the next owner. Shapes can be
 interleaved. The search stops skipping rows as soon as it sees the requested
@@ -210,13 +252,30 @@ class. A shared bucket or a table with more than 254 rows uses ordered search.
 Binding a package clears the previous lease even if the package address is
 unchanged. Unordered instruction tables retain the full scan.
 
+For value triples with a package-proven immediate position, the exporter
+uses shape 13 for a trailing `#` and shape 11 for a leading or middle
+`#`. This matches the split made by both preparation and encoding.
+The sequence still checks each operand role and the immediate range.
+
 The [tuple reader](../../native/motorola68000/amigaos/assembler/prepare/tuples.asm)
 selects an item only after validating the complete numeric operand.
 A leading scalar counts as the first item. Parentheses around a single
-scalar expose the inner capsule. Name and product spans keep their original
-bounds. A failed selection restores the input bounds and clears the arity.
+scalar expose the inner capsule. A field-qualified scalar keeps its complete
+member span for package selection. Omitted slots are single tokens and
+require three items. Name and product spans keep their original bounds.
+A failed selection restores the input bounds and clears the arity.
 The reader checks framing only. Register meaning and expression evaluation
 stay with the package and expression owners.
+
+An opening parenthesis after an operator belongs to the scalar expression.
+The nested reader uses the preceding token kind, skipping its payload.
+For example, the product in `(A0,D1.W*(1+0))` retains its entire scale.
+
+In flat output, a tuple fixup uses the same translation proof for
+`label+constant` as a width-selecting scalar. A single address keeps
+its identity even for a fixed-width instruction. A numeric sum has no
+target. The selected package program owns any PC adjustment and field
+range check. Hunk fixups continue to use section provenance.
 
 ## Selected instruction result
 

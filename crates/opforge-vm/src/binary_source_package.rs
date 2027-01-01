@@ -1,8 +1,8 @@
 //! Numeric package view used by the experimental binary-source frontend.
 
 use crate::selector_encoding_utils::{
-    parse_register_index, parse_register_index_projection, parse_register_index_xor,
-    RegisterIndexTransform,
+    parse_register_class_choice, parse_register_index, parse_register_index_projection,
+    parse_register_index_xor, RegisterIndexTransform,
 };
 use package::SemanticProgramKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -159,6 +159,9 @@ pub enum ScalarPlan {
     Rel8,
 }
 
+/// Match-only alternate-class distinct call-pair wire marker.
+pub const CALL_INDEX_DISTINCT_CHOICE: u8 = 254;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Projection {
     NameUniqueness {
@@ -208,6 +211,13 @@ pub enum Projection {
         shift: u8,
         mask: u16,
     },
+    RegisterClassChoice {
+        operand: u8,
+        first: u16,
+        second: u16,
+        shift: u8,
+        mask: u16,
+    },
     IndirectRegister {
         operand: u8,
         class: u16,
@@ -215,6 +225,12 @@ pub enum Projection {
     UpdatedIndirectRegister {
         operand: u8,
         class: u16,
+        token: u8,
+    },
+    WrappedRegisterClassChoice {
+        operand: u8,
+        first: u16,
+        second: u16,
         token: u8,
     },
     NamedRegister {
@@ -237,6 +253,11 @@ pub enum Projection {
     TupleValue {
         operand: u8,
         item: u8,
+    },
+    TupleMember {
+        operand: u8,
+        item: u8,
+        qualifier: u16,
     },
     TupleIdentityScale {
         operand: u8,
@@ -269,7 +290,8 @@ pub enum Projection {
         operand: u8,
         class: u16,
         argument: u8,
-        // An aligned pair requires arguments 0 and 1 of a specific binary call.
+        // A constrained pair requires arguments 0 and 1 of a specific binary call.
+        // u8::MAX denotes distinct indices; other nonzero values are alignment.
         pair: Option<(u8, u16)>,
         shift: u8,
         mask: u16,
@@ -278,6 +300,18 @@ pub enum Projection {
         operand: u8,
         argument: u8,
         class: u16,
+    },
+    CallRegisterClassChoice {
+        operand: u8,
+        argument: u8,
+        first: u16,
+        second: u16,
+        shift: u8,
+        mask: u16,
+    },
+    CallArgumentValue {
+        operand: u8,
+        argument: u8,
     },
     RegisterListMask(Vec<(u16, u8)>),
     RegisterMask {
@@ -755,19 +789,72 @@ fn role_projections(plan: &str, names: &mut NameTable) -> Vec<Projection> {
             class,
             argument,
             pair,
+            mask,
             ..
         } = projection
         {
             let last = if pair.is_some() { 1 } else { argument };
             for argument in argument..=last {
-                let role = Projection::CallArgumentRegister {
-                    operand,
-                    class,
-                    argument,
-                };
+                let role =
+                    if pair.is_some_and(|(relation, _)| relation == CALL_INDEX_DISTINCT_CHOICE) {
+                        Projection::CallRegisterClassChoice {
+                            operand,
+                            argument,
+                            first: class,
+                            second: mask,
+                            shift: 0,
+                            mask: u16::MAX,
+                        }
+                    } else {
+                        Projection::CallArgumentRegister {
+                            operand,
+                            class,
+                            argument,
+                        }
+                    };
                 if !result.contains(&role) {
                     result.push(role);
                 }
+            }
+            continue;
+        }
+        if let Projection::CallRegisterClassChoice {
+            operand,
+            argument,
+            first,
+            second,
+            ..
+        } = projection
+        {
+            let role = Projection::CallRegisterClassChoice {
+                operand,
+                argument,
+                first,
+                second,
+                shift: 0,
+                mask: u16::MAX,
+            };
+            if !result.contains(&role) {
+                result.push(role);
+            }
+            continue;
+        }
+        if let Projection::RegisterClassChoice {
+            operand,
+            first,
+            second,
+            ..
+        } = projection
+        {
+            let role = Projection::RegisterClassChoice {
+                operand,
+                first,
+                second,
+                shift: 0,
+                mask: u16::MAX,
+            };
+            if !result.contains(&role) {
+                result.push(role);
             }
             continue;
         }
@@ -969,6 +1056,7 @@ fn non_member_mask(source: &str) -> u8 {
         Some(Projection::RegisterIndex { operand, other, .. }) => {
             (1 << operand) | other.map_or(0, |(operand, _)| 1 << operand)
         }
+        Some(Projection::RegisterClassChoice { operand, .. }) => 1 << operand,
         _ => non_member_operand(source)
             .filter(|operand| *operand < 3)
             .map_or(0, |operand| 1 << operand),
@@ -1080,14 +1168,17 @@ fn pure_structure(input: &Projection) -> bool {
         Projection::NameUniqueness { .. }
             | Projection::Register { .. }
             | Projection::RegisterIndex { .. }
+            | Projection::RegisterClassChoice { .. }
             | Projection::NamedRegister { .. }
             | Projection::BareRegisterUpdate { .. }
             | Projection::IndirectRegister { .. }
             | Projection::UpdatedIndirectRegister { .. }
+            | Projection::WrappedRegisterClassChoice { .. }
             | Projection::MemberShape { .. }
             | Projection::TupleNamedRegister { .. }
             | Projection::TupleArity { .. }
             | Projection::TupleArityThree { .. }
+            | Projection::TupleMember { .. }
     )
 }
 
@@ -1199,6 +1290,10 @@ fn parse_sequence(plan: &str, names: &mut NameTable) -> CandidateRecipe {
                             | Projection::TargetExpression(_)
                             | Projection::TargetMember { .. }
                     ) || matches!(input, Projection::TupleValue { operand, item: 0 } if has_bounded_tuple_match(&stages, *operand))
+                    || matches!(input, Projection::TupleMember { operand, item: 0, .. }
+                        if stages.iter().any(|stage| !stage.fixup && stage.program.is_none()
+                            && stage.inputs.contains(input)
+                            && stage.inputs.contains(&Projection::TupleArityThree { operand: *operand })))
                 })
             {
                 return None;
@@ -1243,7 +1338,7 @@ fn has_bounded_tuple_match(stages: &[SemanticStage], operand: u8) -> bool {
                         if *other == operand && *item != 0
                 ) || matches!(
                     input,
-                    Projection::TupleNamedRegister { operand: other, .. } if *other == operand
+                    Projection::TupleNamedRegister { operand: other, .. } | Projection::TupleMember { operand: other, item: 0, .. } if *other == operand
                 )
             })
     })
@@ -1318,6 +1413,23 @@ fn bounded_tuple_item(value: &str) -> Option<u8> {
 }
 
 fn register_index_projection(value: &str) -> Option<Projection> {
+    if let Some(spec) = value
+        .strip_prefix("reg")
+        .filter(|spec| spec.contains(".classes"))
+    {
+        let (operand, first, second, transform) = parse_register_class_choice(spec, value).ok()?;
+        if operand >= package::SOURCE_OPERAND_LIMIT {
+            return None;
+        }
+        return Some(Projection::RegisterClassChoice {
+            operand: operand as u8,
+            first,
+            second,
+            shift: transform.shift,
+            mask: transform.mask,
+        });
+    }
+
     let ((operand, class), other, transform) = if let Some(spec) =
         value.strip_prefix(package::MODE_SELECTOR_PLAN_REGISTER_INDEX_XOR_PREFIX)
     {
@@ -1505,8 +1617,31 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
         value.strip_prefix(package::MODE_SELECTOR_PLAN_CALL_ARG_REGISTER_SEQUENCE_PREFIX)
     {
         let (operand, rest) = spec.split_once(".arg0.arg1.class")?;
-        let (class, alignment) = rest.split_once(".align")?;
-        let (alignment, callee) = alignment.split_once(".callee=")?;
+        let (class, relation) = rest.split_once('.')?;
+        let (relation, callee) = relation.split_once(".callee=")?;
+        let (class, other) = if let Some(classes) = class.strip_prefix("es") {
+            let (first, second) = classes.split_once('+')?;
+            let first = first.parse::<u16>().ok()?;
+            let second = second.parse::<u16>().ok()?;
+            if first == second || first == u16::MAX || second == u16::MAX || relation != "distinct"
+            {
+                return None;
+            }
+            (first, Some(second))
+        } else {
+            (class.parse().ok()?, None)
+        };
+        let alignment = if other.is_some() {
+            CALL_INDEX_DISTINCT_CHOICE
+        } else if relation == "distinct" {
+            u8::MAX
+        } else {
+            let alignment = relation.strip_prefix("align")?.parse::<u8>().ok()?;
+            if !alignment.is_power_of_two() {
+                return None;
+            }
+            alignment
+        };
         if callee.is_empty()
             || !callee
                 .bytes()
@@ -1514,21 +1649,37 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
         {
             return None;
         }
-        let (operand, class, alignment) = (
-            operand.parse().ok()?,
-            class.parse().ok()?,
-            alignment.parse::<u8>().ok()?,
-        );
-        return (operand <= 2 && class != u16::MAX && alignment.is_power_of_two()).then_some(
-            Projection::CallRegisterIndex {
-                operand,
-                class,
-                argument: 0,
-                pair: Some((alignment, names.id(callee))),
-                shift: 0,
-                mask: u16::MAX,
-            },
-        );
+        let operand = operand.parse().ok()?;
+        return (operand <= 2 && class != u16::MAX).then_some(Projection::CallRegisterIndex {
+            operand,
+            class,
+            argument: 0,
+            pair: Some((alignment, names.id(callee))),
+            shift: 0,
+            mask: other.unwrap_or(u16::MAX),
+        });
+    }
+    if let Some(rest) = value.strip_prefix("call_arg_value") {
+        let (operand, argument) = rest.split_once(".arg")?;
+        let (operand, argument) = (operand.parse::<u8>().ok()?, argument.parse::<u8>().ok()?);
+        return (operand <= 2 && argument <= 1)
+            .then_some(Projection::CallArgumentValue { operand, argument });
+    }
+    if let Some(rest) = value
+        .strip_prefix("call_arg_register")
+        .filter(|rest| rest.contains(".classes"))
+    {
+        let (operand, rest) = rest.split_once(".arg")?;
+        let operand = operand.parse::<u8>().ok()?;
+        let (argument, first, second, transform) = parse_register_class_choice(rest, value).ok()?;
+        return (operand <= 2 && argument <= 1).then_some(Projection::CallRegisterClassChoice {
+            operand,
+            argument: argument as u8,
+            first,
+            second,
+            shift: transform.shift,
+            mask: transform.mask,
+        });
     }
     for (prefix, indirect) in [
         ("call_arg_register", false),
@@ -1570,6 +1721,28 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
     }
     if value.starts_with("reg") {
         return register_index_projection(value);
+    }
+    for (prefix, token) in [
+        ("indirect_reg", 0),
+        ("unary_plus_indirect_reg", 18),
+        ("unary_minus_indirect_reg", 19),
+    ] {
+        if let Some(rest) = value
+            .strip_prefix(prefix)
+            .filter(|rest| rest.contains(".classes"))
+        {
+            let (operand, first, second, transform) =
+                parse_register_class_choice(rest, value).ok()?;
+            if transform != RegisterIndexTransform::IDENTITY || operand > 2 || first == second {
+                return None;
+            }
+            return Some(Projection::WrappedRegisterClassChoice {
+                operand: operand as u8,
+                first,
+                second,
+                token,
+            });
+        }
     }
     if let Some(rest) = value.strip_prefix("indirect_reg") {
         let (operand, class) = rest.split_once(".class")?;
@@ -1627,6 +1800,23 @@ fn parse_projection(value: &str, names: &mut NameTable) -> Option<Projection> {
             operand: operand.parse().ok()?,
             item,
             class: tail.parse().ok()?,
+        });
+    }
+    if let Some(rest) = value.strip_prefix("indirect_tuple_member") {
+        let (operand, rest) = rest.split_once(".item")?;
+        let (item, qualifier) = rest.split_once(".field")?;
+        if qualifier.is_empty()
+            || !qualifier
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return None;
+        }
+        let operand = operand.parse::<u8>().ok().filter(|n| *n <= 2)?;
+        return Some(Projection::TupleMember {
+            operand,
+            item: bounded_tuple_item(item)?,
+            qualifier: names.id(qualifier),
         });
     }
     if let Some(rest) = value.strip_prefix("indirect_tuple_value") {
@@ -1769,6 +1959,11 @@ fn member_binding_fields(plan: &str) -> BTreeSet<(u8, &str)> {
 }
 
 fn member_binding_field(source: &str) -> Option<(u8, &str)> {
+    if let Some(rest) = source.strip_prefix("indirect_tuple_member") {
+        let (operand, rest) = rest.split_once(".item")?;
+        let (_, qualifier) = rest.split_once(".field")?;
+        return Some((operand.parse().ok()?, qualifier));
+    }
     if let Some(spec) = source.strip_prefix("xp1:") {
         let mut names = NameTable::default();
         path::parse(source, &mut names)?;
@@ -2189,6 +2384,28 @@ mod tests {
     #[test]
     fn register_constraints_retain_both_call_arguments_and_the_bounded_register() {
         let mut names = NameTable::default();
+        let alternate = role_projections("semv.sequence.v1:match:_@call_arg_register_sequence1.arg0.arg1.classes0+12.distinct.callee=pair;encode:word@call_arg_register1.arg0.classes0+12,call_arg_register1.arg1.classes0+12", &mut names);
+        assert_eq!(
+            alternate,
+            [
+                Projection::CallRegisterClassChoice {
+                    operand: 1,
+                    argument: 0,
+                    first: 0,
+                    second: 12,
+                    shift: 0,
+                    mask: u16::MAX
+                },
+                Projection::CallRegisterClassChoice {
+                    operand: 1,
+                    argument: 1,
+                    first: 0,
+                    second: 12,
+                    shift: 0,
+                    mask: u16::MAX
+                },
+            ]
+        );
         let roles = role_projections("semv.sequence.v1:match:_@call_arg_register_sequence1.arg0.arg1.class2.align2.callee=group,bounded_reg0.class3.min0.max7;encode:word@call_arg_register1.arg0.class2.shr4,call_arg_register1.arg0.class2.and15", &mut names);
         assert_eq!(
             roles,
@@ -2789,6 +3006,85 @@ mod tests {
     }
 
     #[test]
+    fn tuple_member_fixup_requires_matching_qualified_shape_and_arity() {
+        let mut names = NameTable::default();
+        for (shape, fixup, valid) in [
+            (
+                "indirect_tuple_member0.item0.fieldW,indirect_tuple_arity0.value3",
+                "indirect_tuple_member0.item0.fieldW",
+                true,
+            ),
+            (
+                "indirect_tuple_member0.item0.fieldL,indirect_tuple_arity0.value3",
+                "indirect_tuple_member0.item0.fieldW",
+                false,
+            ),
+            (
+                "indirect_tuple_member0.item0.fieldW,indirect_tuple_arity0.value2",
+                "indirect_tuple_member0.item0.fieldW",
+                false,
+            ),
+            (
+                "indirect_tuple_member0.item1.fieldW,indirect_tuple_arity0.value3",
+                "indirect_tuple_member0.item1.fieldW",
+                false,
+            ),
+        ] {
+            let plan =
+                format!("semv.sequence.v1:match:_@{shape};encode:x@literal:0;fixup:y@{fixup}");
+            assert_eq!(
+                matches!(
+                    super::parse_recipe(&plan, &mut names),
+                    CandidateRecipe::SemanticSequence { .. }
+                ),
+                valid,
+                "{plan}"
+            );
+        }
+    }
+
+    #[test]
+    fn register_class_choice_preserves_one_alternative_role() {
+        let mut names = NameTable::default();
+        let projection = Projection::RegisterClassChoice {
+            operand: 1,
+            first: 0,
+            second: 4,
+            shift: 3,
+            mask: 7,
+        };
+        assert_eq!(
+            super::parse_projection("reg1.classes0+4.shr3.and7", &mut names),
+            Some(projection)
+        );
+        let plan = "semv.inputs.v1:encode@reg1.classes0+4.shr3.and7,reg1.classes0+4.and7";
+        assert_eq!(
+            super::role_projections(plan, &mut names),
+            [Projection::RegisterClassChoice {
+                operand: 1,
+                first: 0,
+                second: 4,
+                shift: 0,
+                mask: u16::MAX
+            }]
+        );
+        assert_eq!(super::member_excluded(plan), 0b10);
+        for invalid in [
+            "reg1.classes0+0",
+            "reg1.classes65535+4",
+            "reg1.classes0+65535",
+            "reg1.classes0+4.shr16",
+            "reg4.classes0+4",
+        ] {
+            assert_eq!(
+                super::parse_projection(invalid, &mut names),
+                None,
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
     fn register_index_plans_lower_execution_and_plain_register_roles() {
         let mut names = NameTable::default();
         assert_eq!(
@@ -2861,7 +3157,7 @@ mod tests {
     }
 
     #[test]
-    fn m68080_load_and_fmul_export_bounded_register_index_inputs() {
+    fn m68080_current_transfer_and_fmul_export_bounded_register_index_inputs() {
         let mut registry = registry::ModuleRegistry::new();
         families::register_motorola68000_family_stack(&mut registry);
         let core = super::RuntimeModelCore::from_registry(&registry).unwrap();
@@ -2869,11 +3165,11 @@ mod tests {
         let package = super::BinarySourcePackage::prepare(&core, &resolved).unwrap();
         for (mnemonic, projection) in [
             (
-                "load",
-                Projection::RegisterIndex {
+                "dataldm",
+                Projection::RegisterClassChoice {
                     operand: 1,
-                    class: 4,
-                    other: None,
+                    first: 0,
+                    second: 12,
                     shift: 4,
                     mask: u16::MAX,
                 },
@@ -2883,8 +3179,8 @@ mod tests {
                 Projection::RegisterIndex {
                     operand: 1,
                     class: 2,
-                    other: Some((2, 4)),
-                    shift: 3,
+                    other: None,
+                    shift: 4,
                     mask: u16::MAX,
                 },
             ),

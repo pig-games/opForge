@@ -3,9 +3,9 @@
     .apollo on
 
 start:
-    LOAD (A0),E0
-    PADD.B E0,E1,E2
-    PSUB.W E8,E9,E10
-    PACK3216 D0,D1,E2
-    VPERM #$3210AB78,D0,E1,E6
+    VLOADM (A0),V0,#1
+    VADD.B V0,V1,V2
+    VSUB.W V8,V9,V10
+    PACKPIX V0,V1,(A0)
+    VMOVE16 V0,V1
     RTS

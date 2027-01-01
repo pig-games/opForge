@@ -481,6 +481,9 @@ pub enum BinaryOp {
 /// pathological input.
 const MAX_PARSE_DEPTH: usize = 256;
 
+pub type CompatOperandSurface<'a> = dyn FnMut(Option<&str>, usize, &[Token], Span, Option<&str>) -> Result<Option<Expr>, ParseError>
+    + 'a;
+
 pub struct Parser {
     tokens: Vec<Token>,
     index: usize,
@@ -598,7 +601,24 @@ impl Parser {
     }
 
     pub fn parse_compat_mixed_line(&mut self) -> Result<LineAst, ParseError> {
-        parser_compat_mixed::parse_compat_mixed_line(self)
+        self.parse_compat_mixed_line_with_surface(&mut |_, _, _, _, _| Ok(None))
+    }
+
+    /// The caller may recognize package-owned operand forms while this parser
+    /// keeps responsibility for the independent compatibility expression AST.
+    pub fn parse_compat_mixed_line_with_surface(
+        &mut self,
+        surface: &mut CompatOperandSurface<'_>,
+    ) -> Result<LineAst, ParseError> {
+        parser_compat_mixed::parse_compat_mixed_line(self, surface)
+    }
+
+    pub fn parse_compat_operand_base_from_tokens(
+        tokens: &[Token],
+        end_span: Span,
+        end_token_text: Option<String>,
+    ) -> Expr {
+        parser_compat_mixed::parse_statement_operand_base(tokens, end_span, end_token_text)
     }
 
     pub fn process_opcore_statement_request(&mut self) -> ProcessingOutcome<LineAst, ParseError> {

@@ -22,7 +22,7 @@ STATE_BYTES = State.Merged+BLOCK_BYTES
 Frame	.struct
 Source	.long ?  ; session.Snapshot, retained by a separate source session
 Route	.long ?  ; verified abi.Route
-Package	.long ?  ; borrowed validated immutable full BS54 capsule for this owner
+Package	.long ?  ; borrowed validated immutable full BS55 capsule for this owner
 HeadNames	.long ?
 Output	.long ?  ; session.Snapshot, published only after complete success
 CaptureLabel	.long ?  ; prepend the lexical label as the first view

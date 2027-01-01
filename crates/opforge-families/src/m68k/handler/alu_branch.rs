@@ -805,8 +805,13 @@ impl M68KFamilyHandler {
             )),
             Some(OperationSize::Byte) => {
                 let unresolved = Self::expr_is_unresolved(expr, ctx);
+                let apollo = ctx.cpu_state_flag(state::CPU_IS_68080_KEY).unwrap_or(0) != 0;
                 let offset = if unresolved {
-                    1
+                    if apollo {
+                        2
+                    } else {
+                        1
+                    }
                 } else {
                     let target_value = match ctx.eval_expr(expr) {
                         Ok(value) => Self::normalize_wrapped_i32(value),
@@ -817,6 +822,12 @@ impl M68KFamilyHandler {
                     target_value - (ctx.current_address() as i64 + 2)
                 };
 
+                if apollo && offset & 1 != 0 {
+                    return EncodeResult::error_with_span(
+                        format!("{mnemonic}.B branch displacement must be even on m68080"),
+                        target.span(),
+                    );
+                }
                 if !unresolved && offset == 0 {
                     return EncodeResult::error_with_span(
                         format!("{mnemonic}.B cannot encode a zero displacement; use {mnemonic}.W"),
@@ -934,10 +945,12 @@ impl M68KFamilyHandler {
         EncodeResult::ok(bytes)
     }
 
-    pub(super) fn encode_dbcc(
-        &self,
+    /// Both DBcc and FDBcc measure the target from the displacement word.
+    /// FDBcc has an extra predicate word and cannot use an integer BANK.
+    pub(crate) fn encode_counter_branch(
         mnemonic: &str,
-        condition: ConditionCode,
+        opcode: u16,
+        fp_condition: Option<u16>,
         size: Option<OperationSize>,
         operands: &[Operand],
         ctx: &dyn AssemblerContext,
@@ -945,15 +958,12 @@ impl M68KFamilyHandler {
         let is_68080 = ctx.cpu_state_flag(state::CPU_IS_68080_KEY).unwrap_or(0) != 0;
         let long_counter = match size {
             None => false,
+            Some(OperationSize::Word) if is_68080 => false,
             Some(OperationSize::Long) if is_68080 => true,
             Some(_) => {
                 return EncodeResult::error(format!("{mnemonic} does not accept a size suffix"));
             }
         };
-
-        if matches!(size, Some(OperationSize::Long)) && !long_counter {
-            return EncodeResult::error(format!("{mnemonic} does not accept a size suffix"));
-        }
 
         let [counter, target] = operands else {
             return EncodeResult::error(format!("{mnemonic} expects a data register and target"));
@@ -967,7 +977,16 @@ impl M68KFamilyHandler {
                 );
             }
         };
-        let Some(counter_bits) = Self::data_register_number(counter_register) else {
+        let counter_fields = Self::data_register_number(counter_register)
+            .map(|reg| (0, u16::from(reg)))
+            .or_else(|| {
+                if is_68080 && fp_condition.is_none() {
+                    crate::m68080::extended_scalar_bank(counter_register)
+                } else {
+                    None
+                }
+            });
+        let Some((bank, counter_bits)) = counter_fields else {
             return EncodeResult::error_with_span(
                 format!("invalid {mnemonic} counter register"),
                 counter.span(),
@@ -980,33 +999,27 @@ impl M68KFamilyHandler {
             );
         };
 
-        let unresolved = Self::expr_is_unresolved(expr, ctx);
-        let offset = if unresolved {
-            if long_counter {
-                1
-            } else {
-                0
-            }
-        } else {
-            let target_value = match ctx.eval_expr(expr) {
-                Ok(value) => Self::normalize_wrapped_i32(value),
-                Err(err) => {
-                    return EncodeResult::error_with_span(err, target.span());
-                }
-            };
-            target_value - (ctx.current_address() as i64 + 2)
+        let mut bytes = Vec::new();
+        if bank != 0 {
+            Self::emit_word(&mut bytes, 0x7100 | (bank << 2) | bank);
+        }
+        Self::emit_word(&mut bytes, opcode | counter_bits);
+        if let Some(condition) = fp_condition {
+            Self::emit_word(&mut bytes, condition);
+        }
+
+        let offset = match Self::eval_expr_or_placeholder(expr, ctx, 0) {
+            Ok((_, true)) => 0,
+            Ok((value, false)) => value - (i64::from(ctx.current_address()) + bytes.len() as i64),
+            Err(err) => return EncodeResult::error_with_span(err, target.span()),
         };
-        if long_counter && !unresolved && (offset & 1) != 0 {
+        if is_68080 && (offset & 1) != 0 {
             return EncodeResult::error_with_span(
-                format!(
-                    "{mnemonic} branch displacement must be even before applying the long-counter signal"
-                ),
+                format!("{mnemonic} branch displacement must be even before applying the long-counter signal"),
                 target.span(),
             );
         }
-
-        let encoded_offset = if long_counter { offset | 1 } else { offset };
-
+        let encoded_offset = offset | i64::from(long_counter);
         let Some(encoded_displacement) = Self::encode_signed_word(encoded_offset) else {
             return EncodeResult::error_with_span(
                 format!("{mnemonic} branch displacement out of range: offset {offset}"),
@@ -1014,11 +1027,6 @@ impl M68KFamilyHandler {
             );
         };
 
-        let mut bytes = Vec::new();
-        Self::emit_word(
-            &mut bytes,
-            0x50C8 | (condition.opcode_bits() << 8) | counter_bits as u16,
-        );
         Self::emit_word(&mut bytes, encoded_displacement);
         EncodeResult::ok(bytes)
     }

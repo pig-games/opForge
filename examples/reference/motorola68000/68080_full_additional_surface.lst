@@ -9,20 +9,20 @@ ADDR    BYTES                    LINE  SOURCE
 ----                                6  
 ----                                7  start
 1000    70 01                       8          MOVEQ #1,D0
-1002    AE 02                       9          CLR.Q D2
-1004    06 C0 10 20                10          ADDIW.L #$1020,D0
-1008    4E 10 11 22                11          CMPIW.L #$1122,(A0)
-100C    71 0A 4B C0                12          EXTUB.L E8
-1010    4D C1                      13          EXTUW.L D1
-1012    71 01 4C C0 1A BC          14          PERM #$0ABC,D0,E1
-1018    4E 7A 08 08                15          MOVEC PCR,D0
-101C    4E 7B 10 0E                16          MOVEC D1,MWR
-1020    71 05 40 C0                17          MOVE SR,E0
-1024    F6 19 00 00 12 34          18          MOVE16 ($1234).L,(A1)
-102A    51 C9 00 85                19          DBRA.L D1,branchExtLoop
-102E    60 03                      20          BRA.S+ branchExtBra
-1030    61 03                      21          BSR.S+ branchExtBsr
-1032    66 03                      22          BNE.S+ branchExtBcc
+1002    0E 12 08 1E                 9          CLR8 (A2)
+1006    06 C0 10 20                10          ADDIW.L #$1020,D0
+100A    4E 10 11 22                11          CMPIW.L #$1122,(A0)
+100E    71 0A 4B C0                12          EXTUB.L E8
+1012    4D C1                      13          EXTUW.L D1
+1014    71 01 4C C0 1A BC          14          PERM #$0ABC,D0,E1
+101A    4E 7A 08 08                15          MOVEC PCR,D0
+101E    4E 7B 10 0E                16          MOVEC D1,MWR
+1022    71 05 40 C0                17          MOVE SR,E0
+1026    F6 19 00 00 12 34          18          MOVE16 ($1234).L,(A1)
+102C    51 C9 00 83                19          DBRA.L D1,branchExtLoop
+1030    60 01                      20          BRA.S+ branchExtBra
+1032    61 01                      21          BSR.S+ branchExtBsr
+1034    66 01                      22          BNE.S+ branchExtBcc
 ----                               23  
 ----    EQU 10B0                   24          .org $10B0
 ----                               25  branchExtLoop
@@ -35,26 +35,25 @@ ADDR    BYTES                    LINE  SOURCE
 10B6    4E 71                      32          NOP
 ----                               33  
 10B8    32 3D 55 66                34          MOVIW.L #$5566,D1
-10BC    AE 42                      35          MOV3Q #7,D2
-10BE    FE 10 08 01                36          LOAD (A0),E0
-10C2    FE 08 9A 10                37          PADD.B E0,E1,E2
-10C6    FE 00 12 10                38          PADDB D0,D1,D2
-10CA    FE 00 12 14                39          PADDUSB D0,D1,D2
-10CE    FF C0 12 13                40          PSUB.W E8,E9,E10
-10D2    FE 00 12 16                41          PSUBUSB D0,D1,D2
-10D6    FE 00 12 0C                42          PAVGB D0,D1,D2
-10DA    FE 0A 01 07                43          PACK3216 D0,D1,E2
-10DE    FE 3F 9E 00 32 10 AB 78    44          VPERM #$3210AB78,D0,E1,E6
-----                               45  
-----                               46          .fpu 68080
-10E6    F2 00 00 80                47          FMOVE FP0,FP1
-10EA    F2 00 5C 0B                48          FMOVECR #11,FP0
-10EE    F2 00 00 8E                49          FSIN FP0,FP1
-10F2    F2 00 00 90                50          FETOX FP0,FP1
-----                               51  
-----                               52          .end
+10BC    74 07                      35          MOVEQ #7,D2
+10BE    FE 10 01 03                36          VLOADM (A0),V0,#1
+10C2    FE 00 12 10                37          VADD.B V0,V1,V2
+10C6    FE 00 12 14                38          VADDUS.B V0,V1,V2
+10CA    FE 08 9A 13                39          VSUB.W V8,V9,V10
+10CE    FE 00 12 16                40          VSUBUS.B V0,V1,V2
+10D2    FE 00 12 28                41          VAVG.B V0,V1,V2
+10D6    FE 10 01 07                42          PACKPIX V0,V1,(A0)
+10DA    0E C0 54 01                43          VMOVE16 V0,V1
+----                               44
+----                               45          .fpu 68080
+10DE    FC 00 10 01                46          FLOAD.L D0,FP1
+10E2    F2 00 5C 0B                47          FMOVECR #11,FP0
+10E6    F2 00 00 8E                48          FSIN FP0,FP1
+10EA    F2 00 00 90                49          FETOX FP0,FP1
+----                               50
+----                               51          .end
 
-Lines: 52  Errors: 0  Warnings: 0
+Lines: 51  Errors: 0  Warnings: 0
 
 SYMBOL TABLE
 
@@ -66,18 +65,17 @@ _68080_full_additional_surface.branchExtBsr  10B4      prv  lbl
 _68080_full_additional_surface.branchExtLoop  10B0      prv  lbl 
 _68080_full_additional_surface.start  1000      prv  lbl 
 
-Total memory is 122 bytes
+Total memory is 116 bytes
 
 GENERATED OUTPUT
 
 ADDR    BYTES
 ------  -----------------------
-1000    70 01 AE 02 06 C0 10 20 4E 10 11 22 71 0A 4B C0
-1010    4D C1 71 01 4C C0 1A BC 4E 7A 08 08 4E 7B 10 0E
-1020    71 05 40 C0 F6 19 00 00 12 34 51 C9 00 85 60 03
-1030    61 03 66 03
-10B0    4E 71 4E 71 4E 75 4E 71 32 3D 55 66 AE 42 FE 10
-10C0    08 01 FE 08 9A 10 FE 00 12 10 FE 00 12 14 FF C0
-10D0    12 13 FE 00 12 16 FE 00 12 0C FE 0A 01 07 FE 3F
-10E0    9E 00 32 10 AB 78 F2 00 00 80 F2 00 5C 0B F2 00
-10F0    00 8E F2 00 00 90
+1000    70 01 0E 12 08 1E 06 C0 10 20 4E 10 11 22 71 0A
+1010    4B C0 4D C1 71 01 4C C0 1A BC 4E 7A 08 08 4E 7B
+1020    10 0E 71 05 40 C0 F6 19 00 00 12 34 51 C9 00 83
+1030    60 01 61 01 66 01
+10B0    4E 71 4E 71 4E 75 4E 71 32 3D 55 66 74 07 FE 10
+10C0    01 03 FE 00 12 10 FE 00 12 14 FE 08 9A 13 FE 00
+10D0    12 16 FE 00 12 28 FE 10 01 07 0E C0 54 01 FC 00
+10E0    10 01 F2 00 5C 0B F2 00 00 8E F2 00 00 90

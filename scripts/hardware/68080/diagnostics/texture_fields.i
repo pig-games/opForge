@@ -1,0 +1,89 @@
+        ; AMMX 8–11 with repeat zero. Each saved register has its own slot.
+        ; The caller preserves D2–D7 and A2–A6 with MOVEM. D0/D1/A0/A1
+        ; are scratch registers. A7 is used only as the stack pointer.
+SaveBanks .macro
+        LEA saved,A0
+        DATASTM D9,#0,(A0)+
+        DATASTM D11,#0,(A0)+
+        DATASTM D12,#0,(A0)+
+        DATASTM D13,#0,(A0)+
+        DATASTM D17,#0,(A0)+
+        DATASTM D19,#0,(A0)+
+        DATASTM D20,#0,(A0)+
+        DATASTM D21,#0,(A0)+
+        DATASTM D25,#0,(A0)+
+        DATASTM D27,#0,(A0)+
+        DATASTM D28,#0,(A0)+
+        DATASTM D29,#0,(A0)+
+        ADDRSTM A10,#0,(A0)+
+        ADDRSTM A11,#0,(A0)+
+        ADDRSTM A12,#0,(A0)+
+        ADDRSTM A13,#0,(A0)+
+.endmacro
+RestoreBanks .macro
+        LEA saved,A0
+        DATALDM (A0)+,D9,#0
+        DATALDM (A0)+,D11,#0
+        DATALDM (A0)+,D12,#0
+        DATALDM (A0)+,D13,#0
+        DATALDM (A0)+,D17,#0
+        DATALDM (A0)+,D19,#0
+        DATALDM (A0)+,D20,#0
+        DATALDM (A0)+,D21,#0
+        DATALDM (A0)+,D25,#0
+        DATALDM (A0)+,D27,#0
+        DATALDM (A0)+,D28,#0
+        DATALDM (A0)+,D29,#0
+        ADDRLDM (A0)+,A10,#0
+        ADDRLDM (A0)+,A11,#0
+        ADDRLDM (A0)+,A12,#0
+        ADDRLDM (A0)+,A13,#0
+.endmacro
+LoadFields .macro
+        DATALDM (A0)+,D1,#0
+        DATALDM (A0)+,D3,#0
+        DATALDM (A0)+,D4,#0
+        DATALDM (A0)+,D5,#0
+        DATALDM (A0)+,D9,#0
+        DATALDM (A0)+,D11,#0
+        DATALDM (A0)+,D12,#0
+        DATALDM (A0)+,D13,#0
+        DATALDM (A0)+,D17,#0
+        DATALDM (A0)+,D19,#0
+        DATALDM (A0)+,D20,#0
+        DATALDM (A0)+,D21,#0
+        DATALDM (A0)+,D25,#0
+        DATALDM (A0)+,D27,#0
+        DATALDM (A0)+,D28,#0
+        DATALDM (A0)+,D29,#0
+        ADDRLDM (A0)+,A3,#0
+        ADDRLDM (A0)+,A4,#0
+        ADDRLDM (A0)+,A5,#0
+        ADDRLDM (A0)+,A11,#0
+        ADDRLDM (A0)+,A12,#0
+        ADDRLDM (A0)+,A13,#0
+.endmacro
+StoreFields .macro
+        DATASTM D1,#0,(A1)+
+        DATASTM D3,#0,(A1)+
+        DATASTM D4,#0,(A1)+
+        DATASTM D5,#0,(A1)+
+        DATASTM D9,#0,(A1)+
+        DATASTM D11,#0,(A1)+
+        DATASTM D12,#0,(A1)+
+        DATASTM D13,#0,(A1)+
+        DATASTM D17,#0,(A1)+
+        DATASTM D19,#0,(A1)+
+        DATASTM D20,#0,(A1)+
+        DATASTM D21,#0,(A1)+
+        DATASTM D25,#0,(A1)+
+        DATASTM D27,#0,(A1)+
+        DATASTM D28,#0,(A1)+
+        DATASTM D29,#0,(A1)+
+        ADDRSTM A3,#0,(A1)+
+        ADDRSTM A4,#0,(A1)+
+        ADDRSTM A5,#0,(A1)+
+        ADDRSTM A11,#0,(A1)+
+        ADDRSTM A12,#0,(A1)+
+        ADDRSTM A13,#0,(A1)+
+.endmacro

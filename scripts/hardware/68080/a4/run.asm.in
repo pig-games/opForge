@@ -1,0 +1,19 @@
+run@ID@ .block
+        LEA scratch+31,A3
+        MOVE.L A3,D7
+        ANDI.L #$FFFFFFF0,D7
+        MOVEA.L D7,A3
+        LEA @FIRST@(A3),A3
+        MOVEQ #@LAST@,D4
+nextOffset:
+        LEA patterns,A0
+        MOVEQ #@LAST_PATTERN@,D3
+trial:
+        .Prime @WIDTH@
+        @TEST@
+        .Record
+        DBRA D3,trial
+        ADDQ.L #@STEP@,A3
+        DBRA D4,nextOffset
+        RTS
+        .bend  ; run@ID@

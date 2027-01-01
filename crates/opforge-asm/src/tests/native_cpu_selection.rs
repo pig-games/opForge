@@ -801,8 +801,8 @@ fn sequential_cpu_cases() -> Vec<super::native_source_cases::Case> {
         (
             "sequential-cpu-state-and-package-name",
             "68020",
-            ".cpu m68020\n.org 0\n.long 68080\n.cpu \"68080\"\n.fpu 68080\n fnop\n.apollo on\n mov3q #1,d0\n.cpu \"68020\"\n.long 68080\n.end\n".into(),
-            Some(vec![0, 1, 9, 0xf0, 0xf2, 0x80, 0, 0, 0xa2, 0x40, 0, 1, 9, 0xf0]),
+            ".cpu m68020\n.org 0\n.long 68080\n.cpu \"68080\"\n.fpu 68080\n fnop\n.apollo on\n moveq #1,d0\n.cpu \"68020\"\n.long 68080\n.end\n".into(),
+            Some(vec![0, 1, 9, 0xf0, 0xf2, 0x80, 0, 0, 0x70, 0x01, 0, 1, 9, 0xf0]),
         ),
         ("sequential-cpu-zero-page-indirect-control", "65c02", ".cpu 65c02\n.org 0\nptr .const $20\n lda (ptr)\n sta (ptr+1)\n".into(), Some(vec![0xb2,0x20,0x92,0x21])),
         ("sequential-cpu-indexed-indirect-jump-control", "65c02", ".cpu 65c02\n.org 0\nptr .const $1234\n jmp (ptr,x)\n".into(), Some(vec![0x7c,0x34,0x12])),
@@ -2169,50 +2169,36 @@ fn native_m68080_immediate_word_range_fs_uae() {
 fn native_m68080_register_projections_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
         (
-            "ammx-control",
-            ".apollo on\n    PADD.B D0,D1,D2",
-            Some(&[0xfe, 0x00, 0x12, 0x10]),
+            "vector-control",
+            "VAND V0,V1,V2",
+            Some(&[0xfe, 0x00, 0x12, 0x08]),
         ),
         (
-            "bank-and-index-load",
-            ".apollo on\n    LOAD (B2),E8",
-            Some(&[0xff, 0x52, 0x00, 0x01]),
+            "high-vector",
+            "VAND (A2)+,V17,V31",
+            Some(&[0xfe, 0xda, 0x1f, 0x08]),
         ),
         (
-            "bank-register-load",
-            ".apollo on\n    LOAD (A0),E0",
-            Some(&[0xfe, 0x10, 0x08, 0x01]),
+            "banked-data",
+            "DATASTM D8,#0,(A0)",
+            Some(&[0xfe, 0x10, 0x80, 0x00]),
         ),
         (
-            "bank-register-store",
-            ".apollo on\n    STORE E15,(B0)",
-            Some(&[0xff, 0x90, 0x70, 0x04]),
+            "fp-control",
+            "FADD FP0,FP1,FP2",
+            Some(&[0xfc, 0x00, 0x12, 0xe8]),
         ),
         (
-            "data-register-load",
-            ".apollo on\n    LOAD (A0),D0",
-            Some(&[0xfe, 0x10, 0x00, 0x01]),
+            "fp-high",
+            "FMUL FP8,FP16,FP24",
+            Some(&[0xfc, 0xc8, 0x08, 0xeb]),
         ),
-        (
-            "fpu-bank-add",
-            ".fpu 68080\n    FADD.W D0,E1,E2",
-            Some(&[0x77, 0x41, 0xf2, 0x00, 0x50, 0xa2]),
-        ),
-        (
-            "fpu-control",
-            ".fpu 68080\n    FMUL FP0,FP1",
-            Some(&[0xf2, 0x00, 0x00, 0xa3]),
-        ),
-        (
-            "fpu-mixed-high",
-            ".fpu 68080\n    FMUL.W E4,FP3,E13",
-            Some(&[0x7d, 0x64, 0xf2, 0x04, 0x51, 0xa3]),
-        ),
-        (
-            "fpu-mixed",
-            ".fpu 68080\n    FMUL.W E4,FP3,E5",
-            Some(&[0x7d, 0x54, 0xf2, 0x04, 0x51, 0xa3]),
-        ),
+        ("retired-packed", "PADD.B D0,D1,D2", None),
+        ("retired-bank-load", "LOAD (B2),E8", None),
+        ("retired-bank-store", "STORE E15,(B0)", None),
+        ("retired-fpu-bank", "FADD.W D0,E1,E2", None),
+        ("retired-two-operand-fpu", "FMUL FP0,FP1", None),
+        ("retired-mixed-fpu", "FMUL.W E4,FP3,E13", None),
     ];
     run_motorola_catalog_cases("68080", "", cases);
 }
@@ -2222,39 +2208,76 @@ fn native_m68080_register_projections_fs_uae() {
 fn native_m68080_tex_expression_paths_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
         (
-            "tex8",
-            "TEX8.512 (A0,(A1,A2)),D0",
-            Some(&[0xfe, 0x30, 0x20, 0x3e, 0x98, 0x60]),
+            "tex",
+            "TEX (A0,A2,A1*D3),D4",
+            Some(&[0xfe, 0x30, 0x34, 0x3e, 0x10, 0x02]),
         ),
         (
-            "tex16",
-            "TEX16.256 (A0,(A1,A2)),D1",
-            Some(&[0xfe, 0x30, 0x21, 0x3e, 0x9a, 0x51]),
+            "rex",
+            "REX D4,(A0,A2,A1*D3)",
+            Some(&[0xfe, 0x30, 0x34, 0x3f, 0x10, 0x02]),
         ),
         (
-            "tex24",
-            "TEX24.64 (A0,(A1,A2))*D0,D2",
-            Some(&[0xfe, 0x30, 0x22, 0x3e, 0x9e, 0x82]),
+            "tex-rex-coordinates",
+            "TEX (A0,A1,A3*D4),D5\n REX D5,(A0,A1,A3*D4)",
+            Some(&[
+                0xfe, 0x30, 0x45, 0x3e, 0x30, 0x01, 0xfe, 0x30, 0x45, 0x3f, 0x30, 0x01,
+            ]),
         ),
         (
-            "tex24-register-projection",
-            "TEX24.64 (A7,(A6,A5)) * d0,D7",
-            Some(&[0xfe, 0x37, 0x57, 0x3e, 0xee, 0x82]),
+            "apollo-off-texture-banks",
+            ".apollo off\n TEX (A2,A11,A12*D5),D1\n REX D17,(A2,A3,A4*D5)",
+            Some(&[
+                0xfe, 0x32, 0x51, 0x3e, 0xc0, 0x0b, 0xfe, 0x72, 0x51, 0x3f, 0x40, 0x03,
+            ]),
         ),
         (
-            "texb-address-on-left",
-            "TEX.B (A0,A1*D3,A2),D4",
-            Some(&[0xfe, 0x30, 0x24, 0x3e, 0x90, 0x30]),
+            "apollo-off-retired-tex",
+            ".apollo off\n TEX8.512 (A0,(A1,A2)),D0",
+            None,
+        ),
+        ("retired-tex8", "TEX8.512 (A0,(A1,A2)),D0", None),
+        ("retired-tex16", "TEX16.256 (A0,(A1,A2)),D1", None),
+        ("retired-tex24", "TEX24.64 (A0,(A1,A2))*D0,D2", None),
+        ("retired-texb", "TEX.B (A0,A1*D3,A2),D4", None),
+        ("retired-mov3q", "MOV3Q #7,D3", None),
+        (
+            "tex-field-upper-base",
+            "TEX (A14,A5,A3*D4),D6",
+            Some(&[0xff, 0x36, 0x46, 0x3e, 0x30, 0x05]),
         ),
         (
-            "texb-address-on-right",
-            "TEX.B (A0,D3*A1,A2),D4",
-            Some(&[0xfe, 0x30, 0x24, 0x3e, 0x90, 0x30]),
+            "tex-field-aliases",
+            "tex (b6,a5,a3*d4),d6\n rex e14,(a6,a5,a3*d4)",
+            Some(&[
+                0xff, 0x36, 0x46, 0x3e, 0x30, 0x05, 0xfe, 0x76, 0x46, 0x3f, 0x30, 0x05,
+            ]),
         ),
-        ("tex24-wrong-modifier", "TEX24.64 (A0,(A1,A2))*D1,D2", None),
-        ("tex24-wrong-shape", "TEX24.64 (A0,A1,A2)*D0,D2", None),
-        ("tex24-reversed", "TEX24.64 D0*(A0,(A1,A2)),D2", None),
-        ("tex8-wrong-shape", "TEX8.512 (A0,A1,A2),D0", None),
+        (
+            "tex-field-limit",
+            "REX E23,(B7,B7,B7*D7)",
+            Some(&[0xff, 0x77, 0x7f, 0x3f, 0xf0, 0x0f]),
+        ),
+        (
+            "tex-independent-coordinates",
+            "TEX (A0,A9,A3*D4),D17\n REX D17,(A0,A1,A11*D4)\n TEX (A0,SP,B3*D4),D5",
+            Some(&[
+                0xfe, 0x70, 0x41, 0x3e, 0x30, 0x09, 0xfe, 0x70, 0x41, 0x3f, 0xb0, 0x01, 0xfe, 0x30,
+                0x45, 0x3e, 0xb0, 0x07,
+            ]),
+        ),
+        ("tex-field-base", "TEX (A16,A5,A3*D4),D6", None),
+        ("tex-field-x", "TEX (A14,A16,A3*D4),D6", None),
+        ("tex-field-y", "REX D22,(A6,A5,A16*D4)", None),
+        ("tex-field-b-y", "REX D22,(A6,A5,B8*D4)", None),
+        ("tex-width-8", "TEX (A0,A1,A3*D8),D17", None),
+        ("rex-width-13", "REX D17,(A0,A1,A3*D13)", None),
+        ("tex-width-21", ".apollo off\n TEX (A2,A3,A4*D21),D1", None),
+        ("rex-width-29", "REX D5,(A0,A1,A3*D29)", None),
+        ("rex-width-e0", "REX D5,(A0,A1,A3*E0)", None),
+        ("tex-field-stride", "TEX (A14,A5,A3*D32),D6", None),
+        ("tex-field-e-stride", "REX D22,(A6,A5,A3*E24)", None),
+        ("tex-field-nondata", "TEX (A14,A5,A3*A4),D6", None),
     ];
     run_motorola_catalog_cases("68080", ".apollo on\n", cases);
 }
@@ -2263,16 +2286,8 @@ fn native_m68080_tex_expression_paths_fs_uae() {
 #[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh 68080 immediate triple proof"]
 fn native_m68080_immediate_triples_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
-        (
-            "storem3",
-            "STOREM3 D0,#3,(A0)",
-            Some(&[0xfe, 0x10, 0x03, 0x26]),
-        ),
-        (
-            "storem3-banked",
-            "STOREM3 E16,#0,(B7)",
-            Some(&[0xff, 0x97, 0x80, 0x26]),
-        ),
+        ("storem3", "STOREM3 D0,#3,(A0)", None),
+        ("storem3-banked", "STOREM3 E16,#0,(B7)", None),
         (
             "perm-banked-source",
             "PERM #$0abc,E0,D1",
@@ -2724,23 +2739,296 @@ fn native_z80_signed_index_displacements_fs_uae() {
 }
 
 #[test]
-#[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh four-operand 68080 proof"]
-fn native_m68080_vperm_four_operands_fs_uae() {
+#[ignore = "requires FS-UAE and fresh 68080 register BANK assembly proof"]
+fn native_m68080_banked_eor_fs_uae() {
+    let cases = catalog_instruction_cases(
+        "68080",
+        "",
+        &[
+            (
+                "eor-widths",
+                "EOR.B D23,D24\n EOR.W D31,D0\n EOR.L D7,D8",
+                Some(&[
+                    0x71, 0x0b, 0xbf, 0, 0x71, 0x0c, 0xbf, 0x40, 0x71, 1, 0xbf, 0x80,
+                ]),
+            ),
+            (
+                "eor-directions",
+                "EOR.L D15,D16\n EOR.L D16,D15\n EOR.L D7,D0",
+                Some(&[0x71, 6, 0xbf, 0x80, 0x71, 9, 0xb1, 0x87, 0xbf, 0x80]),
+            ),
+            ("eor-address", "EOR.L D9,A0", None),
+            ("eor-three", "EOR.L D15,D16,D17", None),
+        ],
+    );
+    let (root, image) = super::native_source_cases::guest_image_for(&["68080"]);
+    super::native_source_cases::run_source_language_batch(&root, &image, &cases, cases.len());
+}
+
+#[test]
+#[ignore = "requires FS-UAE and fresh 68080 memory BANK assembly proof"]
+fn native_m68080_banked_memory_add_cmp_fs_uae() {
+    let cases = catalog_instruction_cases(
+        "68080",
+        "",
+        &[
+            (
+                "memory-long",
+                "ADD.L (A0),D15\n CMP.L (A0),D15\n ADD.L D15,(A0)",
+                Some(&[
+                    0x71, 1, 0xde, 0x90, 0x71, 1, 0xbe, 0x90, 0x71, 4, 0xdf, 0x90,
+                ]),
+            ),
+            (
+                "memory-byte",
+                "ADD.B (A2)+,D16\n CMP.B (A2)+,D16\n ADD.B D16,(A2)+",
+                Some(&[
+                    0x71, 2, 0xd0, 0x1a, 0x71, 2, 0xb0, 0x1a, 0x71, 8, 0xd1, 0x1a,
+                ]),
+            ),
+            (
+                "memory-word",
+                "ADD.W -(A5),D27\n CMP.W -(A5),D27\n ADD.W D27,-(A5)",
+                Some(&[
+                    0x71, 3, 0xd6, 0x65, 0x71, 3, 0xb6, 0x65, 0x71, 0x0c, 0xd7, 0x65,
+                ]),
+            ),
+            (
+                "memory-low",
+                "ADD.L (A0),D7\n CMP.L (A0),D7\n ADD.L D7,(A0)",
+                Some(&[0xde, 0x90, 0xbe, 0x90, 0xdf, 0x90]),
+            ),
+            ("memory-cmp-write", "CMP.L D15,(A0)", None),
+            ("memory-upper-base", "ADD.L D15,(A8)", None),
+            ("memory-register-range", "ADD.W (A0),D32", None),
+        ],
+    );
+    let (root, image) = super::native_source_cases::guest_image_for(&["68080"]);
+    super::native_source_cases::run_source_language_batch(&root, &image, &cases, cases.len());
+}
+
+#[test]
+#[ignore = "requires FS-UAE and fresh 68080 counter assembly proof"]
+fn native_m68080_counter_widths_fs_uae() {
+    let cases = catalog_instruction_cases(
+        "68080",
+        ".fpu 68080\n",
+        &[
+            (
+                "dbcc-width",
+                "DBNE D0,next\nnext: DBNE.L D0,last\nlast: NOP",
+                Some(&[0x56, 0xc8, 0, 2, 0x56, 0xc8, 0, 3, 0x4e, 0x71]),
+            ),
+            (
+                "dbcc-bank",
+                "first: DBF.W D15,next\nnext: NOP\n DBNE.L D31,first",
+                Some(&[
+                    0x71, 5, 0x51, 0xcf, 0, 2, 0x4e, 0x71, 0x71, 15, 0x56, 0xcf, 0xff, 0xf5,
+                ]),
+            ),
+            (
+                "fdbcc-width",
+                "FDBEQ.W D0,next\nnext: FDBNE.L D7,last\nlast: NOP",
+                Some(&[0xf2, 0x48, 0, 1, 0, 2, 0xf2, 0x4f, 0, 14, 0, 3, 0x4e, 0x71]),
+            ),
+            ("dbcc-odd", "DBRA D0,$1007", None),
+            ("dbcc-bank-odd", "DBNE.L D31,$1009", None),
+            ("fdbcc-odd", "FDBNE D0,$1009", None),
+        ],
+    );
+    let (root, image) = super::native_source_cases::guest_image_for(&["68080"]);
+    super::native_source_cases::run_source_language_batch(&root, &image, &cases, cases.len());
+}
+
+#[test]
+#[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh current MAC native assembly proof"]
+fn native_m68080_current_mac_directions_fs_uae() {
+    let cases: &[(&str, &str, Option<&[u8]>)] = &[
+        ("acc-read", "MOVEC ACC0,D0", Some(&[0x4e, 0x7a, 8, 0x1c])),
+        (
+            "acc-write",
+            "MOVEC D1,ACC1",
+            Some(&[0x4e, 0x7b, 0x18, 0x1d]),
+        ),
+        ("pair", "MULS.L D17,D26:D19", Some(&[0x4c, 1, 0x3e, 0x9a])),
+        ("plain", "MAAC D1,D2,ACC0", Some(&[0x4c, 1, 0x20, 0x20])),
+        (
+            "acc-visible-msac",
+            "MSAC D0,D1<<,ACC0\n MSAC D2,D1<<,ACC1\n MSAC D5,D1<<,ACC0\n MSAC D6,D1<<,ACC1",
+            Some(&[
+                0x4c, 0x00, 0x1c, 0x24, 0x4c, 0x02, 0x1c, 0x35, 0x4c, 0x05, 0x1c, 0x24, 0x4c, 0x06,
+                0x1c, 0x35,
+            ]),
+        ),
+        (
+            "mac-index-and-displacement",
+            "MAAC.L 6(A0,D2.L*4),D17,ACC0\n MAAC.L 6(A8),D17,ACC0",
+            Some(&[
+                0x4c, 0x30, 0x10, 0xa0, 0x2c, 0x06, 0x4c, 0x28, 0x11, 0xa0, 0, 6,
+            ]),
+        ),
+        (
+            "immediate",
+            "MAAC.L #$12345678,D2,ACC0",
+            Some(&[0x4c, 0x3c, 0x20, 0x20, 0x12, 0x34, 0x56, 0x78]),
+        ),
+        ("left", "MAAC D1,D2<<,ACC0", Some(&[0x4c, 1, 0x20, 0x24])),
+        (
+            "right-banked",
+            "MSAC.L D31,D16>>,ACC1",
+            Some(&[0x4c, 7, 0x0f, 0xbd]),
+        ),
+        (
+            "dual-left",
+            "MAAAC D8,D9<<,ACC0,ACC1",
+            Some(&[0x4c, 0, 0x11, 0x74]),
+        ),
+        (
+            "dual-memory",
+            "MASAC.L (A3)+,D17>>,ACC1,ACC0",
+            Some(&[0x4c, 0x1b, 0x14, 0xad]),
+        ),
+        (
+            "dual-plain",
+            "MSSAC D3,D4,ACC1,ACC1",
+            Some(&[0x4c, 3, 0x4c, 0x31]),
+        ),
+        ("invalid-shift", "MAAC D0,D1<<>>,ACC0", None),
+        ("invalid-targets", "MASAC D0,D1>>,ACC0,ACC0", None),
+        ("invalid-class", "MAAC D0,A1>>,ACC0", None),
+    ];
+    run_motorola_catalog_cases("68080", "", cases);
+}
+
+#[test]
+#[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh scaled 68080 EA proof"]
+fn native_m68080_current_scaled_eas_fs_uae() {
     let cases: &[(&str, &str, Option<&[u8]>)] = &[
         (
-            "ordinary-registers",
-            "VPERM #$3210AB78,D0,E1,E6",
-            Some(&[0xfe, 0x3f, 0x9e, 0, 0x32, 0x10, 0xab, 0x78]),
+            "fixed-vmove-addresses",
+            "VMOVE8 16(A10),V17\n VMOVE16 $1234.L,V17\n VMOVE16 16(A2),(A9)+",
+            Some(&[
+                0x0e, 0xea, 0x45, 0x81, 0, 16, 0x0e, 0xf9, 0x54, 0x81, 0, 0, 0x12, 0x34, 0x0e,
+                0xea, 0x54, 0x59, 0, 16,
+            ]),
         ),
         (
-            "banked-registers",
-            "VPERM #$76543210,E8,E9,E10",
-            Some(&[0xff, 0xff, 0x12, 0, 0x76, 0x54, 0x32, 0x10]),
+            "scaled-lea-then-vmove",
+            "LEA 0(A0,D3.W*4),A2\n VMOVE16 (A2),(A1)",
+            Some(&[0x45, 0xf0, 0x34, 0, 0x0e, 0xd2, 0x54, 0x11]),
         ),
+        ("vmove-indexed", "VMOVE16 (A0,D3.W*4),(A1)", None),
+        ("vmove-absolute-short", "VMOVE16 $1234.W,V17", None),
+        ("vmove-full", "VMOVE16 6.L(A0,D1.W*4),V31", None),
+        ("vmove-pc", "VMOVE16 4(PC),V1", None),
+        ("vmove-pc-indexed", "VMOVE16 (PC,D1.W),V1", None),
+        ("vmove8-indexed", "VMOVE8 (A0,D1.W*4),V1", None),
+        ("vmove-masked-indexed", "VMOVE16.WM 4(A0,D1.W*4),V1", None),
+        ("vmove-destination", "VMOVE16 V1,4(A0)", None),
+        (
+            "base",
+            "VMOVE16C (A0),V31,D16",
+            Some(&[4, 0xd0, 0x0c, 0xc7]),
+        ),
+        (
+            "displaced",
+            "VMOVE16C 6(A0),V31,D16",
+            Some(&[4, 0xe8, 0x0c, 0xc7, 0, 6]),
+        ),
+        (
+            "no-displacement",
+            "VMOVE16C (A0,D1.W),V31,D16",
+            Some(&[4, 0xf0, 0x0c, 0xc7, 0x10, 0]),
+        ),
+        (
+            "tuple",
+            "VMOVE16C (6,A0,D1.W*4),V31,D16",
+            Some(&[4, 0xf0, 0x0c, 0xc7, 0x14, 6]),
+        ),
+        // Count uses W2[15:12] for bits 3..0 and W2[11] for bit 4.
+        (
+            "unscaled",
+            "VMOVE16C 6(A0,D1.W),V31,D16",
+            Some(&[0x04, 0xf0, 0x0c, 0xc7, 0x10, 6]),
+        ),
+        (
+            "scaled",
+            "VMOVE16C 6(A0,D1.W*4),V31,D16",
+            Some(&[0x04, 0xf0, 0x0c, 0xc7, 0x14, 6]),
+        ),
+        (
+            "scaled-low-count",
+            "VMOVE16C 6(A0,D1.W*4),V31,D8",
+            Some(&[0x04, 0xf0, 0x84, 0xc7, 0x14, 6]),
+        ),
+        (
+            "vector-memory",
+            "VAND 4(A2,D1.W*2),V1,V2",
+            Some(&[0xfe, 0x32, 0x12, 8, 0x12, 4]),
+        ),
+        (
+            "fpu-source",
+            "FADD.L 6(A3,D2.L*4),FP4,FP5",
+            Some(&[0xfc, 0x33, 0x45, 8, 0x2c, 6]),
+        ),
+        (
+            "fpu-destination",
+            "FSTORE.S FP15,4(A2,A1.L*8)",
+            Some(&[0xfc, 0x32, 0xf0, 0x22, 0x9e, 4]),
+        ),
+        (
+            "pc-forward",
+            "FLOAD.L after(PC,D1.W*4),FP20\nafter: NOP",
+            Some(&[0xfc, 0xbb, 0x40, 1, 0x14, 2, 0x4e, 0x71]),
+        ),
+        (
+            "pc-backward",
+            "NOP\nbefore: NOP\n FLOAD.L before(PC,D1.W*4),FP20",
+            Some(&[0x4e, 0x71, 0x4e, 0x71, 0xfc, 0xbb, 0x40, 1, 0x14, 0xfa]),
+        ),
+        (
+            "pc-literal",
+            "FLOAD.L 14(PC,D1.W*4),FP20",
+            Some(&[0xfc, 0xbb, 0x40, 1, 0x14, 14]),
+        ),
+        (
+            "explicit-one",
+            "VMOVE16C 6(A0,D1.W*1),V31,D16",
+            Some(&[4, 0xf0, 0x0c, 0xc7, 0x10, 6]),
+        ),
+        (
+            "folded",
+            "VMOVE16C 6(A0,D1.W*(2+2)),V31,D16",
+            Some(&[4, 0xf0, 0x0c, 0xc7, 0x14, 6]),
+        ),
+        (
+            "scalar",
+            "MOVE.L 6(A0,D1.W*4),D7",
+            Some(&[0x2e, 0x30, 0x14, 6]),
+        ),
+        ("invalid-scale", "VMOVE16C 6(A0,D1.W*3),V31,D16", None),
+        ("invalid-index", "VMOVE16C 6(A0,D1.B*4),V31,D16", None),
+        ("two-factors", "VMOVE16C 6(A0,D1.W*2*4),V31,D16", None),
+        (
+            "unresolved-scale",
+            "VMOVE16C 6(A0,D1.W*missing),V31,D16",
+            None,
+        ),
+        ("memory-indirect", "VAND ([4,A2,D1.W],8),V1,V2", None),
+    ];
+    run_motorola_catalog_cases("68080", "", cases);
+}
+
+#[test]
+#[ignore = "requires OPFORGE_CPU_PARITY_IMAGE and fresh retired VPERM rejection proof"]
+fn native_m68080_retired_vperm_rejects_fs_uae() {
+    let cases: &[(&str, &str, Option<&[u8]>)] = &[
+        ("ordinary-registers", "VPERM #$3210AB78,D0,E1,E6", None),
+        ("banked-registers", "VPERM #$76543210,E8,E9,E10", None),
         (
             "forward-pattern",
             "VPERM #pattern,D0,E1,E6\npattern = $3210AB78",
-            Some(&[0xfe, 0x3f, 0x9e, 0, 0x32, 0x10, 0xab, 0x78]),
+            None,
         ),
         ("missing-destination", "VPERM #$3210AB78,D0,E1", None),
         (
@@ -3598,7 +3886,7 @@ fn native_m680x_auto_index_fs_uae() {
     run_catalog_cases(&["motorola6800"], &cases);
 }
 
-fn run_motorola_catalog_cases(
+pub(super) fn run_motorola_catalog_cases(
     cpu: &str,
     preamble: &str,
     instructions: &[(&str, &str, Option<&[u8]>)],
@@ -3701,6 +3989,11 @@ fn native_m68k_attached_branch_qualifier_fs_uae() {
                     "spaced-short-near-target",
                     "BRA.S +target\n nop\ntarget:\n nop",
                     Some(&[0x60, 0x02, 0x4e, 0x71, 0x4e, 0x71]),
+                ),
+                (
+                    "ordinary-odd-displacement",
+                    "BRA.B $1003\n BNE.S $1005",
+                    (cpu != "m68080").then_some(&[0x60, 0x01, 0x66, 0x01]),
                 ),
                 (
                     "attached-short-near-target",

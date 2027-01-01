@@ -34,6 +34,7 @@
 	.use opforge.platform.memory as memory
 	.use opforge.assembler.source.archive_build as archiveBuild
 	.include "../../debug/hotspot_telemetry.i"
+	.include "../../debug/memory_telemetry.i"
 	.include "../../debug/capture_telemetry.i"
 	.include "../../debug/capture_lifetime.i"
 	.pub

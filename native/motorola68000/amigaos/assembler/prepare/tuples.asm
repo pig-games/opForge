@@ -5,6 +5,8 @@
 	.use opforge.assembler.prepare.expression as expression
 	.use opforge.assembler.prepare.products as products
 	.use opforge.assembler.prepare.nested_operands as nested
+	.use opforge.assembler.prepare.shapes as shapes
+	.use opforge.assembler.source.records as source
 	.use opforge.vm.prvm.abi as abi
 	.priv
 STATUS_OK = nested.STATUS_OK
@@ -62,8 +64,17 @@ next
 	beq.w product
 	cmpi.b #abi.PRVM_TOKEN_KIND_OPEN_PAREN, (a0)
 	beq.w grouped
+	cmpi.b #nested.RAW_PLACEHOLDER, (a0)
+	beq.w placeholder
 	jsr expression.capsuleSpan
 	bne.w bad
+	bra.w leaf
+placeholder
+	; Omitted items occupy one prepared token, only in three-slot tuples.
+	cmpi.l #2, d2
+	beq.w bad
+	moveq #3, d2
+	moveq #1, d1
 	bra.w leaf
 product
 	moveq #0, d1
@@ -77,7 +88,7 @@ leaf
 	bsr.w retain
 	bra.w delimiter
 grouped
-	bsr.w groupedCapsule
+	bsr.w groupedLeaf
 	bne.w bad
 delimiter
 	addq.l #1, d4
@@ -179,15 +190,26 @@ advance
 	.bend  ; retain
 
 ; A0/A1=remaining sequence, D4/D5 as above. D0/CCR=status.
-; A0 advances past the whole group. Its selected span is only the
-; inner capsule. The nested parser validates every enclosing pair.
-groupedCapsule	.block
+; Keep a complete member intact for the package's field check. A plain
+; grouped scalar still exposes only its validated inner capsule.
+groupedLeaf	.block
 	movem.l a1/a6, -(sp)
 	jsr nested.rawSpan
 	bne.w done
 	movea.l a6, a1
+	jsr shapes.memberKind
+	beq.w capsule
+	cmpi.l #shapes.MEMBER_PACKAGE, d0
+	beq.w selected
+	; A later exact declaration won. Select the proven inner capsule
+	; and retain the original outer span in A6 for advancing the cursor.
+	addq.l #1, a0
+	suba.w #source.TUPLE_SUFFIX_BYTES, a1
+	bra.w selected
+capsule
 	jsr nested.capsuleView
 	bne.w done
+selected
 	cmp.l d5, d4
 	bne.w ready
 	movea.l a0, a4
@@ -199,6 +221,6 @@ done
 	movem.l (sp)+, a1/a6
 	tst.l d0
 	rts
-	.bend  ; groupedCapsule
+	.bend  ; groupedLeaf
 	.endsection
 	.endmodule

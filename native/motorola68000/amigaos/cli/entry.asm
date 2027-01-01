@@ -227,7 +227,7 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "      --input-asm-ext EXT  Source suffix (repeat to replace asm,s)", 10
 	.byte "      --input-inc-ext EXT  Extra drawer suffix (repeat to replace inc,i)", 10
 	.byte "      --cpu CPU         Initial target, overrides OPFORGE_CPU", 10
-	.byte "      --runtime-package FILE  Explicit BS54 runtime package", 10
+	.byte "      --runtime-package FILE  Explicit BS55 runtime package", 10
 	.byte "      --incremental-dir DIR  Module cache directory (default build/ofm)", 10
 	.byte "      --rebuild         Rebuild cached modules", 10
 	.byte "      --reference-modules  Preserve shared module preparation", 10
@@ -257,7 +257,7 @@ UsageText	.byte "Usage: opforge [OPTIONS] FILE|DIRECTORY", 10
 	.byte "OPFORGE_INCLUDE_PATHS use semicolons and precede -M and -I.", 10
 	.byte "Root-file directory is the default module/include search root.", 10
 	.byte "Source .output filenames are literal; no request means validation only.", 10, 0
-VersionText	.byte "opForge native 1.0.0-beta.1 | BS54", 10, 0
+VersionText	.byte "opForge native 1.0.0-beta.1 | BS55", 10, 0
 ArgumentError	.byte "opforge: invalid or unsupported arguments (see --help)", 10, 0
 EnvironmentError	.byte "opforge: invalid or unreadable default for ", 0
 InputError	.byte "opforge: invalid input; expected a source file or drawer with exactly one matching main.* (bounded paths)", 10, 0

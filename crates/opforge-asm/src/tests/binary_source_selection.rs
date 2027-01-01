@@ -1,5 +1,6 @@
 //! F2: package-controlled operand matching and semantic/TABL composition.
 use super::*;
+use crate::native_runtime_package::inspect;
 use vm::binary_source_package::{BinarySourcePackage, CandidateRecipe, Projection};
 
 const INDEXED: &str = include_str!("../../fixtures/binary-source/indexed-boundaries.asm");
@@ -178,19 +179,17 @@ fn binary_selection_self_host_immediate_indirect_oracle_and_package() {
             && bytes[row + 2] == 1
             && bytes[row + 3] == 8 // immediate_direct, matching the indirect oracle
             && bytes[row + 5] == 9
-            && u16::from_be_bytes(bytes[row + 10..row + 12].try_into().unwrap()) == 2
+            && inspect::detail_word(&bytes, row, 4).unwrap() == 2
             && {
-                let stages =
-                    u32::from_be_bytes(bytes[row + 12..row + 16].try_into().unwrap()) as usize;
-                let guard =
-                    u32::from_be_bytes(bytes[stages + 8..stages + 12].try_into().unwrap()) as usize;
-                let encode = stages + 12;
-                let inputs =
-                    u32::from_be_bytes(bytes[encode + 8..encode + 12].try_into().unwrap()) as usize;
+                let sequence = inspect::inputs(&bytes, row).unwrap();
+                let stages = sequence[0];
+                let guard = inspect::stage_inputs(&bytes, stages).unwrap()[0];
+                let encode = sequence[1];
+                let inputs = inspect::stage_inputs(&bytes, encode).unwrap();
                 bytes[stages] == 0
                     && bytes[encode] == 1
                     && bytes[guard..guard + 4] == [8, 1, 0, 1]
-                    && [bytes[inputs], bytes[inputs + 12], bytes[inputs + 24]] == [3, 0, 8]
+                    && [bytes[inputs[0]], bytes[inputs[1]], bytes[inputs[2]]] == [3, 0, 8]
             }
     }));
 }
@@ -246,7 +245,7 @@ fn binary_selection_repeated_forward_call_rust_oracle() {
             && bytes[row + 2] == 3
             && bytes[row + 3] == 1
             && bytes[row + 5] == 5
-            && u16::from_be_bytes(bytes[row + 10..row + 12].try_into().unwrap()) == 4
+            && inspect::detail_word(&bytes, row, 4).unwrap() == 4
     }));
 }
 
@@ -285,20 +284,18 @@ fn binary_selection_displacement_package_recipe() {
         u16::from_be_bytes(bytes[row..row + 2].try_into().unwrap()) == jsr
             && bytes[row + 3] == 1
             && bytes[row + 5] == 9
-            && u16::from_be_bytes(bytes[row + 10..row + 12].try_into().unwrap()) == 2
+            && inspect::detail_word(&bytes, row, 4).unwrap() == 2
             && {
-                let stages =
-                    u32::from_be_bytes(bytes[row + 12..row + 16].try_into().unwrap()) as usize;
-                let guard =
-                    u32::from_be_bytes(bytes[stages + 8..stages + 12].try_into().unwrap()) as usize;
-                let encode = stages + 12;
-                let inputs =
-                    u32::from_be_bytes(bytes[encode + 8..encode + 12].try_into().unwrap()) as usize;
+                let sequence = inspect::inputs(&bytes, row).unwrap();
+                let stages = sequence[0];
+                let guard = inspect::stage_inputs(&bytes, stages).unwrap()[0];
+                let encode = sequence[1];
+                let inputs = inspect::stage_inputs(&bytes, encode).unwrap();
                 bytes[stages] == 0
                     && bytes[encode] == 1
                     && bytes[guard..guard + 4] == [14, 0, 0, 2]
                     && u16::from_be_bytes(bytes[encode + 4..encode + 6].try_into().unwrap()) == 3
-                    && [bytes[inputs], bytes[inputs + 12], bytes[inputs + 24]] == [11, 12, 14]
+                    && [bytes[inputs[0]], bytes[inputs[1]], bytes[inputs[2]]] == [11, 12, 14]
             }
     }));
 }
@@ -398,16 +395,7 @@ fn binary_selection_distinguishes_register_and_direct_shapes() {
     let resolved = core.resolve_pipeline("m68020", None).unwrap();
     let package = BinarySourcePackage::prepare(&core, &resolved).unwrap();
     let bytes = prepare_package(&core, &resolved).unwrap();
-    let rows = u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as usize;
-    let count = u32::from_be_bytes(bytes[20..24].try_into().unwrap()) as usize;
-    let serialized = (0..count)
-        .map(|index| {
-            &bytes[rows + index * crate::native_runtime_package::ROW
-                ..rows
-                    + index * crate::native_runtime_package::ROW
-                    + crate::native_runtime_package::ROW]
-        })
-        .collect::<Vec<_>>();
+    let serialized = inspect::rows(&bytes).unwrap();
     for (mnemonic, qualifier, shape, priority, expected_shape) in [
         ("move", 2, "immediate_register", 81, 3),
         ("move", 2, "immediate_direct", 122, 8),
@@ -423,13 +411,14 @@ fn binary_selection_distinguishes_register_and_direct_shapes() {
                     && candidate.priority == priority
             })
             .unwrap();
-        assert!(serialized.iter().any(|row| {
-            u16::from_be_bytes(row[0..2].try_into().unwrap()) == candidate.mnemonic
-                && row[2] == qualifier + 1
-                && row[4] == candidate.owner_rank
-                && u16::from_be_bytes(row[6..8].try_into().unwrap()) == priority
-                && u16::from_be_bytes(row[20..22].try_into().unwrap()) == candidate.mode
-                && row[3] == expected_shape
+        assert!(serialized.iter().any(|&row| {
+            u16::from_be_bytes(bytes[row..row + 2].try_into().unwrap()) == candidate.mnemonic
+                && bytes[row + 2] == qualifier + 1
+                && bytes[row + 4] == candidate.owner_rank
+                && inspect::word(&bytes, inspect::detail(&bytes, row).unwrap()).unwrap() == priority
+                && inspect::word(&bytes, inspect::detail(&bytes, row).unwrap() + 10).unwrap()
+                    == candidate.mode
+                && bytes[row + 3] == expected_shape
         }));
     }
 }

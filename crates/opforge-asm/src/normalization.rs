@@ -44,6 +44,7 @@ pub(crate) fn normalize_opforge_diagnostics(text: &str) -> NormalizedErrorClass 
             "is only supported on",
             "requires .cpu 68080",
             "apollo-gated on m68080",
+            "not part of the current m68080 decoder",
             "requires an active .fpu target on",
             "unsupported mode in full-profile build",
         ],
@@ -330,6 +331,14 @@ ERROR: No instruction found for BOGUS"#;
 ]"#;
         assert_eq!(
             normalize_opforge_diagnostics(diagnostics),
+            NormalizedErrorClass::UnsupportedCpuFeature
+        );
+    }
+
+    #[test]
+    fn normalization_classifies_current_decoder_rejection() {
+        assert_eq!(
+            normalize_opforge_diagnostics("instruction is not part of the current m68080 decoder"),
             NormalizedErrorClass::UnsupportedCpuFeature
         );
     }

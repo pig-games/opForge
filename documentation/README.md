@@ -37,6 +37,7 @@
 - [v1.0.0-beta.1 release qualification checklist](workflow/beta1-qualification.md)
 - [Optional artifact skills](../skills/README.md)
 - [Native assembler completion plan](plans/native-runtime-reset.md)
+- [Distributable modules for 1.1 — preliminary design](plans/distributable-modules.md)
 
 Completed plans, reviews, backups and captured results belong in Git history.
 The remaining technical specifications are retained for their design contracts;

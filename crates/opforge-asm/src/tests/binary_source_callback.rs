@@ -1,5 +1,6 @@
 //! Immediate section addresses stored in imported frame displacements.
 use super::*;
+use crate::native_runtime_package::inspect;
 use vm::binary_source_package::BinarySourcePackage;
 
 const CALLBACKS: &str = r#".module probe
@@ -168,28 +169,25 @@ fn compact_callback_package_sequence_inventory() {
             && wire[row + 2] == qualifier
             && wire[row + 3] == 8
         {
-            let priority = u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap());
+            let priority = inspect::detail_word(&wire, row, 0).unwrap();
             if [99, 107, 120, 121].contains(&priority) {
                 assert_eq!(wire[row + 5], 9, "member candidate must execute");
                 let immediate_fixup = matches!(priority, 99 | 107);
                 let short = matches!(priority, 107 | 120);
-                let count = u16::from_be_bytes(wire[row + 10..row + 12].try_into().unwrap());
+                let count = inspect::detail_word(&wire, row, 4).unwrap();
                 assert_eq!(count, if immediate_fixup { 4 } else { 3 });
-                let stages =
-                    u32::from_be_bytes(wire[row + 12..row + 16].try_into().unwrap()) as usize;
-                let inputs_at = |index: usize| {
-                    let pos = stages + 12 * index + 8;
-                    u32::from_be_bytes(wire[pos..pos + 4].try_into().unwrap()) as usize
-                };
+                let stages = inspect::inputs(&wire, row).unwrap();
+                let inputs_at =
+                    |index: usize| inspect::stage_inputs(&wire, stages[index]).unwrap()[0];
                 let last = usize::from(count - 1);
                 assert_eq!(
-                    [wire[stages], wire[stages + 12], wire[stages + 12 * last]],
+                    [wire[stages[0]], wire[stages[1]], wire[stages[last]]],
                     [0, 1, if short { 1 } else { 2 }]
                 );
                 let inputs = inputs_at(0);
                 assert_eq!(&wire[inputs..inputs + 2], &[19, 1]);
                 let expression = if immediate_fixup {
-                    assert_eq!(wire[stages + 24], 2, "relocatable immediate");
+                    assert_eq!(wire[stages[2]], 2, "relocatable immediate");
                     let opcode = inputs_at(1);
                     assert_eq!(&wire[opcode..opcode + 4], &[3, 0, 0, 0]);
                     assert_eq!(
@@ -198,7 +196,7 @@ fn compact_callback_package_sequence_inventory() {
                     );
                     inputs_at(2)
                 } else {
-                    inputs + 12
+                    inspect::stage_inputs(&wire, stages[0]).unwrap()[1]
                 };
                 assert_eq!(&wire[expression..expression + 4], &[0, 0, 0, 0]);
                 let field_name = if short { "w" } else { "l" };
@@ -221,11 +219,11 @@ fn compact_callback_package_sequence_inventory() {
                     assert_ne!(&wire[last_inputs + 8..last_inputs + 10], &[255, 255]);
                 }
             }
-            if u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap()) == 111 {
-                let stage =
-                    u32::from_be_bytes(wire[row + 12..row + 16].try_into().unwrap()) as usize;
-                let inputs =
-                    u32::from_be_bytes(wire[stage + 8..stage + 12].try_into().unwrap()) as usize;
+            if inspect::detail_word(&wire, row, 0).unwrap() == 111 {
+                let sequence = inspect::inputs(&wire, row).unwrap();
+                let stage = sequence[0];
+                let projections = inspect::stage_inputs(&wire, stage).unwrap();
+                let inputs = projections[0];
                 assert_eq!(wire[stage], 0, "first stage must match without emitting");
                 assert_eq!(
                     u16::from_be_bytes(wire[stage + 4..stage + 6].try_into().unwrap()),
@@ -236,7 +234,7 @@ fn compact_callback_package_sequence_inventory() {
                     &[14, 1, 0, 2, 0, 0, 0, 0, 255, 255, 0, 0],
                     "pure tuple arity precedes scalar target matching"
                 );
-                let target_inputs = inputs + 12;
+                let target_inputs = projections[1];
                 assert_eq!(
                     &wire[target_inputs..target_inputs + 12],
                     &[15, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0],
@@ -245,21 +243,20 @@ fn compact_callback_package_sequence_inventory() {
                 assert_eq!(
                     [
                         wire[stage],
-                        wire[stage + 12],
-                        wire[stage + 24],
-                        wire[stage + 36]
+                        wire[sequence[1]],
+                        wire[sequence[2]],
+                        wire[sequence[3]]
                     ],
                     [0, 1, 2, 1],
                     "the target fixup must precede the trailing displacement field"
                 );
-                let fixup = stage + 24;
+                let fixup = sequence[2];
                 assert_eq!(
                     u16::from_be_bytes(wire[fixup + 4..fixup + 6].try_into().unwrap()),
                     1,
                     "the fixup consumes exactly the matched source target"
                 );
-                let fixup_inputs =
-                    u32::from_be_bytes(wire[fixup + 8..fixup + 12].try_into().unwrap()) as usize;
+                let fixup_inputs = inspect::stage_inputs(&wire, fixup).unwrap()[0];
                 assert_eq!(
                     &wire[fixup_inputs..fixup_inputs + 12],
                     &wire[target_inputs..target_inputs + 12],
@@ -267,10 +264,10 @@ fn compact_callback_package_sequence_inventory() {
                 );
             }
             immediate_rows.push((
-                u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap()),
+                inspect::detail_word(&wire, row, 0).unwrap(),
                 wire[row + 5],
-                wire[row + 19],
-                u16::from_be_bytes(wire[row + 22..row + 24].try_into().unwrap()),
+                wire[inspect::detail(&wire, row).unwrap() + 9],
+                inspect::detail_word(&wire, row, 12).unwrap(),
             ));
         }
     }

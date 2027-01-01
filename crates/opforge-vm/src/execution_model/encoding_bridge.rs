@@ -239,9 +239,24 @@ impl HierarchyExecutionModel {
                 .encode_candidates_with_effects(&resolved, &name, &candidates)?
         } else {
             let input = package_shape_input(self, &resolved, operands);
-            let Some(selected) =
-                self.select_candidates_from_package_shape(&resolved, mnemonic, input, ctx)?
-            else {
+            let mut selected =
+                self.select_candidates_from_package_shape(&resolved, mnemonic, input, ctx)?;
+            if selected.is_none() {
+                // The portable source package resolves spelling aliases before
+                // selection. Let the canonical/host route use the same declared
+                // alias when no direct candidate exists, without duplicating
+                // the entire encode plan for an alternate spelling.
+                if let Some(crate::selector_vm::PortableSelectorOutcome::Target(target)) =
+                    self.core.resolve_selector_choice(&resolved, mnemonic)?
+                {
+                    if !target.eq_ignore_ascii_case(mnemonic) {
+                        let input = package_shape_input(self, &resolved, operands);
+                        selected = self
+                            .select_candidates_from_package_shape(&resolved, &target, input, ctx)?;
+                    }
+                }
+            }
+            let Some(selected) = selected else {
                 return Ok(None);
             };
             self.enforce_candidate_budget(&selected.candidates)?;

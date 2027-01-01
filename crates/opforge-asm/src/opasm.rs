@@ -234,7 +234,24 @@ fn parse_statement_rust(
         tokenized.end_span,
         tokenized.end_token_text.clone(),
     );
-    let ast = parser.parse_compat_mixed_line()?;
+    let ast = if let Some(model) = request.model {
+        parser.parse_compat_mixed_line_with_surface(
+            &mut |mnemonic, operand, tokens, end_span, end_text| {
+                vm::vm_opasm::rust_directional_operand_surface(
+                    model,
+                    request.cpu_id,
+                    request.dialect_override,
+                    mnemonic,
+                    operand,
+                    tokens,
+                    end_span,
+                    end_text,
+                )
+            },
+        )?
+    } else {
+        parser.parse_compat_mixed_line()?
+    };
     Ok(StatementParseResult {
         ast,
         end_span: tokenized.end_span,

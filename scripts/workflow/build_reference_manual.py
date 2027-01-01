@@ -12,8 +12,6 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
-from weasyprint import CSS, HTML
-
 SOURCE = Path("documentation/opForge-reference-manual.md")
 OUTPUT = SOURCE.with_suffix(".pdf")
 STYLESHEET = SOURCE.with_name("reference-manual-print.css")
@@ -53,9 +51,9 @@ def render_html(source, ref):
     # table layout that would make the other tables unnecessarily narrow.
     pattern = (
         r'(<h3 id="a3-scope-behavior-at-a-glance">.*?</h3>\s*<p>.*?</p>\s*)'
-        # Pandoc emits either a bare header row or one with class="header".
         r'<table>(?=\s*<thead>\s*<tr(?: class="header")?>\s*<th>Construct</th>'
-        r'\s*<th>Definition lookup</th>)'
+        r'\s*<th>Definition lookup</th>\s*<th>Expansion form</th>'
+        r'\s*<th>Scope impact at call site</th>\s*<th>Notes</th>\s*</tr>)'
     )
     columns = "".join(f'<col style="width:{width}%">' for width in (15, 24, 21, 19, 21))
     body, count = re.subn(
@@ -103,6 +101,8 @@ def render_html(source, ref):
 
 
 def main():
+    from weasyprint import CSS, HTML
+
     ref = os.environ.get("MANUAL_GITHUB_REF", "main")
     HTML(string=render_html(SOURCE, ref), base_url=str(SOURCE.parent.resolve())).write_pdf(
         str(OUTPUT), stylesheets=[CSS(filename=str(STYLESHEET))]

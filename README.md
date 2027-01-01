@@ -56,12 +56,9 @@ and `DS.B/W/L` statements. `XDEF` and `XREF` accept
 A single `DC.W` can emit a table of forward references and `DC.L` preserves
 relocations for external addresses. The module also supplies selected DevPac field macros and
 explicit short branch and restore aliases. The [ApolloDemo comparison](documentation/motorola-source-migration.md#apollodemo-field-check)
-covers all four original assembly files and their DevPac includes. With
-explicit `--syntax-alias` choices the clean GCC build produces the same
-executable as patched vasm, without edits to the project or its Makefile.
-For a full assembly-only Hunk project see the
-[ApolloInvaders build and comparison](documentation/motorola-source-migration.md#apolloinvaders-field-check)
-with the Desktop 68080 `--syntax-optimizations vasm-speed` preset.
+covers `WaitVBL`, `CPUDelay` and `TakeOver`, including DevPac headers.
+The [vector migration guide](documentation/motorola-source-migration.md#moving-68080-vector-code)
+explains what to check before porting other routines.
 
 For ApolloDemo, match `--hunk-object` and `--syntax-alias` in the
 [VS Code workspace settings](documentation/motorola-source-migration.md#editor-actions)
@@ -86,12 +83,10 @@ through `68080`. `68010` keeps baseline `68000` addressing, `68020`/`68030`/
 `68040` add the shipped `68020+` full-extension addressing surface, and
 `68040` adds `MOVE16` while rejecting `CALLM`, `RTM`, and `MOVEC CAAR`.
 
-The shipped `68080` surface now includes the full currently documented integer,
-AMMX, and legacy FPU assembler-visible families in scope for this revision,
-including E/B register namespaces and `.fpu 68080`. `.cpu 68080` defaults to
-the Apollo-enabled full profile; `.apollo on` is accepted as an explicit no-op,
-and `.apollo off` is rejected deterministically because strict compatibility
-mode is not implemented in this full-profile build.
+The [68080 instruction forms](documentation/opForge-reference-manual.md#68080-instruction-forms)
+include banked integer operations, 128-bit AMMX and the FC FPU.
+Select the instruction set with `.cpu 68080`. Both `.apollo on` and
+`.apollo off` leave that selection unchanged.
 
 The current MMU scope remains intentionally narrow: `PFLUSH` is accepted on
 `68030` and `68040`, and the existing `68040` MMU-related `MOVEC` register
@@ -99,8 +94,9 @@ surface stays available. Broader PMMU/MMU families remain out of scope.
 
 The current FPU scope is selector-driven and assembler-only. `.fpu 68881` and
 `.fpu 68882` enable the external coprocessor surface on `68020` and `68030`,
-while `.fpu 68040` enables the integrated `68040` core FPU subset on `68040`.
-That integrated path intentionally excludes external-coprocessor-only
+while `.fpu 68040` enables the integrated FPU subset on `68040`.
+Use `.fpu 68080` with `.cpu 68080` for the Apollo FPU.
+The `68040` path intentionally excludes external-coprocessor-only
 `FSIN`-class transcendental and extended-math mnemonics. opForge assembles the
 documented programmer-visible instruction surface and keeps runtime execution
 semantics out of scope.

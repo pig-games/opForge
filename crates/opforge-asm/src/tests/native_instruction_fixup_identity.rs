@@ -165,6 +165,7 @@ fn prepare(dir: &Path) -> Vec<u8> {
         bytes
     };
     for (label, bytes) in [
+        ("PathPlainRegister", register(name("d0"))),
         ("PathSectionProduct", product(symbol(first))),
         ("PathThreeProduct", product(vec![0x81, 3, 0x13, 3, 0])),
         ("PathTwoProduct", product(vec![0x81, 3, 0x13, 2, 0])),

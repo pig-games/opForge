@@ -14,7 +14,7 @@ retain their exact historical scope and are not current-source totals.
 
 | Item | Disposition |
 | --- | --- |
-| D2 contracts | Each VM has its own current v1; canonical OPCP revision 2 validates semantic kind/revision and native BS41 retains kinds without VM revisions. TKVM owns its lexical kinds, statuses, bytecode opcodes and character classes. Packed-source tags have their own ABI. Consumers use the appropriate owner, including conversions where values collide. Common PRVM validators retain entry-specific call modes and error results. |
+| D2 contracts | Each VM has its own current v1; canonical OPCP revision 2 validates semantic kind/revision and native BS55 retains kinds without VM revisions. TKVM owns its lexical kinds, statuses, bytecode opcodes and character classes. Packed-source tags have their own ABI. Consumers use the appropriate owner, including conversions where values collide. Common PRVM validators retain entry-specific call modes and error results. |
 | D1 primitives | Seven identical byte/long copy bodies share source includes inside existing local blocks. Cursor advancement, zero-count behavior, registers and flags remain unchanged. I/O, folding and hashing retain their distinct policies and owners. |
 | A1 driver ownership | **Implemented and qualified.** Driver coordinates permanent root semantics and phase sequencing. `output.artifacts`, `modules.interfaces`, `modules.incremental`, `modules.producer`, `source.acquisition`, `source.program`, `source.replay`, `source.captures`, `source.record_sink` and `source.control` own their respective state and lifetimes. Stationary configuration/root/private frontends replace descriptor swaps. |
 | R1 state machines | **Partially addressed.** One indexed section geometry replaces the legacy mapped sweep selector. The assembly execution controller now separates API/session lifecycle, record traversal, sweep closure and bounded convergence into private routines, retaining one session owner. Source-program coordination now uses direct acquisition/publication and one work representation, removing the file/ready event protocol and parallel residual requests. The shared ExprVM execution loop now has private initialization/publication/rewind phases, and template traversal separates frame selection from record expansion and completion. These complete the bounded controller readability cuts, not R1 as a whole. |
@@ -22,7 +22,7 @@ retain their exact historical scope and are not current-source totals.
 | A3 provenance | Provenance guards moved from platform into `assembler.symbols.provenance`; both actual consumers use that owner. |
 | A4 mixed responsibilities | **Partially addressed.** Driver ownership is separated; scope-owned preparation values are independent of import policy, copied-read lifetimes belong to the pager, and frontend preview policy belongs to the scope. Broader acquisition, binding and preparation responsibilities still need an explicit ownership review. File splits alone do not satisfy this item. |
 | A5 errors | Preparation retains the tokenizer status and physical offset. The CLI reports the original status and one-based column alongside existing source context. Generic graph/selection failures retain the last physical location; new order runs clear old diagnostics. Precise captured failures keep their original location. |
-| A6 token policy | Current BS41 tokenizer capsules carry the package's lower/preserve/upper policy. Native scanning and generic token emission apply it. Unknown policies are rejected. The legitimate default state-table fallback remains. |
+| A6 token policy | Current BS55 tokenizer capsules carry the package's lower/preserve/upper policy. Native scanning and generic token emission apply it. Unknown policies are rejected. The legitimate default state-table fallback remains. |
 | D3 epilogues | Retained explicit register/CCR contracts. Removed 18 proved redundant tests. Remaining report-only candidates require individual proof; textual epilogue similarity does not justify common tails. |
 | D4 harnesses | Two module probes share exact result-file transport. Each probe retains its own expected bytes, statuses and fresh-run protocol. |
 | R2 conventions | Corrected the TKVM state-table setter's CCR documentation. New public boundaries document inputs, outputs, ownership and flags. No routine-length or branch-sizing ratchet was introduced. |
@@ -246,7 +246,7 @@ to the unchanged negative-control gap above.
 ## Shared package validation and tokenizer setup
 
 Package acquisition owns the complete structural validation of the current full
-BS41 capsule. Frontend, source-program, private compiler and statement services
+BS55 capsule. Frontend, source-program, private compiler and statement services
 borrow that validated immutable capsule through their session lifetime. They do
 not revalidate its tables, carry a validation flag or call a second validator on
 every module initialization. Standalone probes establish the same precondition.

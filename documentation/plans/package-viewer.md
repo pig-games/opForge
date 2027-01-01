@@ -17,15 +17,15 @@ extension for installed native CPU support. Identify inputs by magic bytes.
 | --- | --- | --- |
 | `OPCP` | Combined `.opasm` or a family `common.opasm` | Little-endian v2 chunk directory, hierarchy, aliases, execution properties, scoped tables and programs. The family common file carries family and dialect rows. |
 | `CPS1` | Per-CPU `.opasm` | Family, CPU, common-file fingerprint and CPU-scoped rows in a nested `OPCP` body. A verified `common.opasm` enables the combined target view. |
-| `BFA2` | Per-CPU `.opn` | Big-endian archive directory and one compact `BS52` capsule per dialect. Each capsule stores its target key. A verified `common.opn` supplies shared dictionary entries. |
+| `BFA2` | Per-CPU `.opn` | Big-endian archive directory and one compact `BS55` capsule per dialect. Each capsule stores its target key. A verified `common.opn` supplies shared dictionary entries. |
 | `BCM1` | Family `common.opn` | Shared dictionary entries, extent and digest. The owning family can be shown from the opened path or a paired archive as context. |
-| `BS52` | Raw native capsule, such as an embedded build input | Target key, execution and preparation regions, candidate rows, program entries, and the capsule's local or inline dictionary data. Useful as a later standalone input. |
+| `BS55` | Raw native capsule, such as an embedded build input | Target key, execution and preparation regions, candidate rows, program entries, and the capsule's local or inline dictionary data. Useful as a later standalone input. |
 
 Opening a CPU file by itself should show its own structure and mark the views
 that require its companion. Offer the sibling `common.opasm` or `common.opn`
 and accept an explicit `--common <file>` for files copied out of the install
 tree. Verify the fingerprint for `CPS1` and the common dictionary size, digest
-and references for compact `BS52`. A missing companion permits a partial view.
+and references for compact `BS55`. A missing companion permits a partial view.
 An incompatible companion gets a specific diagnostic and blocks the combined
 view. The package bytes establish identity and the installed path provides a
 lookup hint.
@@ -75,7 +75,9 @@ opforge-inspect cpu-support/intel8080/z80.opn --dialect zilog --mnemonic bit --j
    codec code. Share Rust wire constants with the writer. Extract checked
    archive ranges from `native_package_build.rs`'s test-only archive walker and
    reuse the dictionary cell and digest logic in `native_common_dictionary.rs`.
-   Read the capsule key directly from the bounded `BS52` header region. Use
+   Read the capsule key from the bounded target span identified by the
+   `BS55` header. Follow the [candidate ID streams](../architecture/native-package-candidates.md)
+   to list each reference in order and count each stored record once. Use
    borrowed byte ranges for the archive, capsule and common dictionary. Follow
    shared/local references to the original cells. The existing test-only
    capsule restoration is a useful oracle for this view. Use `packages/format.asm`

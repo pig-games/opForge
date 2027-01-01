@@ -10,6 +10,9 @@ aliases so that implementation produces correct assembled bytes for all forms.
 This is the retained full-surface design reference. The superseded bounded
 specification is available in Git history. This document describes intended
 coverage, not a verified inventory of the currently shipped implementation.
+The current decoder supersedes the older encodings in this design record.
+In particular, INT-06/INT-07 (direct MOVE/MOVEA to or from B0–B7) are not
+current instructions, and must not be emitted for the current 68080 target.
 
 ### Reference Documents
 
@@ -1610,7 +1613,9 @@ and 0x13 (PSUBW).  It must be extended to also handle:
 
 The following table lists AMMX opcode fields. For masked stores, the
 register or mode field occupies bits above the low opcode byte. See the
-[68080 compatibility table](reviews/68080-compatibility.md) for core evidence.
+[historical compatibility table](reviews/68080-compatibility.md) for Core 12895
+and [A6000 qualification](../scripts/hardware/68080/README.md) for the
+current decoder and tested configurations.
 
 | Hex | Binary (9‑0) | Instruction |
 |-----|--------------|-------------|

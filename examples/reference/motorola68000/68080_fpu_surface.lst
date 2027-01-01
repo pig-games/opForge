@@ -9,63 +9,63 @@ ADDR    BYTES                    LINE  SOURCE
 ----                                6  
 ----                                7  start
 1000    F2 80 00 00                 8          FNOP
-1004    F2 00 00 80                 9          FMOVE FP0,FP1
+1004    FC 00 10 01                 9          FLOAD.L D0,FP1
 1008    F2 00 5C 0B                10          FMOVECR #11,FP0
-100C    F2 10 F0 05                11          FMOVEM FP0/FP2,(A0)
-1010    F2 18 D0 0A                12          FMOVEM (A0)+,FP1/FP3
-1014    F2 00 90 00                13          FMOVE.L D0,FPCR
-1018    F2 01 A8 00                14          FMOVE.L FPSR,D1
-101C    F2 00 54 00                15          FMOVE.D D0,FP0
-1020    F2 01 74 80                16          FMOVE.D FP1,D1
+100C    FC 10 02 46                11          FSTOREM.D FP0,#2,(A0)
+1010    FC 18 12 45                12          FLOADM.D (A0)+,FP1,#2
+1014    FC 00 30 01                13          FLOAD.L D0,FP3
+1018    FC 01 30 02                14          FSTORE.L FP3,D1
+101C    FC 10 00 41                15          FLOAD.D (A0),FP0
+1020    FC 11 10 42                16          FSTORE.D FP1,(A1)
 ----                               17  
-1024    F2 00 05 22                18          FADD FP1,FP2
-1028    7D 54 F2 04 51 A3          19          FMUL.W E4,FP3,E5
-102E    77 41 F2 00 50 A2          20          FADD.W D0,E1,E2
-1034    7D 54 F2 04 51 B8          21          FCMP.W E4,FP3,E5
-103A    7D 54 F2 00 11 A6          22          FSCALE E4,FP3,E5
-1040    7D 54 F2 00 11 A5          23          FREM E4,FP3,E5
-1046    F2 00 00 8E                24          FSIN FP0,FP1
-104A    F2 00 01 31                25          FSINCOS FP0,.pair(FP1,FP2)
-104E    F2 00 00 90                26          FETOX FP0,FP1
-1052    F2 00 54 00                27          FLOADI.D D0,FP0
-1056    F2 01 68 80                28          FSTOREI.X FP1,D1
-105A    F2 00 60 01                29          FMOVERZ.L FP0,D0
-105E    F2 01 70 83                30          FMOVEURZ.W FP1,D1
+1024    FC 01 22 E8                18          FADD FP1,FP2,FP2
+1028    FC 04 3D 0B                19          FMUL.L D4,FP3,FP13
+102C    FC 00 9A 08                20          FADD.L D0,FP9,FP10
+1030    FC 04 3D 0D                21          FCMP.L D4,FP13
+1034    FC 0C 2D ED                22          FABS FP12,FP13
+1038    FC 0C 1D ED                23          FNEG FP12,FP13
+103C    F2 00 00 8E                24          FSIN FP0,FP1
+1040    F2 00 01 31                25          FSINCOS FP0,.pair(FP1,FP2)
+1044    F2 00 00 90                26          FETOX FP0,FP1
+1048    FC 00 00 01                27          FLOAD.L D0,FP0
+104C    FC 01 10 22                28          FSTORE.S FP1,D1
+1050    FC 00 60 ED                29          FINTRZ FP0,FP0
+1054    FC 01 51 ED                30          FINT FP1,FP1
 ----                               31  
-1062    F2 81 00 02                32          FBEQ after_fb
+1058    F2 81 00 02                32          FBEQ after_fb
 ----                               33  after_fb
-1066    F2 48 00 0E 00 03          34          FDBNE.L D0,after_fdb_long
+105C    F2 48 00 0E 00 03          34          FDBNE.L D0,after_fdb_long
 ----                               35  after_fdb_long
-106C    F2 48 00 0E 00 02          36          FDBNE D0,after_fdb
+1062    F2 48 00 0E 00 02          36          FDBNE D0,after_fdb
 ----                               37  after_fdb
-1072    F2 43 00 0E                38          FSNE D3
+1068    F2 43 00 0E                38          FSNE D3
 ----                               39  
-1076    4E 75                      40          RTS
+106C    4E 75                      40          RTS
 ----                               41  
 ----                               42  direct_fpu
-1078    FC 00 12 88                43          FADD FP0,FP1,FP2
-107C    FC 07 65 89                44          FSUB FP7,FP6,FP5
-1080    FC 03 45 0B                45          FMUL.L D3,FP4,FP5
-1084    FC 10 12 28                46          FADD.S (A0),FP1,FP2
-1088    FD 53 6F 4C                47          FDIV.D (B3),FP6,E23
-108C    FC 5F 08 8D                48          FSQRT E23,E15,E16
-1090    FC 0F 03 0D                49          FSQRT.L E7,FP2,FP3
-1094    FD 00 03 2D                50          FSQRT.S E8,FP2,FP3
-1098    FD 08 03 4D                51          FSQRT.D E16,FP2,FP3
-109C    FD EA 01 08 00 10          52          FADD.L 16(B2),E8,E9
-10A2    FC 1C 32 2B                53          FMUL.S (A4)+,FP3,FP2
-10A6    FD 24 70 49                54          FSUB.D -(B4),FP7,FP0
-10AA    FC 33 45 0C 20 06          55          FDIV.L 6(A3,D2.W),FP4,FP5
-10B0    FD 34 45 0B A8 FC          56          FMUL.L -4(B4,A2.L),FP4,FP5
-10B6    FC 38 12 28 12 34          57          FADD.S $1234.W,FP1,FP2
-10BC    FC 39 67 4C 00 12 34 56    58          FDIV.D $123456.L,FP6,FP7
-10C4    FC 3C 12 08 FF FF FF F9    59          FADD.L #-7,FP1,FP2
-10CC    FC 3C 12 2B 4B 80 00 02    60          FMUL.S #16777219,FP1,FP2
-10D4    FC 3C 12 4C C1 DF FF FF FF C0 00 00    61          FDIV.D #-2147483647,FP1,FP2
-10E0    F2 3C 44 00 3F 80 00 00    62          FMOVE.S #1.s,FP0
-10E8    F2 3C 54 22 3F F0 00 00 00 00 00 00    63          FADD.D #1.d,FP0
-10F4    FC 3A 12 08 00 0A          64          FADD.L pc_target(PC),FP1,FP2
-10FA    FC 3B 12 08 10 04          65          FADD.L pc_target(PC,D1.W),FP1,FP2
+106E    FC 00 12 E8                43          FADD FP0,FP1,FP2
+1072    FC 07 65 E9                44          FSUB FP7,FP6,FP5
+1076    FC 03 45 0B                45          FMUL.L D3,FP4,FP5
+107A    FC 10 12 28                46          FADD.S (A0),FP1,FP2
+107E    FC 53 6F 4C                47          FDIV.D (A3),FP6,FP31
+1082    FD 4F 08 ED                48          FSQRT FP31,FP24
+1086    FC 07 03 0D                49          FSQRT.L D7,FP3
+108A    FC 00 03 2D                50          FSQRT.S D0,FP3
+108E    FC 10 03 4D                51          FSQRT.D (A0),FP3
+1092    FC EA 01 08 00 10          52          FADD.L 16(A2),FP16,FP17
+1098    FC 1C 32 2B                53          FMUL.S (A4)+,FP3,FP2
+109C    FC 24 70 49                54          FSUB.D -(A4),FP7,FP0
+10A0    FC 33 45 0C 20 06          55          FDIV.L 6(A3,D2.W),FP4,FP5
+10A6    FC 34 45 0B A8 FC          56          FMUL.L -4(A4,A2.L),FP4,FP5
+10AC    FC 38 12 28 12 34          57          FADD.S $1234.W,FP1,FP2
+10B2    FC 39 67 4C 00 12 34 56    58          FDIV.D $123456.L,FP6,FP7
+10BA    FC 3C 12 08 FF FF FF F9    59          FADD.L #-7,FP1,FP2
+10C2    FC 3C 12 2B 4B 80 00 02    60          FMUL.S #16777219,FP1,FP2
+10CA    FC 3C 12 4C C1 DF FF FF FF C0 00 00    61          FDIV.D #-2147483647,FP1,FP2
+10D6    FC 3C 00 21 3F 80 00 00    62          FLOAD.S #1,FP0
+10DE    FC 3C 00 48 3F F0 00 00 00 00 00 00    63          FADD.D #1,FP0,FP0
+10EA    FC 3A 12 08 00 08          64          FADD.L pc_target(PC),FP1,FP2
+10F0    FC 3B 12 08 10 02          65          FADD.L pc_target(PC,D1.W),FP1,FP2
 ----                               66  pc_target
 ----                               67          .end
 
@@ -75,32 +75,32 @@ SYMBOL TABLE
 
 NAME             VALUE     VIS  KIND
 ---------------  --------  ---  ----
-_68080_fpu_surface.after_fb  1066      prv  lbl 
-_68080_fpu_surface.after_fdb  1072      prv  lbl 
-_68080_fpu_surface.after_fdb_long  106C      prv  lbl 
-_68080_fpu_surface.direct_fpu  1078      prv  lbl
-_68080_fpu_surface.pc_target  1100      prv  lbl
+_68080_fpu_surface.after_fb  105C      prv  lbl
+_68080_fpu_surface.after_fdb  1068      prv  lbl
+_68080_fpu_surface.after_fdb_long  1062      prv  lbl
+_68080_fpu_surface.direct_fpu  106E      prv  lbl
+_68080_fpu_surface.pc_target  10F6      prv  lbl
 _68080_fpu_surface.start  1000      prv  lbl 
 
-Total memory is 256 bytes
+Total memory is 246 bytes
 
 GENERATED OUTPUT
 
 ADDR    BYTES
 ------  -----------------------
-1000    F2 80 00 00 F2 00 00 80 F2 00 5C 0B F2 10 F0 05
-1010    F2 18 D0 0A F2 00 90 00 F2 01 A8 00 F2 00 54 00
-1020    F2 01 74 80 F2 00 05 22 7D 54 F2 04 51 A3 77 41
-1030    F2 00 50 A2 7D 54 F2 04 51 B8 7D 54 F2 00 11 A6
-1040    7D 54 F2 00 11 A5 F2 00 00 8E F2 00 01 31 F2 00
-1050    00 90 F2 00 54 00 F2 01 68 80 F2 00 60 01 F2 01
-1060    70 83 F2 81 00 02 F2 48 00 0E 00 03 F2 48 00 0E
-1070    00 02 F2 43 00 0E 4E 75 FC 00 12 88 FC 07 65 89
-1080    FC 03 45 0B FC 10 12 28 FD 53 6F 4C FC 5F 08 8D
-1090    FC 0F 03 0D FD 00 03 2D FD 08 03 4D FD EA 01 08
-10A0    00 10 FC 1C 32 2B FD 24 70 49 FC 33 45 0C 20 06
-10B0    FD 34 45 0B A8 FC FC 38 12 28 12 34 FC 39 67 4C
-10C0    00 12 34 56 FC 3C 12 08 FF FF FF F9 FC 3C 12 2B
-10D0    4B 80 00 02 FC 3C 12 4C C1 DF FF FF FF C0 00 00
-10E0    F2 3C 44 00 3F 80 00 00 F2 3C 54 22 3F F0 00 00
-10F0    00 00 00 00 FC 3A 12 08 00 0A FC 3B 12 08 10 04
+1000    F2 80 00 00 FC 00 10 01 F2 00 5C 0B FC 10 02 46
+1010    FC 18 12 45 FC 00 30 01 FC 01 30 02 FC 10 00 41
+1020    FC 11 10 42 FC 01 22 E8 FC 04 3D 0B FC 00 9A 08
+1030    FC 04 3D 0D FC 0C 2D ED FC 0C 1D ED F2 00 00 8E
+1040    F2 00 01 31 F2 00 00 90 FC 00 00 01 FC 01 10 22
+1050    FC 00 60 ED FC 01 51 ED F2 81 00 02 F2 48 00 0E
+1060    00 03 F2 48 00 0E 00 02 F2 43 00 0E 4E 75 FC 00
+1070    12 E8 FC 07 65 E9 FC 03 45 0B FC 10 12 28 FC 53
+1080    6F 4C FD 4F 08 ED FC 07 03 0D FC 00 03 2D FC 10
+1090    03 4D FC EA 01 08 00 10 FC 1C 32 2B FC 24 70 49
+10A0    FC 33 45 0C 20 06 FC 34 45 0B A8 FC FC 38 12 28
+10B0    12 34 FC 39 67 4C 00 12 34 56 FC 3C 12 08 FF FF
+10C0    FF F9 FC 3C 12 2B 4B 80 00 02 FC 3C 12 4C C1 DF
+10D0    FF FF FF C0 00 00 FC 3C 00 21 3F 80 00 00 FC 3C
+10E0    00 48 3F F0 00 00 00 00 00 00 FC 3A 12 08 00 08
+10F0    FC 3B 12 08 10 02

@@ -5,6 +5,7 @@
 	.include "../../debug/binding_telemetry.i"
 	.use opforge.assembler.prepare.expression as expr
 	.use opforge.vm.exprvm.runtime as runtime
+	.use opforge.vm.prvm.abi as abi
 	.use opforge.assembler.source.records as source
 	.use opforge.assembler.source.payload_bounds as payloads
 	.use opforge.assembler.symbols.materialized_scope as materialized
@@ -17,9 +18,9 @@ Leaf	.word ?
 Flags	.word ?
 Target	.word ?
 Next	.word ?
-ScopeKind	.word ?  ; kind/visibility, IMPORT_PROXY origin index+1, or template origin
+ScopeKind	.word ?  ; kind/visibility, binding proxy kind, import or template origin
 ProxyOriginScope	.word ?  ; proxy origin lexical scope; zero for ordinary entries
-MemberBase	.word ?  ; qualified proxy's definition-time struct identity+1
+MemberBase	.word ?  ; struct identity+1, or a deferred tuple proxy's base ID+1
 TemplateModule	.word ?  ; declaration ownership independent of the numeric value
 TemplateFlags	.word ?  ; preparation-only declaration and visibility facet
 StatementModule	.word ?  ; independent module-flat statement keyword ownership
@@ -52,6 +53,7 @@ ITERATOR = 1<<(ITERATOR_HIGH_BIT+8)
 LABEL_VALUE_BIT = 7
 LABEL_VALUE = 1<<LABEL_VALUE_BIT; preparation-time address declaration availability
 BINDING_PROXY = 1<<13; per-occurrence numeric dotted-value origin
+PROXY_TUPLE_MEMBER = 1; ScopeKind of a binding proxy with a possible package suffix
 UPDATE_LOCAL_HIGH_BIT = 6
 UPDATE_LOCAL = 1<<(UPDATE_LOCAL_HIGH_BIT+8); update targets inside blocks cannot bind at module scope
 COMPOUND_LABEL = 1<<12; collection identity, distinct from an address label
@@ -79,8 +81,9 @@ NAME_BYTES = 256
 
 ; A0=packed records,D0=bytes,A1=checked reader context (normally lexical.State),
 ; A2=checked readEntry callback; D1=source ID base,D2=entry count. D0/CCR=status; other registers preserved.
-; Compact and canonical typed payloads are skipped by their encoded widths. Only
-; symbol operands are rewritten, with their original BE/LE representation.
+; Compact and canonical typed payloads are skipped by their encoded widths.
+; Preserve symbol endianness and record lengths, including when a dotted
+; name shadows the prepared tuple suffix immediately following its leaf.
 RemapLocal	.struct
 Reader	.long ?
 .endstruct
@@ -425,6 +428,30 @@ symbol
 	move.b (a0), d0
 	bsr.w identity
 	bne.w bad
+	tst.w d2
+	beq.w resolved
+	; A complete dotted declaration won. The selected ID now represents
+	; the whole spelling. Mark only its own bounded suffix as shadowed.
+	move.l a3, d0
+	sub.l a0, d0
+	cmpi.l #expr.SymbolLeaf.End-expr.SymbolLeaf.Low+1, d0
+	bne.w bad
+	cmpi.b #runtime.EXPRVM_OPCODE_END, -1(a3)
+	bne.w bad
+	move.l a4, d0
+	sub.l a3, d0
+	cmpi.l #source.TUPLE_SUFFIX_BYTES, d0
+	blo.w bad
+	cmpi.b #abi.PRVM_TOKEN_KIND_CLOSE_PAREN, source.TupleSuffix.Close(a3)
+	bne.w bad
+	cmpi.b #abi.PRVM_TOKEN_KIND_DOT, source.TupleSuffix.Dot(a3)
+	bne.w bad
+	cmpi.b #source.TOKEN_NAME_MAX, source.TupleSuffix.Field+source.NameToken.Kind(a3)
+	bhi.w bad
+	tst.b source.TupleSuffix.Field+source.NameToken.Qualifier(a3)
+	bne.w bad
+	move.b #source.EXACT_TUPLE_QUALIFIER, source.TupleSuffix.Field+source.NameToken.Qualifier(a3)
+resolved
 	move.b d1, (a0)+
 	lsr.w #8, d1
 	move.b d1, (a0)+
@@ -452,8 +479,10 @@ Entry	.res ENTRY_BYTES
 .endstruct
 IDENTITY_LOCAL_BYTES = IdentityLocal.Entry+ENTRY_BYTES
 
-; D0=ID; D1=final ID,D0/CCR=status. A1 scratch; package IDs remain unchanged.
+; D0=ID; D1=final ID,D2.W=nonzero for an exact tuple field, D0/CCR=status.
+; A1 scratch. Package IDs remain unchanged.
 identity	.block
+	moveq #0, d2
 	move.l d0, d1
 	sub.l d6, d0
 	bcs.w ok
@@ -469,6 +498,11 @@ identity	.block
 	bne.w readFailed
 	moveq #0, d1
 	move.w Entry.Target(a1), d1
+	moveq #0, d2
+	cmpi.w #PROXY_TUPLE_MEMBER, Entry.ScopeKind(a1)
+	bne.w readFailed
+	move.w Entry.Flags(a1), d2
+	andi.w #BINDING_PROXY, d2
 readFailed
 	adda.w #IDENTITY_LOCAL_BYTES, sp
 	movem.l (sp)+, a0-a1

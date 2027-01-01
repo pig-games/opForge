@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! PRVM v1 outer-separated operand-call plan. Multibyte fields are big endian.
+//! PRVM v1 operand-call surface plan. Multibyte fields are big endian.
 pub const ENTRY: u16 = 13;
 pub const OPCODE: u8 = 0xaa;
 pub const RESULT_KIND: u16 = 23;
@@ -13,6 +13,11 @@ pub const PLAN_BASE_BYTES: usize = 6;
 pub const MAX_ROWS: usize = 256;
 pub const MAX_TOKENS: usize = 256;
 pub const COLON: u8 = 5;
+// A directional postfix form maps optional << or >> to a signed direction.
+// The row uses the first operator's token kind as its form discriminator.
+pub const POSTFIX_DIRECTION: u8 = 24;
+pub const SHIFT_RIGHT: u8 = 25;
+pub const DIRECTION_RESULT: u16 = 4;
 pub const ANY_QUALIFIER: u8 = 1;
 pub const DOTTED_CALLEE: u8 = 2;
 
@@ -81,7 +86,7 @@ pub fn validate_plan(
         if row.operand > 2 {
             return fail(offset + 3);
         }
-        if row.separator != COLON {
+        if !matches!(row.separator, COLON | POSTFIX_DIRECTION) {
             return fail(offset + 6);
         }
         if row.flags & !3 != 0 || row.flags & ANY_QUALIFIER != 0 && row.qualifier != 0 {

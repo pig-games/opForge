@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 use vm::portable_contract::{PortableOperatorKind, PortableToken, PortableTokenKind};
 use vm::runtime_portable_types::{PortableTokenizeRequest, PortableTokenizerByteStream};
 
+#[path = "native_exvm_calls.rs"]
+mod calls;
+#[path = "native_exvm_predicates.rs"]
+mod predicates;
+
 const TYPED_MODE: u16 = 9;
 const FIELDS_MODE: u16 = 14;
 const SYNTAX_MODE: u16 = 15;
@@ -635,6 +640,19 @@ fn batch() -> (Vec<u8>, Vec<u8>) {
     cases.push(group);
 
     let literal = numeric("1").0;
+    // Missing operands must fail within the first step, before reading
+    // tokens, including the shared unary/binary argument reader.
+    for program in [
+        vec![Op::PeekOperator as u8],
+        vec![Op::ConsumeKind as u8],
+        vec![Op::ConsumeOperator as u8],
+        vec![Op::BuildUnary as u8],
+        vec![Op::BuildRange as u8],
+        vec![Op::Jump as u8, 0],
+        vec![Op::Call as u8],
+    ] {
+        cases.push(failure(literal.clone(), program, 2048, 1, 2, 0));
+    }
     for program in [
         vec![Op::PeekKind as u8],
         vec![Op::Jump as u8],
@@ -1207,6 +1225,60 @@ fn native_expression_compiler_host_assembles() {
 fn native_expression_compiler_fs_uae() {
     run_native_batch(batch(), "canonical-exvm-numeric-compiler");
 }
+
+// Keep the full byte domain under the harness's 128-case limit per run.
+// The Rust contract, not the native dispatch table, owns opcode membership.
+fn dispatch_cases() -> [(&'static str, Vec<Case>); 3] {
+    use package::ExvmOpcode as Op;
+    let tokens = numeric("1").0;
+    let invalid = |range: std::ops::RangeInclusive<u8>| {
+        range
+            .filter(|&byte| Op::from_u8(byte).is_none())
+            .map(|byte| failure(tokens.clone(), vec![byte], 2048, 1, 2, 0))
+            .collect()
+    };
+    let mut targets = Vec::new();
+    for op in [Op::Jump, Op::JumpIfTrue, Op::Call] {
+        let op = op as u8;
+        // Even a false conditional reads and verifies the entire target.
+        // Check no operand, one byte, exactly the end, and bad high bytes.
+        for steps in [0, 1, 2, 3, 7] {
+            for operand in [&[][..], &[0], &[3, 0], &[0xff, 0xff], &[2, 1]] {
+                let mut program = vec![op];
+                program.extend_from_slice(operand);
+                let status = if steps == 0 { 5 } else { 2 };
+                targets.push(failure(tokens.clone(), program, 2048, steps, status, 0));
+            }
+        }
+        // A valid zero offset consumes the one allowed step. Only the next
+        // dispatch may report exhaustion, even at the end of the program.
+        targets.push(failure(tokens.clone(), vec![op, 0, 0], 2048, 1, 5, 0));
+    }
+    [
+        ("exvm-unknown-low", invalid(0..=127)),
+        ("exvm-unknown-high", invalid(128..=255)),
+        ("exvm-target-bounds", targets),
+    ]
+}
+
+#[test]
+fn native_expression_compiler_dispatch_host_assembles() {
+    for (_, cases) in dispatch_cases() {
+        let count = cases.len();
+        let (input, expected) = pack_batch(cases);
+        assert_eq!(expected.len(), count * 16);
+        assert!(!assemble(&workspace_root(), &input).1.is_empty());
+    }
+}
+
+#[test]
+#[ignore = "requires configured FS-UAE and fresh EXVM rejection batches"]
+fn native_expression_compiler_dispatch_fs_uae() {
+    for (name, cases) in dispatch_cases() {
+        run_native_batch(pack_batch(cases), name);
+    }
+}
+
 fn run_native_batch(batch: (Vec<u8>, Vec<u8>), name: &'static str) {
     run_native_harness(
         batch,

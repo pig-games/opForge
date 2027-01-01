@@ -64,6 +64,8 @@ pub enum ControlRegisterKind {
     Iep3,
     Stb,
     Mwr,
+    Acc0,
+    Acc1,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -113,6 +115,11 @@ pub enum FamilyOperand {
         register: String,
         span: Span,
     },
+    DirectionalRegister {
+        register: String,
+        direction: i8,
+        span: Span,
+    },
     AddressRegister {
         register: String,
         span: Span,
@@ -123,6 +130,10 @@ pub enum FamilyOperand {
     },
     ControlRegister {
         register: ControlRegisterKind,
+        span: Span,
+    },
+    VectorRegister {
+        register: String,
         span: Span,
     },
     FpuDataRegister {
@@ -223,9 +234,11 @@ impl FamilyOperand {
     pub fn span(&self) -> Span {
         match self {
             Self::DataRegister { span, .. }
+            | Self::DirectionalRegister { span, .. }
             | Self::AddressRegister { span, .. }
             | Self::SpecialRegister { span, .. }
             | Self::ControlRegister { span, .. }
+            | Self::VectorRegister { span, .. }
             | Self::FpuDataRegister { span, .. }
             | Self::FpuControlRegister { span, .. }
             | Self::AddressIndirect { span, .. }

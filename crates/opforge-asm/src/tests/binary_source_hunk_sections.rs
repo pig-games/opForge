@@ -1,5 +1,6 @@
 //! A live Rust Hunk oracle and opt-in compact-native comparison for sections.
 use super::*;
+use crate::native_runtime_package::inspect;
 
 const SOURCE: &str = ".module hunk_probe\n.cpu m68020\n.section code, kind=code\nentry: .long payload\n RTS\n.align 4\n.endsection\n.section data, kind=data\npayload: .byte $aa,$bb,$cc\n.endsection\n.section bss, kind=bss\n.res byte, 1\n.align 4\nreserved: .res byte, 5\n.endsection\n.output \"build/sections.hunk\", format=hunk, sections=code,bss,data\n.endmodule\n";
 
@@ -103,7 +104,7 @@ fn compact_hunk_instruction_relocation_rust_oracle() {
     assert!((0..count).any(|index| {
         let row = rows + index * crate::native_runtime_package::ROW;
         u16::from_be_bytes(wire[row..row + 2].try_into().unwrap()) == lea
-            && u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap()) == 78
+            && inspect::detail_word(&wire, row, 0).unwrap() == 78
             && wire[row + 5] == 9
     }));
     assert!(oracle.windows(2).any(|bytes| bytes == [0x43, 0xf9]));
@@ -362,27 +363,24 @@ fn compact_hunk_immediate_data_package_projection() {
             word(row) == candidate.mnemonic
                 && wire[row + 2] == candidate.qualifier.unwrap() as u8 + 1
                 && wire[row + 3] == 3 // immediate_register
-                && word(row + 6) == candidate.priority
+                && word(inspect::detail(&wire, row).unwrap()) == candidate.priority
         })
         .expect("serialized immediate target candidate");
     assert_eq!(wire[row + 5], 9);
-    let match_stage = long(row + 12);
-    let match_inputs = long(match_stage + 8);
+    let sequence = inspect::inputs(&wire, row).unwrap();
+    let match_stage = sequence[0];
+    let match_inputs = inspect::stage_inputs(&wire, match_stage).unwrap();
     assert_eq!(word(match_stage + 4), 2);
-    assert_eq!(&wire[match_inputs..match_inputs + 4], &[1, 1, 0, 0]);
+    assert_eq!(&wire[match_inputs[0]..match_inputs[0] + 4], &[1, 1, 0, 0]);
     assert_eq!(
-        &wire[match_inputs + 12..match_inputs + 24],
+        &wire[match_inputs[1]..match_inputs[1] + 12],
         &[17, 0, 0, 0, 0, 0, 0, 0, 255, 255, 0, 0]
     );
     assert_eq!(
-        [
-            wire[match_stage],
-            wire[match_stage + 12],
-            wire[match_stage + 24]
-        ],
+        [wire[match_stage], wire[sequence[1]], wire[sequence[2]]],
         [0, 1, 2]
     );
-    let fixup_inputs = long(match_stage + 24 + 8);
+    let fixup_inputs = inspect::stage_inputs(&wire, sequence[2]).unwrap()[0];
     assert_eq!(&wire[fixup_inputs..fixup_inputs + 4], &[15, 0, 0, 0]);
 }
 

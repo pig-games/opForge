@@ -37,7 +37,7 @@ Value	.long ?
 StatusFailure	.long ?
 ObservationFailure	.long ?
 	.endstruct
-PATH_CASE_COUNT = 4
+PATH_CASE_COUNT = 8
 PATH_SECTION_STATUS = 26
 PATH_SECTION_OBSERVATION = 27
 PATH_ABSOLUTE_THREE_STATUS = 28
@@ -48,6 +48,8 @@ PATH_STRUCTURAL_STATUS = 32
 PATH_STRUCTURAL_OBSERVATION = 33
 PATH_VALUE = 34
 PATH_OWNER = 35
+PATH_OPTIONAL_STATUS = 47
+PATH_OPTIONAL_OBSERVATION = 48
 FAIL_RELATIVE_FIELD = 44
 FAIL_RELATIVE_FIELD_STALE = 45
 IntervalCase	.struct
@@ -1309,6 +1311,9 @@ PathUnwrapScale
 	.word 0
 	.byte paths.SCALE_VALUE, 0
 	.word 0
+PathOptionalScale
+	.byte paths.SCALE_VALUE, 1
+	.word 0
 PathStepsEnd
 PathScaleProjection
 	.byte package.PROJECTION_PATH, 0
@@ -1320,11 +1325,20 @@ PathUnwrapProjection
 	.word paths.STEP_BYTES*2
 	.long PathUnwrapScale-Package
 	.word $ffff, 0
+PathOptionalProjection
+	.byte package.PROJECTION_PATH, 0
+	.word paths.STEP_BYTES
+	.long PathOptionalScale-Package
+	.word $ffff, 0
 PathCases
 	.long PathSectionProduct, PathSectionProductEnd, PathScaleProjection, paths.STATUS_MALFORMED, 1, 0, PATH_SECTION_STATUS, PATH_SECTION_OBSERVATION
 	.long PathThreeProduct, PathThreeProductEnd, PathScaleProjection, paths.STATUS_MALFORMED, 0, 0, PATH_ABSOLUTE_THREE_STATUS, PATH_ABSOLUTE_THREE_OBSERVATION
 	.long PathTwoProduct, PathTwoProductEnd, PathScaleProjection, paths.STATUS_OK, 0, 1, PATH_ABSOLUTE_TWO_STATUS, PATH_ABSOLUTE_TWO_OBSERVATION
 	.long PathSectionProduct, PathSectionProductEnd, PathUnwrapProjection, paths.STATUS_MALFORMED, 0, 0, PATH_STRUCTURAL_STATUS, PATH_STRUCTURAL_OBSERVATION
+	.long PathPlainRegister, PathPlainRegisterEnd, PathOptionalProjection, paths.STATUS_OK, 0, 0, PATH_OPTIONAL_STATUS, PATH_OPTIONAL_OBSERVATION
+	.long PathPlainRegister, PathPlainRegisterEnd, PathScaleProjection, paths.STATUS_MALFORMED, 0, 0, PATH_OPTIONAL_STATUS, PATH_OPTIONAL_OBSERVATION
+	.long PathTwoProduct, PathTwoProductEnd, PathOptionalProjection, paths.STATUS_OK, 0, 1, PATH_OPTIONAL_STATUS, PATH_OPTIONAL_OBSERVATION
+	.long PathThreeProduct, PathThreeProductEnd, PathOptionalProjection, paths.STATUS_MALFORMED, 0, 0, PATH_OPTIONAL_STATUS, PATH_OPTIONAL_OBSERVATION
 IntervalCases
 	.long IntervalHoleProgram, IntervalHoleProgramEnd-IntervalHoleProgram, 7, -1, 1, 1, 36
 	.long IntervalHoleProgram, IntervalHoleProgramEnd-IntervalHoleProgram, 7, 1, 2, 0, 37

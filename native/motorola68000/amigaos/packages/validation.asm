@@ -1,5 +1,5 @@
 ; @opforge-owner: opforge.packages.validation
-; Shared structural boundary for embedded and external BS54 packages.
+; Shared structural boundary for embedded and external BS55 packages.
 ; Checks identity, regions and table records. Preparation policy validation is
 ; delegated to its shared VM owner; runtime engines retain execution bounds.
 	.module opforge.packages.validation
@@ -7,7 +7,6 @@
 	.use opforge.packages.format as package
 	.use opforge.packages.names as names
 	.use opforge.assembler.layout.state as state
-	.use opforge.platform.memory as memory
 	.use opforge.vm.tkvm.abi as tokenizer_abi
 	.use opforge.vm.prvm.abi as parser_abi
 	.use opforge.vm.prvm.packed_branch as branches
@@ -24,10 +23,7 @@ SUCCESS = 0
 INVALID = 1
 TARGET_LIMIT = 26
 COUNT_LIMIT = 65535
-ROW_BYTES = package.ROW_BYTES
-REGISTER_BYTES = package.REGISTER_BYTES
 PROGRAM_BYTES = package.PROGRAM_BYTES
-ROLE_BYTES = 12
 ROLE_LIMIT = 16
 TOKENIZER_MIN_BYTES = package.TOKENIZER_BYTES+4
 	.priv
@@ -40,7 +36,7 @@ DICTIONARY_RANGE_BYTES = DictionaryRange.Offset+4
 DICTIONARY_WORK_BYTES = 2*DICTIONARY_RANGE_BYTES
 	.pub
 	.section code, kind=code
-; A0=BS54 bytes,D0=readable length,A1=optional expected canonical NUL key.
+; A0=BS55 bytes,D0=readable length,A1=optional expected canonical NUL key.
 ; D0/CCR=status. Preserves all other registers; no allocation or mutation.
 ; Readable length is trusted; every package read stays inside that span.
 ; Success admits one immutable full capsule to preparation and tokenizer setup;
@@ -68,7 +64,7 @@ validateWithCommon	.block
 	move.l d0, d7
 	cmpi.l #package.HEADER_BYTES, d7
 	blo.w bad
-	cmpi.l #memory.LIMIT, d7
+	cmpi.l #package.CAPSULE_LIMIT, d7
 	bhi.w bad
 	move.l a4, d0
 	btst #0, d0
@@ -220,74 +216,7 @@ candidateTables
 candidateBounds
 	move.l #package.HEADER_BYTES, d3
 candidateRows
-	move.l package.Header.Rows(a4), d0
-	move.l package.Header.RowCount(a4), d2
-	moveq #ROW_BYTES, d1
-	bsr.w table
-	bne.w bad
-	move.l package.Header.RowCount(a4), d6
-candidateLoop
-	tst.l d6
-	beq.w registerTable
-	cmpi.b #13, package.Row.RequiredForm2(a3)
-	bhi.w bad
-	moveq #0, d0
-	move.w package.Row.Diagnostic(a3), d0
-	cmpi.b #package.RECIPE_DIAGNOSTIC, package.Row.Recipe(a3)
-	bne.w messageReference
-	tst.w d0
-	beq.w bad
-	cmpi.b #package.DIAGNOSTIC_SHAPE, package.Row.Shape(a3)
-	bne.w bad
-	cmpi.w #16, package.Row.InputCount(a3)
-	bhi.w bad
-	cmpi.b #package.OPERAND_LIMIT, package.Row.Program+1(a3)
-	bhi.w bad
-	cmpi.b #1, package.Row.Program(a3)
-	bhi.w bad
-	move.w package.Row.TableProgram(a3), d1
-	cmpi.w #$ffff, d1
-	beq.w messageReference
-	andi.w #$7fff, d1
-	cmpi.w #package.DIAGNOSTIC_TUPLE_SECOND*256+package.OPERAND_LIMIT-1, d1
-	bhi.w bad
-	cmpi.b #package.OPERAND_LIMIT, d1
-	bhs.w bad
-messageReference
-	tst.w d0
-	beq.w roleReserved
-	bsr.w validateMessageTemplate
-	bne.w bad
-roleReserved
-	tst.w package.Row.RoleReserved(a3)
-	bne.w bad
-	moveq #0, d1
-	move.w package.Row.RoleCount(a3), d1
-	cmpi.w #ROLE_LIMIT, d1
-	bhi.w bad
-	move.l package.Row.RoleInputs(a3), d0
-	tst.w d1
-	bne.w roleSpan
-	tst.l d0
-	bne.w bad
-	bra.w nextCandidate
-roleSpan
-	btst #0, d0
-	bne.w bad
-	mulu.w #ROLE_BYTES, d1
-	move.l a3, -(sp)
-	bsr.w span
-	movea.l (sp)+, a3
-	bne.w bad
-nextCandidate
-	adda.w #ROW_BYTES, a3
-	subq.l #1, d6
-	bra.w candidateLoop
-registerTable
-	move.l package.Header.RegisterRows(a4), d0
-	move.l package.Header.RegisterCount(a4), d2
-	moveq #REGISTER_BYTES, d1
-	bsr.w table
+	bsr.w candidateStorage
 	bne.w bad
 	move.l package.Header.Programs(a4), d0
 	move.l package.Header.ProgramCount(a4), d2
@@ -319,6 +248,8 @@ programLoop
 	bne.w bad
 programSpan
 	move.l package.Program.Offset(a2), d0
+	cmp.l package.Header.ExclusionEnd(a4), d0
+	blo.w bad
 	btst #0, d0
 	bne.w bad
 	move.l package.Program.Bytes(a2), d1
@@ -508,6 +439,21 @@ declarationRow
 	cmpi.l #18, d1
 	bne.w bad
 	bsr.w span
+	bne.w bad
+	; The header and packed PRVM data program must agree. Directive IDs
+	; are byte-packed following the data matcher opcode.
+	move.b 3(a3), d0
+	lsl.w #8, d0
+	move.b 4(a3), d0
+	cmp.w package.Header.EmitDirective(a4), d0
+	bne.w bad
+	move.b 5(a3), d0
+	lsl.w #8, d0
+	move.b 6(a3), d0
+	cmp.w package.Header.FillDirective(a4), d0
+	bne.w bad
+	move.w 14(a3), d0
+	cmp.w package.Header.WordBytes(a4), d0
 	bne.w bad
 	move.l d4, d3
 	move.l d7, d4
@@ -774,6 +720,7 @@ done
 	rts
 	.bend  ; validateWithCommon
 	.priv
+	.include "candidate_validation.i"
 ; D0=encoded qualifier. A4 is the package whose dictionary was validated above.
 ; Zero is absent; other qualifiers require an existing dictionary witness.
 ; D0/CCR=status; all other registers preserved.

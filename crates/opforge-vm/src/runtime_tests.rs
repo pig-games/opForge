@@ -621,15 +621,15 @@ fn motorola68000_expression_parser_parity_cases(
             "$1020",
         ),
         (
-            "examples/motorola68000/68080_ammx_addressing_matrix.asm",
+            "examples/motorola68000/68080_full_additional_surface.asm",
             "m68080",
-            16,
-            "ammxTarget",
+            19,
+            "branchExtLoop",
         ),
         (
             "examples/motorola68000/68080_ammx_addressing_matrix.asm",
             "m68080",
-            40,
+            9,
             "3",
         ),
         (
@@ -4648,7 +4648,7 @@ fn execution_model_motorola68000_authoritative_parser_matches_host_for_audited_f
 
     let mut ctx = TestAssemblerContext::new();
     ctx.addr = 0x1000;
-    ctx.values.insert("ammxTarget".to_string(), 0x1234);
+    ctx.values.insert("branchExtLoop".to_string(), 0x10b0);
 
     for (relative_path, cpu_id, line_num, expr_source) in cases {
         let (host_tokens, host_end_span) = tokenize_core_expr_tokens(expr_source, line_num);
@@ -9491,18 +9491,24 @@ fn serialized_fixup_v7_executes_neutral_aligned_and_range_map_projections() {
     let execute =
         |program, value| model.execute_fixup_program(&resolved, program, &[target(value)], context);
 
-    assert_eq!(
-        execute("fix.m68080.long-counter", 0x1008)
-            .expect("aligned long-counter")
-            .bytes,
-        [0, 7]
-    );
-    assert_eq!(
-        execute("fix.m68080.fpu-long-counter", 0x1008)
-            .expect("aligned floating point long-counter")
-            .bytes,
-        [0, 5]
-    );
+    for (program, expected) in [
+        ("fix.m68080.word-counter", 6),
+        ("fix.m68080.word-counter-at-4", 4),
+        ("fix.m68080.long-counter", 7),
+        ("fix.m68080.long-counter-at-4", 5),
+    ] {
+        assert_eq!(
+            execute(program, 0x1008)
+                .expect("aligned counter target")
+                .bytes,
+            [0, expected],
+            "{program}"
+        );
+        assert!(matches!(
+            execute(program, 0x1009).expect_err("odd counter target must fail"),
+            RuntimeBridgeError::FixupVm(FixupVmError::AlignmentViolation { .. })
+        ));
+    }
     let deferred = model
         .execute_fixup_program(
             &resolved,
@@ -9518,10 +9524,6 @@ fn serialized_fixup_v7_executes_neutral_aligned_and_range_map_projections() {
         .expect("long-counter placeholder");
     assert_eq!(deferred.bytes, [0, 1]);
     assert_eq!(deferred.deferred_inputs, [0]);
-    assert!(matches!(
-        execute("fix.m68080.long-counter", 0x1009).expect_err("odd long-counter must fail"),
-        RuntimeBridgeError::FixupVm(FixupVmError::AlignmentViolation { .. })
-    ));
 
     for (target_value, expected) in [
         (0x0f02, 0x81_u8),
@@ -10514,7 +10516,17 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
     register_mos6502_family_stack(&mut registry);
     register_motorola68000_family_stack(&mut registry);
     let chunks = build_hierarchy_chunks_from_registry(&registry).expect("hierarchy chunks build");
-    assert_eq!(chunks.value_programs.len(), 37);
+    // MOVE3Q owns one 68080 value program. The two obsolete MOV3Q
+    // constraints must stay absent from the serialized package.
+    assert_eq!(chunks.value_programs.len(), 42);
+    assert!(chunks.value_programs.iter().any(|program| {
+        program.owner == ScopedOwner::Cpu("m68080".to_string())
+            && program.id == "value.m68080.move3q"
+    }));
+    assert!(!chunks
+        .value_programs
+        .iter()
+        .any(|program| program.id.starts_with("scalar.mov3q-")));
     assert!(chunks
         .value_programs
         .iter()
@@ -10529,8 +10541,8 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
             .iter()
             .filter(|program| matches!(program.owner, ScopedOwner::Cpu(_)))
             .count(),
-        20,
-        "CPU packages own the 68020+ widths, 68080 branch alignment, integer and AMMX constraints, and the 65816 contextual address projections"
+        25,
+        "CPU packages own the 68020+ widths, 68080 branch alignment, MOVE3Q, repeat/byte/MAC/address-bank projections, and the 65816 contextual address projections"
     );
     let package_bytes =
         encode_hierarchy_chunks_from_chunks(&chunks).expect("value package serialization");
@@ -10545,6 +10557,55 @@ fn execution_model_materializes_family_scalar_values_from_serialized_programs() 
         .resolve_pipeline("m68020", None)
         .expect("resolve m68020 package hierarchy");
     let apollo = model.resolve_pipeline("m68080", None).unwrap();
+    for (field, input) in [-1, 1, 2, 3, 4, 5, 6, 7].into_iter().enumerate() {
+        assert_eq!(
+            model
+                .execute_value_program(&apollo, "value.m68080.move3q", &[input])
+                .unwrap(),
+            field as i64
+        );
+    }
+    for input in [-2, 0, 8, 0xffff_fffe] {
+        assert!(matches!(
+            model.execute_value_program(&apollo, "value.m68080.move3q", &[input]),
+            Err(RuntimeBridgeError::ValueVm(
+                crate::value_vm::ValueVmError::ConstraintViolation { .. }
+            ))
+        ));
+    }
+    for (program, input, expected) in [
+        ("value.m68080.move3q", 0xffff_ffff, 0),
+        ("value.m68080.address-index-low", 0, 0),
+        ("value.m68080.address-index-low", 7, 7),
+        ("value.m68080.address-index-low", 8, 0),
+        ("value.m68080.address-index-low", 15, 7),
+        ("value.m68080.address-index-bank", 0, 0),
+        ("value.m68080.address-index-bank", 7, 0),
+        ("value.m68080.address-index-bank", 8, 1),
+        ("value.m68080.address-index-bank", 15, 1),
+        ("value.m68080.repeat-high", 31, 1),
+        ("value.m68080.repeat-low", 31, 15),
+        ("value.m68080.splat-byte", -1, 255),
+        ("value.m68080.current-mac-distinct", 1, 1),
+        ("value.m68080.current-mac-direction", 0, 0),
+        ("value.m68080.current-mac-direction", 1, 1),
+        ("value.m68080.current-mac-direction", 4294967295, 3),
+    ] {
+        assert_eq!(
+            model
+                .execute_value_program(&apollo, program, &[input])
+                .unwrap(),
+            expected
+        );
+    }
+
+    assert!(matches!(
+        model.execute_value_program(&apollo, "value.m68080.current-mac-distinct", &[0]),
+        Err(RuntimeBridgeError::ValueVm(
+            crate::value_vm::ValueVmError::ConstraintViolation { .. }
+        ))
+    ));
+
     assert_eq!(
         model
             .execute_value_program(&apollo, "scalar.branch-aligned", &[42])
@@ -11409,6 +11470,19 @@ fn execution_model_reconstructs_fpu_and_ammx_records_from_serialized_programs() 
                 records: vec![nested],
             }
         );
+    }
+
+    // AMMX 69/70. The serialized encoder receives Y first, then X.
+    // Neither high bit is a fixed address-register selector.
+    let coordinates =
+        |y, x| model.execute_encoding_program(&m68080, "enc.m68080.texture-coordinates", &[y, x]);
+    for y in 0..=15 {
+        for x in 0..=15 {
+            assert_eq!(coordinates(y, x).unwrap(), [y as u8 * 16, x as u8]);
+        }
+    }
+    for (y, x) in [(0, 16), (16, 0), (0, -1), (-1, 0)] {
+        assert!(coordinates(y, x).is_err());
     }
 
     let texture_coordinates = vec![
@@ -13808,7 +13882,7 @@ fn serialized_m68k_state_program_owns_transitions_legality_and_reset() {
 }
 
 #[test]
-fn serialized_register_index_relation_encodes_banked_register_forms() {
+fn serialized_current_fp_register_fields_and_retired_banked_forms() {
     let mut registry = ModuleRegistry::new();
     register_motorola68000_family_stack(&mut registry);
     let bytes = build_hierarchy_package_from_registry(&registry).expect("m68k hierarchy package");
@@ -13817,7 +13891,8 @@ fn serialized_register_index_relation_encodes_banked_register_forms() {
         .selectors
         .iter()
         .filter(|selector| {
-            selector.owner == ScopedOwner::Cpu("m68020".to_string())
+            (matches!(&selector.owner, ScopedOwner::Cpu(cpu) if cpu == "m68020")
+                || selector.owner == ScopedOwner::Family("motorola68000".to_string()))
                 && selector.mnemonic.eq_ignore_ascii_case("FMUL.W")
         })
         .collect::<Vec<_>>();
@@ -13839,12 +13914,18 @@ fn serialized_register_index_relation_encodes_banked_register_forms() {
         Expr::Identifier("FP3".to_string(), Span::default()),
         Expr::Identifier("E5".to_string(), Span::default()),
     ];
+    let current =
+        ["FP8", "FP16", "FP24"].map(|name| Expr::Register(name.to_string(), Span::default()));
     assert_eq!(
         model
-            .encode_instruction_from_exprs("m68080", None, "FMUL.W", &operands, &ctx)
-            .expect("execute serialized banked-register selector"),
-        Some(vec![0x7D, 0x54, 0xF2, 0x04, 0x51, 0xA3])
+            .encode_instruction_from_exprs("m68080", None, "FMUL", &current, &ctx)
+            .expect("execute serialized current bank fields"),
+        Some(vec![0xfc, 0xc8, 0x08, 0xeb])
     );
+    assert!(model
+        .encode_instruction_from_exprs("m68080", None, "FMUL.W", &operands, &ctx)
+        .is_err());
+    ctx.cpu_flags.insert("m68k.fpu_target".to_string(), 1);
     let error = model
         .encode_instruction_from_exprs("m68020", None, "FMUL.W", &operands, &ctx)
         .expect_err("older profile must reject serialized banked-register form");

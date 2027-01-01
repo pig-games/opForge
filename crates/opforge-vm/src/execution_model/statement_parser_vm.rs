@@ -655,7 +655,8 @@ impl ParserVmState<'_, '_> {
     }
 
     fn mnemonic_has_attached_size_plus(&self, mnemonic: &str) -> bool {
-        if !mnemonic.to_ascii_uppercase().ends_with(".S") {
+        let uppercase = mnemonic.to_ascii_uppercase();
+        if !uppercase.ends_with(".S") && !uppercase.ends_with(".B") {
             return false;
         }
         matches!(

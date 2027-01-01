@@ -130,12 +130,14 @@ done
 ; D0/CCR=status; D6/A4-A6 kept. Owns no semantic cursor or frontend frame copy.
 readPhysical	.block
 next
+	.MEMORY_INPUT_BEGIN State.SourceBytes(a6)
 	lea State.Current+Reader.Stream(a6), a0
 	movea.l State.Line(a6), a1
 	move.l #LINE_BYTES, d0
 	jsr lines.next
 	add.l d2, State.SourceBytes(a6)
 	move.l d1, State.LineUsed(a6)
+	.MEMORY_INPUT_END State.SourceBytes(a6)
 	clr.l State.LineOrigin(a6)
 	clr.l State.LineNumber(a6)
 	tst.l d1

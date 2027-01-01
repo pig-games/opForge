@@ -15,6 +15,14 @@ Record the final candidate and its artifact checksums separately.
 
 ## Build one candidate
 
+Recheck the [68080 instruction forms](../opForge-reference-manual.md#68080-instruction-forms)
+against Apollo’s official release when available. Until then use the
+[public decoder](https://github.com/ApolloTeam-dev/ApolloKnowledgeBase/blob/main/sources/official/cpu-decoder/decoder_cpu.ods)
+and confirmed corrections from Gunnar. Check the README, release notes,
+migration guide and all manual formats in both distributions. Keep
+build-specific results and open questions in the
+[engineering matrix](../../scripts/hardware/68080/README.md).
+
 1. Decide the release version before building. Check the workspace version,
    CLI banners on both editions, the installer’s release notes filename,
    README and release notes together. A stable version needs a new build

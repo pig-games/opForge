@@ -224,12 +224,12 @@ rows
 	beq.w guardCountReady
 	move.w Header.Guards(a4), d6
 guardCountReady
-	move.l package.Header.RowCount(a5), d7
+	move.l package.Header.DetailCount(a5), d7
 	cmpi.l #65535, d7
 	bhi.w bad
 	move.l d7, d1
-	mulu.w #package.ROW_BYTES, d1
-	move.l package.Header.Rows(a5), d0
+	mulu.w #package.DETAIL_BYTES, d1
+	move.l package.Header.Details(a5), d0
 	cmpi.l #package.HEADER_BYTES, d0
 	blo.w bad
 	add.l d0, d1
@@ -237,14 +237,14 @@ guardCountReady
 	cmp.l package.Header.RuntimeBytes(a5), d1
 	bhi.w bad
 	lea 0(a5, d0.l), a0
-rowLoop
+detailLoop
 	tst.l d7
 	beq.w ok
-	cmp.w package.Row.StateGuard(a0), d6
+	cmp.w package.Detail.StateGuard(a0), d6
 	blo.w bad
-	adda.w #package.ROW_BYTES, a0
+	adda.w #package.DETAIL_BYTES, a0
 	subq.l #1, d7
-	bra.w rowLoop
+	bra.w detailLoop
 ok
 	moveq #0, d0
 	bra.w done

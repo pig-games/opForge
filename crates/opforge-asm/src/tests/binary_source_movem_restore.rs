@@ -1,5 +1,6 @@
 //! MOVEM stack restores used by the prepared expression VM.
 use super::*;
+use crate::native_runtime_package::inspect;
 use vm::binary_source_package::BinarySourcePackage;
 
 const RESTORE: &str =
@@ -79,7 +80,7 @@ fn compact_movem_restore_uses_executable_mask_projection_rows() {
                 u16::from_be_bytes(wire[row..row + 2].try_into().unwrap()) == move_id
                     && wire[row + 2] == qualifier
                     && wire[row + 3] == 10
-                    && u16::from_be_bytes(wire[row + 6..row + 8].try_into().unwrap()) == priority
+                    && inspect::detail_word(&wire, row, 0).unwrap() == priority
                     && wire[row + 5] == 9
             }),
             "missing executable MOVEM.L direct_direct row priority {priority}"

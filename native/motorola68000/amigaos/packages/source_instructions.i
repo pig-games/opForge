@@ -701,16 +701,27 @@ trim
 	move.l a3, d0
 	sub.l a2, d0
 	beq.w retain
-	cmpi.b #'.', (a2)
-	bne.w reg
+	; Two prose words follow a complete name, including a dot-local
+	; label. The active package still validates the operand itself.
 	cmpi.l #2, d6
-	bne.w retain
-	lea 1(a2), a0
+	bne.w reg
+	movea.l a2, a0
+	cmpi.b #'.', (a0)
+	bne.w identifier
+	addq.l #1, a0
 	subq.l #1, d0
+identifier
 	bsr.w insnIdent
 	beq.w accepted
-	bra.w retain
+	bra.w memory
 reg
+	; A single word needs the narrower register or memory rule.
+	cmpi.l #3, d0
+	bne.w pair
+	jsr profileImport.classicFp
+	beq.w accepted
+	bra.w retain
+pair
 	cmpi.l #2, d0
 	bne.w memory
 	movea.l a2, a0

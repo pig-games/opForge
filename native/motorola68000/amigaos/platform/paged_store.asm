@@ -6,6 +6,11 @@
 ; @opforge-owner: opforge.platform.paged_store
 	.module opforge.platform.paged_store
 	.cpu 68020
+.ifdef OPFORGE_NATIVE_68080
+	.use opforge.platform.copy_span (append080 as copyGroup)
+.else
+	.use opforge.platform.copy_span (append020 as copyGroup)
+.endif
 	.include "../debug/capture_telemetry.i"
 	.include "../debug/hotspot_telemetry.i"
 	.use opforge.platform.memory as memory
@@ -292,9 +297,7 @@ copyRecord
 	lsr.l #5, d2
 	beq.w remainder
 groups
-	.for 8
-	move.l (a5)+, (a1)+
-	.endfor
+	.copyGroup
 	subq.l #1, d2
 	bne.w groups
 remainder

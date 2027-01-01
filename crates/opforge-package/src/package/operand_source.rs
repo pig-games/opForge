@@ -8,6 +8,17 @@ pub enum OperandSourceQualifier {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OperandSourceForm {
     OuterSeparatedCall { separator: u8, callee: String },
+    PostfixDirectionCall { callee: String },
+}
+impl OperandSourceForm {
+    pub(crate) fn separator_and_callee(&self) -> (u8, &str) {
+        match self {
+            Self::OuterSeparatedCall { separator, callee } => (*separator, callee),
+            Self::PostfixDirectionCall { callee } => {
+                (types::operand_surface::POSTFIX_DIRECTION, callee)
+            }
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperandSourceFormDescriptor {
@@ -23,7 +34,10 @@ pub fn canonicalize_operand_source_forms(rows: &mut [OperandSourceFormDescriptor
         if let OperandSourceQualifier::Exact(q) = &mut row.qualifier {
             q.make_ascii_lowercase();
         }
-        let OperandSourceForm::OuterSeparatedCall { callee, .. } = &mut row.form;
+        let callee = match &mut row.form {
+            OperandSourceForm::OuterSeparatedCall { callee, .. }
+            | OperandSourceForm::PostfixDirectionCall { callee } => callee,
+        };
         callee.make_ascii_lowercase();
     }
     rows.sort_by(|a, b| {
@@ -43,10 +57,11 @@ pub fn validate_operand_source_forms(
         detail: detail.into(),
     };
     for (i, row) in rows.iter().enumerate() {
-        let OperandSourceForm::OuterSeparatedCall { separator, callee } = &row.form;
+        let (separator, callee) = row.form.separator_and_callee();
         if row.mnemonic.is_empty()
             || row.operand > 2
-            || *separator != types::operand_surface::COLON
+            || matches!(&row.form, OperandSourceForm::OuterSeparatedCall { .. })
+                && separator != types::operand_surface::COLON
             || callee.trim_start_matches('.').is_empty()
             || matches!(&row.qualifier,OperandSourceQualifier::Exact(q) if q.is_empty())
         {
@@ -97,14 +112,14 @@ pub fn lower_operand_source_forms<'a>(
                 0,
             ),
         };
-        let OperandSourceForm::OuterSeparatedCall { separator, callee } = &row.form;
+        let (separator, callee) = row.form.separator_and_callee();
         let dotted = callee.starts_with('.');
         numeric.push(NumericOperandSourceForm {
             mnemonic: name_id(&row.mnemonic)?,
             qualifier,
             operand: row.operand,
             callee: name_id(callee.strip_prefix('.').unwrap_or(callee))?,
-            separator: *separator,
+            separator,
             flags: any | if dotted { wire::DOTTED_CALLEE } else { 0 },
         });
     }

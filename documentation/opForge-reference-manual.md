@@ -3747,7 +3747,7 @@ The following rules are the ones most likely to affect day-to-day invocation:
 
 **AmigaOS.**
 
-The **AmigaOS** CLI also accepts `--runtime-package FILE` for explicit BS54 input and
+The **AmigaOS** CLI also accepts `--runtime-package FILE` for explicit BS55 input and
 `-d/--dialect NAME` to select a package dialect. `--reference-modules`
 preserves the shared preparation path. An explicit runtime package bypasses
 `OPFORGE_CPU`. Other defaults still apply unless you specify `--no-env`.
@@ -4161,9 +4161,9 @@ through `68080`.
 accept the shipped `68020+` full-extension addressing forms. `68040`
 additionally accepts `MOVE16` and rejects `CALLM`, `RTM`, and `MOVEC CAAR`.
 
-The `68080` surface includes Apollo integer, AMMX, and FPU instructions,
-E/B register namespaces, and `.fpu 68080`. Instruction availability depends
-on the FPGA core build.
+The `68080` target includes Apollo integer, 128-bit AMMX and FC floating-point
+instructions. It provides D0–D31 integer data registers, V0–V31 vector
+registers, FP0–FP31 floating-point registers and `.fpu 68080`.
 
 Common forms include `moveq #7,d0` for an immediate, `move.l (a0)+,d1`
 for postincrement, and `move.l 4(a0),d1` for a displacement. The mnemonic
@@ -4193,127 +4193,247 @@ On Motorola 68000-family CPUs, `.fpu none` disables optional FPU acceptance,
 .apollo off
 ```
 
-On `68080`, `.cpu 68080` defaults to the Apollo-enabled full profile; `.apollo on`
-is accepted as an explicit no-op, and `.apollo off` is rejected
-deterministically because strict compatibility mode is not implemented in this
-full-profile build.
+Both settings are accepted on `68080`. Use `.cpu 68080` to select
+the instruction set.
 
 #### 68080 instruction forms
 
-For 68080 `MOVE2.B`, `MOVE2.W`, and `MOVE2.L` address-indirect transfers,
-use `(An)` and a data-register pair. `MOVE2.W (A1),.pair(D2,D3)` loads the pair
-and emits `0E 51 20 D1`. `MOVE2.W .pair(D2,D3),(A1)` stores it and emits
-`0E 51 28 D1`. The two encodings follow the November 2026 PRM.
+The upper address registers `A8`–`A15` have the aliases `B0`–`B7`.
+Use `LEA`, long `ADDQ`/`SUBQ` and long `CMP` with these registers.
+For a scaled brief index, `LEA 16(A4,D2.L*4),A15` emits `4F 74 2C 10`.
+Specify the scale explicitly, including `*1` for an unscaled index.
+The base and index use low registers. `CMP.L A15,D24` emits `71 0F C1 87`,
+including the BANK prefix for the upper data register. Vector arithmetic,
+splat, pack and multiple-register operations can encode upper address
+registers in indirect, postincrement, predecrement and signed 16-bit
+displacement operands.
 
-The Core 12895 development decoder gives separate AMMX encodings for
-16-byte memory operations. **opForge** accepts the following spellings
-under `.cpu 68080`, with plain unbanked indirect addresses in the
-decoder's A and B operand order.
+For two data registers, `MOVE`, `ADD`, `SUB`, `CMP`, `AND`, `OR` and
+`EOR` with `.B`, `.W` or `.L` can select D0–D31. opForge adds a BANK
+word when either register is above D7. In `EOR.L D15,D16` the prefix
+extends the source and destination in that order even though the
+instruction places the source in REG and destination in EA. The bytes
+are `71 06 BF 80`. Reversing the operands gives `71 09 B1 87`.
+
+For D0–D31, `ADD`, `SUB`, `AND` and `OR` accept a memory operand in
+either position. `CMP` takes memory only as the source and `EOR` only
+as the destination. Use an explicit `.B`, `.W` or `.L` and `(An)`,
+`(An)+` or `-(An)` with A0–A7.
+The BANK prefix selects the data register through BB for a memory
+source and AA for a memory destination. For example, `ADD.L (A0),D15`
+emits `71 01 DE 90`, `CMP.L (A0),D15` emits `71 01 BE 90` and
+`ADD.L D15,(A0)` emits `71 04 DF 90`. For `EOR.L D15,(A0)` the
+words are `71 04 BF 90`. D0–D7 need no prefix.
+
+`SPLATB`, `SPLATW` and `SPLATL` fill a V register with 16 copies of
+a byte, eight copies of a word or four copies of a long. For example,
+`SPLATL #$74117622,V8` emits `FE 3C 88 01 74 11 76 22`.
+
+`MOVE3Q #value,destination` writes a long to writable memory. Use −1 or
+1 through 7. A zero instruction field encodes −1. Omit the instruction
+size suffix. The base and index use low registers. For example,
+`MOVE3Q #-1,-4(A0,D2.L*4)` emits `10 70 2C FC`. With D2 = 4 it
+writes `$FFFFFFFF` at A0+12. Use a bare label or `label.L` for a
+relocatable address in a Hunk. An absolute word must be representable
+as a sign-extended 16-bit address.
+
+For `MOVE2.B`, `MOVE2.W` and `MOVE2.L`, use a memory effective
+address and a pair of data or address registers. `MOVE2.W (A1),.pair(D2,D3)`
+loads the pair and emits `0E 51 24 03`. `MOVE2.W .pair(D2,D3),(A1)`
+stores it and emits `0E 51 2C 03`.
+
+For long integer arithmetic, `MULU.L`, `MULS.L`, `DIVU.L`, and
+`DIVS.L` accept D0–D31 as single-result data-register destinations.
+The source is a data register, immediate, or supported ordinary effective
+address. Signed and unsigned 64-bit multiplication and 64/32 division
+use a pair written `Dh:Dl` (or `.pair(Dh,Dl)`), for example
+`MULS.L D17,D26:D19` or `DIVU.L D17,D26:D19`. The two registers must
+be physically distinct; `E9` and `D17` are aliases, not separate registers.
+`DIVUL.L` and `DIVSL.L` divide a 32-bit dividend and return a separate
+remainder and quotient in `Dr:Dq`. The two data registers must be distinct.
+For example, `MULU.L D17,D31:D19` emits `4C 01 36 9F`.
+
+Use `VMOVE8` and `VMOVE16` for eight- and sixteen-byte transfers.
+Write the source first and the destination second. Both operands accept
+V0–V31, `(An)`, `(An)+` or `-(An)`. The source also accepts `d16(An)`
+and absolute long addresses such as `$123456.L`.
+To compute a scaled source address, use `LEA 0(A0,D3.W*4),A2` then
+`VMOVE16 (A2),(A1)` with A2 available as scratch.
+
+`VMOVE16C` takes a final count register D0–D31. A count of zero
+enables no writes. The count limits byte writes within a 16-byte
+transfer. Postincrement still advances the address by 16, even at zero.
+On both `VMOVE16` and `VMOVE16C`, `.BM` skips zero bytes and `.WM`
+skips transparent `$F81F` words.
 
 ```asm
 .cpu 68080
 .org 0
-
-    MOVE16.AMMX (A0),(A1)
-    MOVE16.BM (A0),(A1)
-    MOVE16.WM (A0),(A1)
-    MOV16COUNT (A0),(A1),D2
-    MOV16COUNT.WM (A0),(A1),D2
+    VMOVE16 (A0)+,(A1)+
+    VMOVE16.BM V8,(A2)
+    VMOVE16C (A6),(A7),D3
 ```
 
-The suffix `.AMMX` selects the development encoding. Plain `MOVE16`
-uses the classic opcode for supported operand forms. The counted
-forms put the final `D0`–`D7` operand in the decoder's count field.
-The decoder gives no mask operand. Execution, mask selection, and
-count behavior still need qualification on the specified core.
-See the [68080 compatibility table](reviews/68080-compatibility.md).
+For indexed memory operands that accept full extensions, use an explicit
+`.W` or `.L` displacement, for example `4.W(A2,D1.W*2)` or
+`6.L(A0,D1.W*4)`. Three-slot syntax allows omitted components:
+`(,A2,D1.W*2)` omits the displacement, `(4.W,,D1.L*2)` suppresses
+the base, and `(4.W,A2,)` suppresses the index. Do not suppress both
+base and index. These forms do not add memory-indirect addressing or
+relax the VMOVE destination restrictions.
 
 `MOVEH D3,(A1)+` stores the high word of `D3` and emits `0E 59 38 13`.
 `MOVEH` uses word size without a suffix. The package supports both directions
 with data or address registers and indirect, postincrement, or predecrement
 memory operands.
 
-On Apollo Core 12540 and later PRM-compatible cores, `TEX (An,Ax,Ay*Dm),Dn`
-loads a texture byte and `REX Dn,(An,Ax,Ay*Dm)` stores one. `Dm` supplies
-the stride. Use A registers for the base and coordinates and D registers
-for the stride and data. For example, `TEX (A0,A2,A1*D3),D4` emits
-`FE 30 34 3E 90 0A` and `REX D4,(A0,A2,A1*D3)` emits
-`FE 30 34 3F 90 0A`. The legacy `TEX.B` form uses `(An,Ay*Dm,Ax)`
-and its original opcode layout.
+`TEX (An,Ax,Ay*Dm),Dn` loads a texture byte and
+`REX Dn,(An,Ax,Ay*Dm)` stores one. The base, X and Y each accept
+A0–A15. The width register Dm must be D0–D7. The pixel register Dn
+can be D0–D31. The final word holds Y in bits 15–12 and X in bits 3–0.
+For example, `REX D5,(A0,A1,A3*D4)` emits `FE 30 45 3F 30 01`.
+Changing X to A9 and Y to A11 changes the final word to `B0 09`.
 
-On the **PC edition**, the 68080 long-counter branches `DBcc.L` and
-`FDBcc.L` use the displacement word as the base: instruction address + 2
-for `DBcc.L`, + 4 for `FDBcc.L` (after the condition word). The encoder
-checks the displacement before setting its low bit. For example, `loop: nop`
-followed by `dbra.l d0,loop` emits `4E 71 51 C8 FF FD`. The 68080 forms
-`STORE D1,(A0)+` and `CLR.L A1` emit `FE 18 10 04` and `42 89` respectively.
-These instruction forms do not require `mot` notation.
+On the 68080, `BRA`, `BSR` and `Bcc` measure displacement from the
+address of the instruction plus two bytes. For an explicit short branch,
+use `.B` or `.S` for even displacements from −128 through 126, excluding
+zero. Use `.B+` or `.S+` for even displacements from −256 through −132
+or 128 through 254. The plus sign must touch the suffix. In `BRA.S +label`
+it belongs to the target expression.
+
+The low bit selects the extended range. `BRA.B+ $+130` emits `60 01`
+for a displacement of 128. opForge rejects `BRA.B $+3` because the same
+bytes would branch to the wrong address. The low bytes `$00` and `$FF`
+introduce word and long forms. Use `.W` for displacements 0 and −130.
+
+On the 68080, `DBcc` and `FDBcc` use a 16-bit counter by default or
+with `.W`. Use `.L` for a 32-bit counter. When the condition is false,
+the instruction decrements the counter and branches unless the result
+is all ones at the selected width. A true condition leaves the counter
+unchanged and execution continues at the next instruction.
+
+`DBcc` accepts D0–D31. For D8–D31 opForge emits a BANK prefix with
+matching source and destination banks. `FDBcc` accepts D0–D7 and needs
+the 68080 FPU. The signed displacement is measured from the displacement
+word, at instruction + 2 for an ordinary integer counter or + 4 after a
+BANK prefix or FPU condition word. Its low bit selects the counter width.
+Both widths require an even displacement from −32768 through 32766.
+
+For example, `loop: nop` followed by `dbra.l d0,loop` emits
+`4E 71 51 C8 FF FD`. With `dbne.l d31,loop` instead, the two instructions
+emit `4E 71 71 0F 56 CF FF FB`.
+
+The 68080 form `CLR.L A1` emits `42 89`. These instruction forms work
+with standard opForge notation.
+
+`CLR8 (A0)+` and `CLR16 4(A2)` clear 8 and 16 bytes respectively.
+The destination is a writable memory effective address; alignment is not
+required. They preserve the condition codes.
+
+The integer MAC unit provides two 48-bit accumulators, `ACC0` and
+`ACC1`. The two signed 32-bit operands produce a 64-bit product.
+`MAAC <ea>,Dn,ACCn` adds a product and `MSAC <ea>,Dn,ACCn`
+subtracts it. The dual-destination forms `MAAAC`, `MASAC`,
+and `MSSAC` take a second accumulator operand and respectively
+add/add, add/subtract, or subtract/subtract. The multiplier can use a
+postfix `<<` or `>>` to shift the product by one bit. These
+forms accept the optional `.L` suffix. Identical destinations in
+`MAAAC` or `MSSAC` select the single-accumulator operation. Identical
+destinations are illegal in `MASAC`. When initializing a multiplier
+or transfer count, remember that `MOVEX.L` reverses byte order. Use
+`DATALDM` to load an unchanged long from memory.
+
+**Reading an accumulator clears it.** `MOVEC ACC0,D0` returns
+the visible 32 bits. A single data register cannot save or restore
+the complete 48-bit accumulator.
 
 On the 68080, classic `MOVE16 (A0)+,(A1)+` emits `F6 20 90 00`.
-AMMX `LOAD`, `PMULA` and `UNPACK1632` accept indirect and postincrement
-sources. `PACK3216` and `STOREM3` accept those destinations.
+AMMX operations use independent 128-bit registers `V0`–`V31`,
+separate from integer data registers D0–D31. Three-operand vector
+instructions include `VADD.B (ea),Vb,Vd` and `VAND Va,Vb,Vd`.
+Pair-producing `UNPACKPIX`, `UNPACKBUSW`,
+`MERGEB`, `MERGEW`, and `MERGEL` specify the first destination V
+register; it must be even. The second is the next register.
 
-```asm
-    load (a1),d6
-    pmula (a0)+,d6,d6
-    pack3216 d6,d7,(a1)+
-    unpack1632 (a0)+,d2:d3
-```
+A symbolic PC-relative AMMX source uses the first effective address word
+as the PC base, four bytes after the start of the FE/FF instruction.
+With an instruction at `$1000` and `table` at `$1010`,
+`VAND table(PC),V1,V2` emits `FE 3A 12 08 00 0C`. The same base applies
+to brief and full indexed sources. An explicit `.W` or `.L` on the label
+selects a full extension. Numeric displacements are already relative.
 
-The unpack destination is a consecutive pair in one register bank
-starting at an even register. `D2:D3` and `.pair(D2,D3)` are equivalent.
+`STOREMASK V3,D17,(A2)` emits `FE 52 31 04`. The 16-bit scalar data
+register mask controls the 16 byte lanes, bit 15 corresponding to
+byte zero, and set bits enable writes. `VSTOREM V31,#1,(A2)+` transfers
+V31 followed by V0, with a 32-byte pointer advance. Counts in
+`VLOADM`, `VSTOREM`, `DATASTM`, `DATALDM`, `ADDRSTM` and `ADDRLDM` use a
+literal repeat field 0–31 (1–32 registers); scalar transfers use
+four bytes per register and vector transfers use sixteen.
+`ADDRSTM A2,#1,(A0)+` stores A2 and A3. `ADDRLDM (A0)+,A10,#1`
+loads A10 and A11. Both advance A0 by eight bytes. The address register
+list wraps from A15 to A0. For example, `ADDRSTM A14,#3,(A6)+` stores
+A14, A15, A0 and A1. Take care with loads that include A7 (SP).
 
-The 68080 AMMX masked stores follow the same PRM opcode tables.
-`STOREM D0,D1,(A2)` emits `FE 12 01 05` and uses the selected mask bits.
-`STOREILM D0,D1,(A2)` emits `FE 12 01 25` and uses the inverse mask.
-`STOREM3 D0,#1,(A2)` emits `FE 12 01 26` and selects a graphics mask mode.
-Use `#0` through `#3` or `D0` through `D3` for the four modes.
-For a byte-exact import, `STOREM3.RAW D2,D4,(A1)+` writes `FE 19 24 26`.
-The middle operand of `STOREM3.RAW` is a register spelling `D0` through
-`D7`. Only bits 9 and 8 select the mode. Bit 10 is retained in the output.
-In Motorola syntax the compact spelling `STOREM3 D2,D4,(A1)+` produces the
-same bytes with a warning.
-
-Reassemble code that uses `MOVE2` or these masked stores and regenerate the
-68080 CPU support package used by the **AmigaOS** assembler. See the [68080 compatibility table](reviews/68080-compatibility.md)
-for FPGA core differences and pending hardware checks.
+`DATASTM D30,#3,-(A1)` selects four data registers.
+`VSTOREM V30,#3,-(A1)` selects four vector registers.
 
 For classic addressing, `MOVE.W` and `MOVE.L` from explicit absolute
 `.w` or `.l` addresses to `An` select `MOVEA`. With a 68020 or later
 package, `move.l (a0,d0.w*4),a0` uses a brief index extension. Use
 `.w` or `.l` on the data index and a scale of 1, 2, 4 or 8. The same
-form accepts `MOVEA.L`. Single-destination `DIVU.L #value,Dn` and
-`DIVS.L #value,Dn` encode the destination in both register fields.
+form accepts `MOVEA.L`. For single-destination `DIVU.L #value,Dn` and
+`DIVS.L #value,Dn`, the 68020, 68030 and 68040 encode Dn in both
+register fields. The 68080 leaves the low six bits of the extension
+word clear. For example, `DIVU.L #18200,D3` on the 68080 emits
+`4C 7C 30 00 00 00 47 18`.
 
-With the 68080 FPU active, `fmove.w fp1,(a0)+` stores a word and advances
-the address. The two-operand instructions `FMOVE.S`, `FMUL.S` and `FSUB.S`
-convert integer immediates to binary32. Use `#$3dcccccd.bits` to supply
-a raw binary32 value such as the nearest representation of 0.1.
-`fmul.s #2,fp1` emits eight bytes. `fmul.w #2,fp1` uses a signed word
-source and emits six. See the [Motorola migration examples](motorola-source-migration.md#moving-classic-instructions-on-the-68080)
-for the optional size choice and the limits on decimal input.
+The 68080 FPU uses independent registers `FP0` through `FP31`.
+`FADD`, `FSUB`, `FMUL`, and `FDIV` take three operands. Omit the
+suffix for an FP-register source, or use `.L` (signed long integer),
+`.S` (binary32), or `.D` (binary64) for an effective-address source.
+For example, `FADD FP0,FP1,FP2` emits `FC 00 12 E8`. The unary
+and comparison forms `FSQRT`, `FNEG`, `FABS`, `FCMP`, `FINT` and
+`FINTRZ` take two operands. `FTST` takes one source.
 
-The November 2026 PRM direct three-operand `FADD`, `FSUB`, `FMUL`, `FDIV`,
-and `FSQRT` use the 68080 FPU. Omit the suffix for a floating-point register
-source. Use `.L` (long integer), `.S` (single), or `.D` (double) for a
-vector effective address source. For example, `FADD FP0,FP1,FP2` emits
-`FC 00 12 88` and `FADD.S (A0),FP1,FP2` emits `FC 10 12 28`.
-`FSQRT` validates the middle operand as a floating-point register and
-ignores its value. B-register addressing is available, including with
-E-register floating-point operands. Existing three-operand spellings
-with E registers that overlap the classic FPU syntax continue to use
-the BANK-prefixed encoding. The **PC edition** and **AmigaOS** assemblers convert integer
-expressions in `.S` and `.D` immediate operands to IEEE-754. For example,
+Use `FLOAD.S (A0)+,FP16` or `FSTORE.D FP20,(A2)` for transfers.
+For FP-register copies, use `FLOAD FP0,FP2` or `FLOAD.D FP18,FP31`;
+both spellings select a binary64 FP-register source.
+`FLOADM.D (A2)+,FP0,#31` and `FSTOREM.D FP18,#2,(A2)+` transfer
+32 and 3 registers respectively; the literal repeat field is 0–31,
+and register numbering wraps modulo 32. Each register transfers eight
+bytes. Scalar EA encoding accepts ordinary address modes and
+D0–D7 for `.L` or `.S`. Upper address registers A8–A15 (B0–B7)
+can be encoded for indirect, postincrement, predecrement and signed
+16-bit displacement memory operands. Multiple-register transfers
+accept upper indirect and update modes.
+
+Use `FSTORERZ.L` for signed and `FSTOREURZ.L` for unsigned
+long conversion rounded toward zero. Ordinary displacement, scaled brief indexed, and non-indirect
+full-extension indexed address forms are supported for scalar memory operands.
+
+For a symbolic PC-relative source on a 68080 FPU instruction,
+the PC base is the address of the first EA extension word, four bytes
+after the instruction starts. For example, at `$1000` with `value` at
+`$1010`, `FLOAD.L value(PC),FP20` emits `FC BA 40 01 00 0C`. The same
+base applies to brief and full indexed operands. The CPU adds the scaled
+index at execution. Write `value.W(PC,D1.W*4)` or `value.L(PC,D1.W*4)`
+to force a word or long base displacement. A numeric displacement such
+as `12(PC)` is already relative and stays 12.
+
+For direct integer or single-precision operands, move values from D8–D31
+through a free D0–D7 register. opForge rejects direct upper data registers.
+This restriction does not limit the separate FP0–FP31 register file.
+
+Use `FMOVE.L` with `FPCR`, `FPSR` or `FPIAR` for control-register
+transfers, for example `FMOVE.L FPSR,D0`. Use the FC forms above
+for FP data registers. The BANK prefix applies only to integer
+instructions. FPU arithmetic and transfer immediates use integer
+expressions converted to the specified IEEE-754 format. For example,
 `FMUL.S #2,FP1,FP2` emits `FC 3C 12 2B 40 00 00 00`. **AmigaOS** uses
 signed 32-bit integer expressions for this conversion.
 
-The PRM limits the historical Line-A forms to Core 10280–10904. **opForge**
-still accepts those spellings for software targeting those builds.
-The MOVEC counters `BPC`, `BPW`, `DCH`, `DCM`, `STR`, `STC`, `STB`,
-and `MWR` are absent on some recent cores. `IEP3` and its historical
-alias `STH` use register code `$00C`. The PRM marks `FLOADI` and `FSTOREI`
-as core-dependent. Check availability on the intended core before using
-these instructions in new code.
+`MOVEC` accepts D0–D31 and A0–A15 (including the B0–B7 aliases)
+for its general register operand. `IEP3` uses register code `$00C`.
 
 #### FPU and MMU operand limits
 
@@ -4701,7 +4821,10 @@ model for standalone helpers where required.
 
 **AmigaOS.** Each family's `common.opn` is a BCM1
 dictionary. Each CPU's `.opn` is a BFA2 container with dialect index and
-BS54 capsules. The loader reads and validates the packages actually
+BS55 capsules. BS55 shares repeated instruction and operand records within
+each target. This storage change applies to all CPU families. Regenerate
+any explicit runtime capsules with the same builder as the executable.
+The loader reads and validates the packages actually
 reached, reusing the family dictionary during preparation and retaining
 the needed execution slices for layout. A target embedded in the
 executable takes precedence over the external package for that target;
@@ -4807,7 +4930,7 @@ leading hyphens; directives without their leading dot.
 - [binary output](#83-output-specifications)
 - [`.block`](#block-endblock-bend)
 - [booleans](#32-strings-escapes-and-booleans)
-- [BS54](#92-amigaos-packages-progress-and-incremental-builds)
+- [BS55](#92-amigaos-packages-progress-and-incremental-builds)
 - [BSS](#81-named-sections)
 - [`.bwhile`](#while-bwhile-endwhile)
 - [`.byte`](#byte-db-dcb)

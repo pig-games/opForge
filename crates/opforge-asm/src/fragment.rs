@@ -2,9 +2,8 @@
 //! Origin-free encoding of one instruction. No module, directives, I/O or layout.
 
 use super::*;
-use families::m68k::fragment::{
-    analyze, is_extension_aligned, prepare, BranchField, Instruction, Mode, Reference, Rejection,
-};
+use families::fragment::{analyze, prepare, Instruction, Rejection};
+pub use families::fragment::{FragmentFixup, InstructionFragment, Mode as FragmentMode};
 use vm::fixup_vm::{PortableOutputFixup, PortableOutputFixupKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +12,9 @@ pub enum FragmentRequirement {
     UnresolvedSymbol,
     Layout,
     Fixup,
+    /// Host must stop. Never retry with another encoder.
+    Internal,
+    UnsupportedCpu,
 }
 
 #[derive(Debug, Clone)]
@@ -21,86 +23,13 @@ pub struct FragmentError {
     pub diagnostic: Box<Diagnostic>,
 }
 
-/// Encode a fixed, self-contained 68080 instruction. Success is the complete
-/// unpadded byte sequence and guarantees no unresolved references or fixups.
-pub fn encode_68080_instruction(source: &str) -> Result<Vec<u8>, FragmentError> {
-    encode_fragment(source, Mode::Fixed).map(|fragment| fragment.bytes)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InstructionFragment {
-    pub bytes: Vec<u8>,
-    pub fixup: Option<FragmentFixup>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FragmentFixup {
-    /// Replace the four big-endian bytes at this instruction-relative byte
-    /// offset with the absolute symbol address plus the two's-complement
-    /// addend modulo 2^32. No PC bias.
-    Absolute32Be {
-        offset: u32,
-        symbol: String,
-        addend: u32,
-    },
-    /// A d16(PC) template. The host resolves symbol + addend relative to
-    /// the address of the displacement word, checking range or widening
-    /// the instruction before use. The template length is provisional.
-    PcRelative16Be {
-        offset: u32,
-        symbol: String,
-        addend: i32,
-    },
-    /// An automatically sized relative branch. The provisional big-endian
-    /// word at offset is relative to that address. The host must select a
-    /// legal branch form and check the final signed displacement.
-    BranchBe {
-        offset: u32,
-        symbol: String,
-        addend: i32,
-    },
-    /// A provisional word branch that may grow to a long displacement.
-    WordLongBranchBe {
-        offset: u32,
-        symbol: String,
-        addend: i32,
-    },
-    /// Fixed signed field from offset to end. PC is at offset, or 2 for a byte.
-    /// A byte displacement cannot be zero or minus one.
-    FixedBranchBe {
-        offset: u32,
-        symbol: String,
-        addend: i32,
-    },
-    /// An aligned signed word at offset. The host may expand a distant loop.
-    CounterBranchBe {
-        offset: u32,
-        symbol: String,
-        addend: i32,
-    },
-    /// An aligned signed word at offset. Preserve bit zero as the counter width.
-    FixedCounterBe {
-        offset: u32,
-        symbol: String,
-        addend: i32,
-    },
-}
-
-/// Like encode_68080_instruction, but allow one symbolic operand with a
-/// package-proven absolute long field at an instruction-relative offset.
-/// A host must apply or record the returned fixup before using the bytes.
-pub fn encode_68080_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
-    encode_fragment(source, Mode::Absolute)
-}
-
-/// Also allow one symbolic d16(PC) effective address or a symbolic
-/// control transfer. The host owns layout, range checks and relaxation. Preserve
-/// any fixed words around an effective address when widening it.
-pub fn encode_68080_relaxable_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
-    encode_fragment(source, Mode::Relaxable)
-}
-
-fn encode_fragment(source: &str, mode: Mode) -> Result<InstructionFragment, FragmentError> {
+/// Encode a single instruction for a registered fragment target. The caller
+/// owns placement and must consume the returned field before using its bytes.
+pub fn encode_fragment(
+    cpu_name: &str,
+    mode: FragmentMode,
+    source: &str,
+) -> Result<InstructionFragment, FragmentError> {
     use FragmentRequirement as Need;
     if source.len() > MAX_INSTRUCTION_BYTES {
         return Err(fragment_error(
@@ -128,27 +57,49 @@ fn encode_fragment(source: &str, mode: Mode) -> Result<InstructionFragment, Frag
     // Cache only the bundled package, never symbols, mode or source state.
     // Taking it out also discards it on unwind. Do not look for cwd artifacts.
     thread_local! {
-        static PACKAGE: Cell<Option<HierarchyExecutionModel>> = const { Cell::new(None) };
+        static PACKAGE: Cell<Option<(CpuType, HierarchyExecutionModel)>> = const { Cell::new(None) };
     }
     let registry = families::BUILTIN_REGISTRY.instantiate();
     let mut symbols = SymbolTable::new();
-    let cpu = families::m68080::module::CPU_ID;
-    let model = PACKAGE.take().or_else(|| {
-        crate::runtime_model::build_execution_model_for_request_with_artifact_path(
-            &registry, cpu, None, None,
+    let cpu = registry
+        .resolve_cpu_name(cpu_name)
+        .filter(|cpu| families::fragment::supports(*cpu))
+        .ok_or_else(|| {
+            fragment_error(
+                source,
+                Need::UnsupportedCpu,
+                "unsupported fragment CPU",
+                None,
+            )
+        })?;
+    let model = PACKAGE
+        .take()
+        .filter(|(id, _)| *id == cpu)
+        .map(|(_, m)| m)
+        .or_else(|| {
+            crate::runtime_model::build_execution_model_for_request_with_artifact_path(
+                &registry, cpu, None, None,
+            )
+        });
+    let model = model.ok_or_else(|| {
+        fragment_error(
+            source,
+            Need::Internal,
+            "instruction package unavailable",
+            None,
         )
-    });
+    })?;
     let mut line = AsmLine::with_cpu_metadata_and_execution_model(
         &mut symbols,
         cpu,
         &registry,
         RootMetadata::default(),
-        model,
+        Some(model),
     );
     line.require_defined_symbols = true;
     line.collect_runtime_traces = false;
     let result = encode(&mut line, source, mode);
-    PACKAGE.set(line.opthread_execution_model.take());
+    PACKAGE.set(line.opthread_execution_model.take().map(|m| (cpu, m)));
     result
 }
 
@@ -166,28 +117,50 @@ fn fragment_error(
         Need::UnresolvedSymbol => "asm.fragment.symbol",
         Need::Layout => "asm.fragment.layout",
         Need::Fixup => "asm.fragment.fixup",
+        Need::Internal => "asm.fragment.internal",
+        Need::UnsupportedCpu => "asm.fragment.cpu",
     };
-    let diagnostic = Diagnostic::new(
-        1,
-        Severity::Error,
-        AsmError::new(AsmErrorKind::Instruction, message, None),
-    )
-    .with_code(code)
-    .with_source(Some(source.to_owned()))
-    .with_column(Some(
-        span.map_or(1, |s| s.col_start.saturating_sub(1).max(1)),
-    ))
-    .with_col_end(span.map(|s| s.col_end.saturating_sub(1).max(1)));
+    let kind = match requirement {
+        Need::Internal | Need::UnsupportedCpu => AsmErrorKind::Assembler,
+        _ => AsmErrorKind::Instruction,
+    };
+    let diagnostic = Diagnostic::new(1, Severity::Error, AsmError::new(kind, message, None))
+        .with_code(code)
+        .with_source(Some(source.to_owned()))
+        .with_column(Some(
+            span.map_or(1, |s| s.col_start.saturating_sub(1).max(1)),
+        ))
+        .with_col_end(span.map(|s| s.col_end.saturating_sub(1).max(1)));
     FragmentError {
         requirement,
         diagnostic: Box::new(diagnostic),
     }
 }
 
+fn runtime_error(source: &str, err: vm::runtime_error::RuntimeBridgeError) -> FragmentError {
+    use vm::runtime_error::RuntimeBridgeError as Error;
+    use FragmentRequirement as Need;
+    match err {
+        // Older selectors flatten both operand rejections and runtime
+        // failures into Resolve. Preserve the diagnostic but fail closed.
+        Error::Resolve(message) => {
+            let mut error = fragment_error(source, Need::None, &message, None);
+            error.diagnostic.error = AsmError::new(AsmErrorKind::Assembler, &message, None);
+            error.diagnostic.code = "asm.fragment.resolution".into();
+            error
+        }
+        Error::InstructionDiagnostic(d) => fragment_error(source, Need::None, &d.message, d.span),
+        Error::ValueVm(vm::value_vm::ValueVmError::ConstraintViolation { .. }) => {
+            fragment_error(source, Need::None, &err.to_string(), None)
+        }
+        _ => fragment_error(source, Need::Internal, &err.to_string(), None),
+    }
+}
+
 fn encode(
     line: &mut AsmLine<'_>,
     source: &str,
-    mode: Mode,
+    mode: FragmentMode,
 ) -> Result<InstructionFragment, FragmentError> {
     use FragmentRequirement as Need;
     let error =
@@ -212,6 +185,7 @@ fn encode(
                 "unresolved symbol in instruction fragment",
                 span,
             ),
+            Rejection::Fixup => error(Need::Fixup, "unsupported instruction fixup", span),
             Rejection::Layout => error(Need::Layout, "instruction requires section layout", span),
             Rejection::Addend => error(
                 Need::None,
@@ -227,10 +201,10 @@ fn encode(
         Instruction::Family(fixed) => {
             let model = line
                 .current_runtime_model()
-                .ok_or_else(|| error(Need::None, "instruction package unavailable", None))?;
+                .ok_or_else(|| error(Need::Internal, "instruction package unavailable", None))?;
             if !model
                 .supports_mnemonic(line.cpu.as_str(), None, fixed.mnemonic())
-                .map_err(|err| error(Need::None, &err.to_string(), None))?
+                .map_err(|err| error(Need::Internal, &err.to_string(), None))?
             {
                 return Err(error(Need::None, "unsupported instruction", None));
             }
@@ -239,14 +213,18 @@ fn encode(
                 .map_err(|err| error(Need::None, &err.message, err.span))?
                 .filter(|bytes| !bytes.is_empty())
                 .ok_or_else(|| error(Need::None, "invalid instruction operands", None))?;
-            return Ok(InstructionFragment { bytes, fixup: None });
+            return Ok(InstructionFragment {
+                bytes,
+                fixup: None,
+                widths: 0,
+            });
         }
     };
-    if let Reference::Branch(..) = plan.reference {
+    if plan.defers_target() {
         // Only this validated single target may defer. Use the encoder's
         // first-pass placeholder without assuming a PC or evaluating an addend.
         line.require_defined_symbols = false;
-    } else if let Reference::Absolute(operand) = plan.reference {
+    } else if let Some(operand) = plan.external() {
         // Use the same external binding as XREF, so the package and VM
         // supply the bytes, field location and symbol provenance together.
         line.bind_external_symbol(operand.name.to_owned(), operand.name, operand.span)
@@ -260,11 +238,8 @@ fn encode(
     }
     let model = line
         .current_runtime_model()
-        .ok_or_else(|| error(Need::None, "instruction package unavailable", None))?;
-    let typed = match plan.reference {
-        Reference::Branch(_, branch) => branch.typed_template(&plan.mnemonic, &plan.operands, line),
-        _ => None,
-    };
+        .ok_or_else(|| error(Need::Internal, "instruction package unavailable", None))?;
+    let typed = plan.typed_template(line);
     let (mut bytes, effects) = if let Some(result) = typed {
         let bytes = result
             .map_err(|err| error(Need::None, &err.message, err.span))?
@@ -279,78 +254,44 @@ fn encode(
                 &plan.operands,
                 line,
             )
-            .map_err(|err| match err {
-                vm::runtime_error::RuntimeBridgeError::InstructionDiagnostic(d) => {
-                    error(Need::None, &d.message, d.span)
-                }
-                _ => error(Need::None, &err.to_string(), None),
-            })?
+            .map_err(|err| runtime_error(source, err))?
             .ok_or_else(|| error(Need::None, "invalid instruction operands", None))?
     };
     if bytes.is_empty() {
-        return Err(error(Need::None, "empty instruction", None));
+        return Err(error(Need::Internal, "empty instruction", None));
     }
     // Verify that the encoder produced the expected field before publishing it.
-    let unsupported = || {
-        error(
-            Need::Fixup,
-            "missing or unsupported instruction fixup",
-            None,
-        )
-    };
+    let unsupported = || error(Need::Fixup, "unsupported instruction fixup", None);
     if effects.unrepresented_relocation {
         return Err(unsupported());
     }
-    let fixup = match (plan.reference, effects.output_fixups.as_slice()) {
-        (Reference::Fixed, []) => None,
-        (Reference::Branch(target, branch), []) => {
-            let (field, offset) = branch.field(&mut bytes).ok_or_else(unsupported)?;
-            let symbol = target.name.to_owned();
-            let addend = target.addend;
-            Some(match field {
-                BranchField::ByteWordLong => FragmentFixup::BranchBe {
-                    offset,
-                    symbol,
-                    addend,
-                },
-                BranchField::WordLong => FragmentFixup::WordLongBranchBe {
-                    offset,
-                    symbol,
-                    addend,
-                },
-                BranchField::Fixed => FragmentFixup::FixedBranchBe {
-                    offset,
-                    symbol,
-                    addend,
-                },
-                BranchField::RelaxableCounter => FragmentFixup::CounterBranchBe {
-                    offset,
-                    symbol,
-                    addend,
-                },
-                BranchField::FixedCounter => FragmentFixup::FixedCounterBe {
-                    offset,
-                    symbol,
-                    addend,
-                },
-            })
-        }
-        (Reference::PcRelative(target, layout), []) => Some(FragmentFixup::PcRelative16Be {
-            offset: layout.pc_word_offset(&bytes).ok_or_else(unsupported)?,
-            symbol: target.name.to_owned(),
-            addend: target.addend,
-        }),
-        (Reference::Absolute(operand), [field])
-            if is_extension_aligned(field.offset, bytes.len()) =>
-        {
+    let inconsistent = || error(Need::Internal, "inconsistent instruction fixup", None);
+    let mut fixup = match (plan.external(), effects.output_fixups.as_slice()) {
+        (None, []) => plan.template_fixup(&mut bytes).ok_or_else(inconsistent)?,
+        (Some(operand), [field]) => {
+            if field.width != 4 {
+                return Err(unsupported());
+            }
             Some(
                 absolute32_be(&mut bytes, field, operand.name, operand.addend)
-                    .ok_or_else(unsupported)?,
+                    .ok_or_else(inconsistent)?,
             )
         }
-        _ => return Err(unsupported()),
+        _ => return Err(inconsistent()),
     };
-    Ok(InstructionFragment { bytes, fixup })
+    let widths = plan
+        .widths(&bytes, fixup.as_ref())
+        .ok_or_else(inconsistent)?;
+    if let Some(FragmentFixup::Absolute32Be { symbol, .. }) = &mut fixup {
+        if let Some(name) = plan.host_symbol() {
+            *symbol = name.to_owned();
+        }
+    }
+    Ok(InstructionFragment {
+        bytes,
+        fixup,
+        widths,
+    })
 }
 
 /// Verify provenance and bounds before converting an in-place VM addend
@@ -385,6 +326,32 @@ fn absolute32_be(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn internal_failures_are_never_instruction_rejections() {
+        use vm::runtime_error::RuntimeBridgeError as Error;
+        for failure in [
+            Error::ActiveCpuNotSet,
+            Error::ValueVm(vm::value_vm::ValueVmError::InvalidProgram(
+                "bad program".into(),
+            )),
+            Error::ValueVm(vm::value_vm::ValueVmError::MissingInput { index: 1 }),
+        ] {
+            let error = runtime_error("nop", failure);
+            assert_eq!(error.requirement, FragmentRequirement::Internal);
+            assert_eq!(error.diagnostic.error.kind(), AsmErrorKind::Assembler);
+            assert_eq!(error.diagnostic.code, "asm.fragment.internal");
+        }
+    }
+
+    #[test]
+    fn opaque_resolver_errors_cannot_trigger_fallback() {
+        let err = runtime_error(
+            "nop",
+            vm::runtime_error::RuntimeBridgeError::Resolve("selector error".into()),
+        );
+        assert_eq!(err.diagnostic.error.kind(), AsmErrorKind::Assembler);
+    }
 
     #[test]
     fn absolute_field_verification_is_bounded_and_preserves_surrounding_data() {

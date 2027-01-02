@@ -312,13 +312,21 @@ opforge_asm_report *opforge_prepared_asm_session_check(
 );
 void opforge_asm_session_free(opforge_asm_session *session);
 void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
-/* One self-contained 68080 instruction in opForge syntax. source must
+enum {
+    OPFORGE_FRAGMENT_FIXED = 0,
+    OPFORGE_FRAGMENT_ABSOLUTE = 1,
+    OPFORGE_FRAGMENT_RELAXABLE = 2
+};
+/* Encode one instruction. cpu is a borrowed NUL-terminated UTF-8 registry
+ * name (currently 68080, m68080 or mc68080). An unsupported CPU or mode
+ * returns INVALID_REQUEST. FIXED requires a self-contained instruction.
+ * For ABSOLUTE and RELAXABLE see the additional rules below. source must
  * point to len readable bytes for this call (1..256 ASCII bytes, no NUL,
  * newline, label definitions, comments or directives). No terminator
  * needed. No I/O.
  * Independent calls may run concurrently. Inspect status and opforge_diag_*
  * on the returned report, then release it with opforge_asm_report_free.
- * The three encoders return COMPLETE with no fixup for fixed forms using
+ * All three modes return COMPLETE with no fixup for fixed forms using
  * D0-D7, A0-A7, (An), (An)+, -(An) or signed literal d16(An), including SP.
  * MOVE, ADD, SUB and CMP to An select the address form for .W or .L
  * unless ADD or SUB selects a quick literal. LEA.L is accepted as LEA.
@@ -344,7 +352,8 @@ void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
  * ADD and SUB use quick forms for 1..8. Explicit ADDI and SUBI keep
  * their extension. No shortening depends on a host symbol or address.
  * See documentation/libopforge-c-api.md for supported operations. */
-opforge_asm_report *opforge_asm_encode_68080_instruction(const char *source, size_t len);
+opforge_asm_report *opforge_asm_encode_fragment(
+    const char *cpu, uint32_t mode, const char *source, size_t len);
 
 enum {
     OPFORGE_FRAGMENT_INVALID = 0,
@@ -352,7 +361,9 @@ enum {
     OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL = 2,
     OPFORGE_FRAGMENT_NEEDS_LAYOUT = 3,
     OPFORGE_FRAGMENT_NEEDS_FIXUP = 4,
-    OPFORGE_FRAGMENT_RELOCATABLE = 5
+    OPFORGE_FRAGMENT_RELOCATABLE = 5,
+    /* Package and VM failures must never trigger host fallback. */
+    OPFORGE_FRAGMENT_INTERNAL_ERROR = 6
 };
 typedef struct opforge_fragment_view {
     const uint8_t *data;
@@ -360,19 +371,19 @@ typedef struct opforge_fragment_view {
     uint32_t state;
 } opforge_fragment_view;
 
-/* Opt in to one symbolic ABS32 operand X, where X is name, name+N,
+/* ABSOLUTE permits one symbolic ABS32 operand X, where X is name, name+N,
  * name-N, N+name or -N+name with a single literal and signed 32-bit
  * byte offset. Use X as a memory address or #X as a long immediate
- * source. Other operands must be fixed, including a register list
+ * source. Names can include GCC locals such as .LC0 and private symbols
+ * such as _count.1234. Other operands must be fixed, including a register list
  * for MOVEM. The package must emit exactly one absolute 32-bit
  * field, even for a nearby local symbol. Examples include ADD.L X,Dn,
  * MOVEM.L D0-D3,X and MOVE.L X,4(A0). MOVE.L to An and LEA.L are
  * aliases for MOVEA.L and LEA. Same input and ownership rules
- * as opforge_asm_encode_68080_instruction, which still rejects symbols.
+ * as FIXED, which still rejects symbols.
  * On success inspect the fragment state before using its bytes. */
-opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t len);
 
-/* Same input and lifetime rules as above. Also accepts one symbolic
+/* RELAXABLE includes ABSOLUTE and also accepts one symbolic
  * d16(PC) effective address X(PC) as the first or sole operand with
  * package-supported encodings such as LEA X(PC),An, PEA X(PC),
  * MOVEM.L X(PC),D0-D3 and MOVE.L X(PC),4(A0). Other operands must
@@ -383,13 +394,20 @@ opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t
  * directional names such as 1f and 12b. Resolve the next (f) or previous
  * (b) definition in the host, never in the fragment. Use this API only
  * if the host owns layout, relaxation and final signed range checks. */
-opforge_asm_report *opforge_asm_encode_68080_relaxable_fragment(const char *source, size_t len);
 
 /* COMPLETE supplies exactly len final bytes. RELOCATABLE supplies len
  * unpadded bytes with one placeholder that the host MUST fix up. Both
  * are borrowed until report destruction. Other states return NULL and
- * zero bytes. NULL and non-fragment reports yield INVALID. */
+ * zero bytes. NULL and non-fragment reports yield INVALID. Hosts may
+ * retry source rejections only for ASSEMBLE_ERROR of kind "instruction".
+ * Never retry an internal, invalid request or opaque resolver failure. */
 opforge_fragment_view opforge_asm_report_fragment(const opforge_asm_report *report);
+
+/* Bit mask of permitted displacement widths in bytes (1, 2 and/or 4).
+ * Zero means no field. For ABS32, bit 2 permits converting the low EA to
+ * d16(PC) when placement allows. For counters, 4 permits a long branch
+ * expansion. A fixed counter always has a 2-byte field. */
+uint32_t opforge_asm_report_fragment_widths(const opforge_asm_report *report);
 
 enum {
     OPFORGE_FIXUP_NONE = 0,

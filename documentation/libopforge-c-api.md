@@ -45,15 +45,18 @@ a callback that unwinds, or allocation failure.
 
 ## Single 68080 instructions
 
-Use `libopforge::asm::encode_68080_instruction` in Rust or the C functions
-below when the host owns layout. A successful Rust result is a byte vector.
+Use `libopforge::asm::encode_fragment(cpu, mode, source)` in Rust or
+`opforge_asm_encode_fragment(cpu, mode, source, len)` in C. The CPU name
+is a registry name. Only `68080` and its aliases are enabled for fragments.
+The three modes are fixed, absolute and relaxable. Each Rust success is
+an `InstructionFragment` with bytes, an optional fixup and a width mask.
 The C report owns the same unpadded bytes until `opforge_asm_report_free`.
 No existing request structure changes. The default Desktop build includes
 the package needed for this operation. An unbundled build has no fallback.
 
 ```c
 const char text[] = "add.l d1,d0";
-opforge_asm_report *r = opforge_asm_encode_68080_instruction(text, sizeof text - 1);
+opforge_asm_report *r = opforge_asm_encode_fragment("68080", OPFORGE_FRAGMENT_FIXED, text, sizeof text - 1);
 opforge_fragment_view v = opforge_asm_report_fragment(r);
 int ok = opforge_asm_report_status(r) == OPFORGE_STATUS_OK
       && v.state == OPFORGE_FRAGMENT_COMPLETE
@@ -67,7 +70,7 @@ Independent calls may run concurrently. No files are read or written.
 Input in column one is an instruction. Locations refer to line 1 of the
 supplied text, with one-based columns.
 
-All three fragment entry points accept the same fixed instructions. The
+All three modes accept the same fixed instructions. The
 built-in 68080 package checks the mnemonic. The 68k family checks that the
 instruction is independent of its address. The selected encoder checks the
 size and operand combination.
@@ -121,7 +124,7 @@ and division, and CHK.W. An omitted ordinary size defaults to word.
 Immediate shift and rotate counts are 1–8. Static bit numbers use 0–255.
 The encoder validates the size and destination.
 
-The three fragment calls make the same fixed choices as Apollo GAS for
+The three modes make the same fixed choices as Apollo GAS for
 these literals. `move.l` to Dn uses `moveq` for a signed byte, including
 `#0xffffffff` for −1. Other destinations keep the immediate extension.
 `add` and `sub` select quick forms for 1–8. For example, `add.l #2,d0`
@@ -178,7 +181,7 @@ as `padd.b d0,d1,d2`, `psub.b d0,d1,d2` and `store d1,(a0)+`.
 
 The fixed path excludes other indexed operands, absolute addresses,
 symbols, arithmetic expressions, the location counter, PC-relative
-operands and branches. All three calls exclude label
+operands and branches. All three modes exclude label
 definitions, directives, macros, comments and multiple instructions.
 Any unexpected output fixup or unrepresented relocation vetoes emission.
 There is no origin parameter.
@@ -187,14 +190,17 @@ On failure the view is empty. Inspect the report message and
 `opforge_diag_*` before freeing it. The view state distinguishes a detected
 unresolved symbol, a layout dependency and a required fixup. Invalid input
 or a form outside the subset can fail before reference analysis. No partial
-bytes are available. The [Rust tests](../crates/opforge-lib/tests/instruction_fragment.rs)
+bytes are available. Only assembly errors of kind `instruction` represent
+source rejections eligible for a host retry. Stop on invalid requests,
+`OPFORGE_FRAGMENT_INTERNAL_ERROR`, package or VM failures, ambiguous
+resolution errors and panics. Never use message text to decide fallback.
+The [Rust tests](../crates/opforge-lib/tests/instruction_fragment.rs)
 and [C and C++ client](../crates/opforge-ffi/tests/desktop_client.c) exercise
 these contracts.
 
 ### Symbolic absolute operands
 
-Use `libopforge::asm::encode_68080_fragment` or
-`opforge_asm_encode_68080_fragment` when the host can record a fixup.
+Use `FragmentMode::Absolute` or `OPFORGE_FRAGMENT_ABSOLUTE` when the host can record a fixup.
 These accept the self-contained forms above and one symbolic operand
 when the package supplies a single absolute 32-bit field. Write `X` for
 a memory address or `#X` for a long immediate source. The other operands
@@ -230,7 +236,9 @@ For example, Apollo GCC emits `#4+_Table` for `&Table[1]` when each
 element is four bytes. The absolute API rejects symbol differences,
 chained arithmetic, narrow symbolic immediates, PC-relative operands,
 branches and multiple references, even two references to the same name.
-The original `encode_68080_instruction` functions still reject symbols.
+Fixed mode rejects symbols. Both symbolic modes also preserve GCC names
+such as `#.LC0` and `_count.1234` in a direct operand. The spelling
+`movel` means `move.l`.
 
 The Rust result is an `InstructionFragment` with unpadded `bytes` and an
 optional `FragmentFixup::Absolute32Be`. In C, check status first. On
@@ -241,7 +249,7 @@ relocation. The following check illustrates the field for one instruction.
 
 ```c
 const char text[] = "movem.l d0-d3,4+_Table";
-opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, sizeof text - 1);
+opforge_asm_report *r = opforge_asm_encode_fragment("68080", OPFORGE_FRAGMENT_ABSOLUTE, text, sizeof text - 1);
 opforge_fragment_view v = opforge_asm_report_fragment(r);
 opforge_fragment_fixup_view f = opforge_asm_report_fragment_fixup(r);
 int ok = opforge_asm_report_status(r) == OPFORGE_STATUS_OK
@@ -273,10 +281,17 @@ clobber rules and relaxation tests.
 
 ### PC-relative templates
 
-Hosts that own layout can call `opforge_asm_encode_68080_relaxable_fragment`
-or Rust's `libopforge::asm::encode_68080_relaxable_fragment`. These also
-accept the fixed and ABS32 forms above. The existing instruction and
-absolute fragment calls continue to reject PC-relative operands.
+Use `OPFORGE_FRAGMENT_RELAXABLE` or Rust's `FragmentMode::Relaxable` if
+the host owns layout. This includes fixed and ABS32 forms. The other
+modes reject PC-relative operands. A named PC-relative source such as
+`lea .LC0+4(pc),a0` keeps the exact GCC name `.LC0` and addend 4.
+
+`opforge_asm_report_fragment_widths` returns the Rust `widths` mask.
+Test bits 1, 2 and 4 for byte, word and long fields. Zero means no field.
+For ABS32, bit 2 authorizes changing the low effective address to d16(PC)
+when placement allows it. A store or an immediate keeps the long field.
+For a loop, bit 4 allows expansion through a long branch. The counter
+width itself is independent of the displacement.
 
 Write one symbolic `X(pc)` as the first or only operand. The same
 case-sensitive symbol, alias and signed byte addend rules apply. The
@@ -309,7 +324,7 @@ freeing the report. Both the field offset and provisional length matter.
    Otherwise reject the instruction or widen it and repeat layout. Never
    truncate a displacement.
 
-Apollo GAS requires a non-weak target defined in the same section. Its
+Strict Apollo GAS requires a non-weak target defined in the same section. Its
 `PCREL1632` relaxation can change mode 7.2 to 7.3, replacing the word with
 `01 70` and a signed 32-bit displacement. This adds four bytes. Move any
 trailing word with the rest of the instruction. The long displacement
@@ -346,7 +361,7 @@ Keep the opcode byte and the same PC base through every layout pass.
 | Word | 4 | `00` then a signed 16-bit big-endian displacement |
 | Long | 6 | `FF` then a signed 32-bit big-endian displacement |
 
-Apollo GAS requires a non-weak definition in the same section. Its
+Strict Apollo GAS requires a non-weak definition in the same section. Its
 `BRANCHBWL` relaxer selects the size and rechecks the final range. For
 example, a branch to the very next instruction would need a reserved
 zero byte. The word form moves that label forward by two bytes and

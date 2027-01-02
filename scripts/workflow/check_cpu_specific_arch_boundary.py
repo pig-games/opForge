@@ -198,6 +198,7 @@ TEXT_EXTENSIONS = {
 
 
 PROTECTED_PATHS = [
+    "crates/opforge-asm/src/fragment.rs",
     "crates/opforge-core/src/**",
     "crates/opforge-types/src/**",
     "native/**",

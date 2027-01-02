@@ -2,9 +2,19 @@
 #![cfg(not(feature = "vm-runtime-opasm-unbundled"))]
 
 use libopforge::asm::{
-    encode_68080_fragment, encode_68080_instruction, encode_68080_relaxable_fragment,
-    FragmentFixup, FragmentRequirement,
+    encode_fragment, FragmentError, FragmentFixup, FragmentMode, FragmentRequirement,
+    InstructionFragment,
 };
+
+fn encode_68080_instruction(source: &str) -> Result<Vec<u8>, FragmentError> {
+    encode_fragment("68080", FragmentMode::Fixed, source).map(|f| f.bytes)
+}
+fn encode_68080_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
+    encode_fragment("68080", FragmentMode::Absolute, source)
+}
+fn encode_68080_relaxable_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
+    encode_fragment("68080", FragmentMode::Relaxable, source)
+}
 
 #[test]
 fn fixed_fragments_have_no_padding_or_state_between_calls() {
@@ -852,6 +862,7 @@ fn branch_admission_requires_one_valid_direct_target() {
         "bra foo,bar",
         "bra .L1+_L1",
         "bra foo.L2",
+        "bra _count.1234",
         "bra .L1.l",
         "bra .L",
         "bra . L2",
@@ -862,8 +873,8 @@ fn branch_admission_requires_one_valid_direct_target() {
         "bra .L2\nnop",
         "bra .L2; nop",
         ".L2: nop",
-        "move.l .L2,d0",
-        "lea .L2(pc),a0",
+        "move.l .L2.l,d0",
+        "lea .L2.l(pc),a0",
     ] {
         assert!(encode_68080_relaxable_fragment(line).is_err(), "{line}");
     }
@@ -901,6 +912,23 @@ fn applying_pc_fields_matches_standalone_assembly_at_each_extension_address() {
         resolved.extend(fragment.bytes);
     }
     check_standalone(source, resolved);
+}
+
+#[test]
+fn shared_indexed_and_mask_forms_match_the_standalone_package() {
+    let mut source = String::from(".module main\n.cpu 68080\n.org $1000\n");
+    let mut bytes = Vec::new();
+    for line in [
+        "move.l 8(a0,d0.l*4),d1",
+        "move.l (8,a0,d0.l*4),d1",
+        "movem.l d2-d4/a2-a3,-(sp)",
+        "movem.l (sp)+,d2-d4/a2-a3",
+        "movem.l 8(a1),d2-d4/a2-a3",
+    ] {
+        source.push_str(&format!(" {line}\n"));
+        bytes.extend(encode_68080_instruction(line).unwrap());
+    }
+    check_standalone(source, bytes);
 }
 
 fn check_standalone(mut source: String, resolved: Vec<u8>) {
@@ -1117,5 +1145,63 @@ fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
         for encode in [encode_68080_fragment, encode_68080_relaxable_fragment] {
             assert!(encode(source).is_err(), "{source}");
         }
+    }
+}
+
+#[test]
+fn target_names_and_widths_are_explicit() {
+    for line in ["move.b #K,d0", "move.w #K+1,d1"] {
+        let e = encode_68080_relaxable_fragment(line).unwrap_err();
+        assert_eq!(e.requirement, FragmentRequirement::Fixup);
+        assert_eq!(e.diagnostic.code, "asm.fragment.fixup");
+    }
+    for cpu in ["m68080", "68080", "mc68080"] {
+        assert_eq!(
+            encode_fragment(cpu, FragmentMode::Fixed, "movel d1,d0")
+                .unwrap()
+                .bytes,
+            [0x20, 0x01]
+        );
+    }
+    for cpu in ["", "68000", "bogus"] {
+        assert_eq!(
+            encode_fragment(cpu, FragmentMode::Fixed, "nop")
+                .unwrap_err()
+                .requirement,
+            FragmentRequirement::UnsupportedCpu
+        );
+    }
+    for (source, name, delta) in [
+        ("lea .L2(pc),a0", ".L2", 0),
+        ("lea .LC0+4(pc),a0", ".LC0", 4),
+        ("jsr _count.1234-2(pc)", "_count.1234", -2),
+    ] {
+        let f = encode_68080_relaxable_fragment(source).unwrap();
+        assert_eq!(
+            f.fixup,
+            Some(FragmentFixup::PcRelative16Be {
+                symbol: name.into(),
+                offset: 2,
+                addend: delta
+            })
+        );
+    }
+    for (source, name, widths) in [
+        ("move.l #.LC0,d0", ".LC0", 4),
+        ("move.l .L2,d0", ".L2", 6),
+        ("move.l 4+_count.1234,d0", "_count.1234", 6),
+        ("movel _count.1234,d0", "_count.1234", 6),
+        ("move.l d0,_count.1234", "_count.1234", 4),
+        ("jsr X", "X", 6),
+        ("clr.l X", "X", 4),
+        ("movem.l d0-d3,X", "X", 4),
+        ("movem.l X,d0-d3", "X", 6),
+    ] {
+        let f = encode_68080_relaxable_fragment(source).unwrap();
+        assert_eq!(f.widths, widths, "{source}");
+        assert!(
+            matches!(f.fixup,Some(FragmentFixup::Absolute32Be{symbol,..}) if symbol==name),
+            "{source}"
+        );
     }
 }

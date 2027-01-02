@@ -113,7 +113,7 @@ displacement outside the signed 16-bit range. Apollo GAS can grow either
 instruction to ten bytes and recheck the final displacement.
 
 For an [integer branch](libopforge-c-api.md#integer-branch-templates),
-call `opforge_asm_encode_68080_relaxable_fragment` and require a relocatable
+call `opforge_asm_encode_fragment` in `OPFORGE_FRAGMENT_RELAXABLE` mode and require a relocatable
 result with kind `OPFORGE_FIXUP_BRANCH_BE`. For `bne .L2-4` at `0x1000`
 with `.L2` at `0x1010` after layout, the displacement is
 `0x1010 - 4 - 0x1002 = 10`. A host that selects the short form emits

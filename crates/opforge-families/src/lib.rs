@@ -2,6 +2,7 @@
 
 //! Family and CPU module implementations for libopforge.
 
+pub mod fragment;
 pub mod hd6309;
 pub mod i8085;
 pub mod intel8080;

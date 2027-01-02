@@ -337,9 +337,18 @@ For a host assembler that owns section layout, use the
 [single-instruction API](libopforge-c-api.md#single-68080-instructions).
 The [68k family](../crates/opforge-families/src/m68k/fragment.rs) recognizes
 fixed operands, one symbolic operand and implicit PC dependencies. All
-three entry points share this analysis. The
+three modes share one CPU-selectable entry point. The
+[family adapter](../crates/opforge-families/src/fragment.rs) admits only
+targets with a fragment contract. The family supplies the allowed field
+widths, including when a read-only absolute address can be shortened.
+GAS checks those widths and the field bounds before emission. It owns
+symbol binding, section selection and the final displacement. The
 [fragment facade](../crates/opforge-asm/src/fragment.rs) requires the
 selected package and rejects unrepresented relocations or unexpected VM fixups.
+Internal failures and unclassified resolver errors stop assembly even when
+GAS fallback is enabled. Explicit source declines can be retried before
+emission. For an unquoted branch or PC-relative address, mixed mode can
+authorize a GAS relocation before layout resolves a forward reference.
 
 The [68k fragment normalizer](../crates/opforge-families/src/m68k/fragment/normalize.rs)
 selects address-register aliases and literal widths once, before routing
@@ -363,7 +372,10 @@ destinations, indexed addresses and memory indirection. A base plus index
 with a signed byte displacement uses `AddressIndexed`. Larger offsets use
 `FullExtension` without indirection.
 Both share the family encoder for register, width and scale bits.
-The standalone parser keeps its previous unscaled brief form.
+The public tests compare brief scaled indexes and common MOVEM masks
+with standalone package output. Some full extensions, bracketed inputs
+and mask/address combinations remain specific to the fragment grammar.
+The Apollo GAS suite compares those against complete SDK objects.
 For a complete `([8,sp])` operand it blanks just the enclosing parentheses
 so the runtime parser retains the bracket expression and source columns.
 It checks each literal and register and constructs a `FullExtension`

@@ -3,18 +3,26 @@
 #include <stdio.h>
 #include <string.h>
 
+static int check_request(const char *cpu, uint32_t mode, const char *source,
+                         opforge_status expected, uint32_t widths) {
+    opforge_asm_report *r = opforge_asm_encode_fragment(cpu, mode, source, strlen(source));
+    int ok = r && opforge_asm_report_status(r) == expected
+        && opforge_asm_report_fragment_widths(r) == widths;
+    if (expected != OPFORGE_STATUS_OK)
+        ok = ok && !opforge_asm_report_fragment(r).data && !opforge_asm_report_fragment_fixup(r).symbol;
+    opforge_asm_report_free(r);
+    return ok;
+}
+
 static int check_fixed(const char *text, size_t len, const char *expected, size_t size) {
-    opforge_asm_report *(*encode[])(const char *, size_t) = {
-        opforge_asm_encode_68080_instruction,
-        opforge_asm_encode_68080_fragment,
-        opforge_asm_encode_68080_relaxable_fragment
-    };
-    for (size_t i = 0; i < sizeof encode / sizeof encode[0]; ++i) {
-        opforge_asm_report *r = encode[i](text, len);
+    const uint32_t modes[] = {OPFORGE_FRAGMENT_FIXED, OPFORGE_FRAGMENT_ABSOLUTE, OPFORGE_FRAGMENT_RELAXABLE};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
+        opforge_asm_report *r = opforge_asm_encode_fragment("68080", modes[i], text, len);
         opforge_fragment_view view = opforge_asm_report_fragment(r);
         opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
         int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
             && view.state == OPFORGE_FRAGMENT_COMPLETE && view.len == size
+            && !opforge_asm_report_fragment_widths(r)
             && view.data && !memcmp(view.data, expected, size)
             && field.kind == OPFORGE_FIXUP_NONE && !field.symbol;
         opforge_asm_report_free(r);
@@ -24,7 +32,7 @@ static int check_fixed(const char *text, size_t len, const char *expected, size_
 }
 
 static int check_rejected(const char *text, size_t len, uint32_t state) {
-    opforge_asm_report *r = opforge_asm_encode_68080_instruction(text, len);
+    opforge_asm_report *r = opforge_asm_encode_fragment("68080", OPFORGE_FRAGMENT_FIXED, text, len);
     opforge_fragment_view view = opforge_asm_report_fragment(r);
     opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
     int ok = r && view.state == state && !view.data && !view.len
@@ -44,22 +52,20 @@ static int check_rejected(const char *text, size_t len, uint32_t state) {
 
 static int check_absolute(const char *source, const void *expected, size_t size,
                           uint32_t offset, uint32_t addend) {
-    opforge_asm_report *(*encode[])(const char *, size_t) = {
-        opforge_asm_encode_68080_fragment,
-        opforge_asm_encode_68080_relaxable_fragment
-    };
+    const uint32_t modes[] = {OPFORGE_FRAGMENT_ABSOLUTE, OPFORGE_FRAGMENT_RELAXABLE};
     char text[257];
     size_t len = strlen(source);
     if (len >= sizeof text) return 0;
-    for (size_t i = 0; i < sizeof encode / sizeof encode[0]; ++i) {
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
         memcpy(text, source, len);
-        opforge_asm_report *r = encode[i](text, len);
+        opforge_asm_report *r = opforge_asm_encode_fragment("68080", modes[i], text, len);
         memset(text, 0, sizeof text);
         opforge_fragment_view view = opforge_asm_report_fragment(r);
         opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
         int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_OK
             && view.state == OPFORGE_FRAGMENT_RELOCATABLE && view.len == size
             && view.data && !memcmp(view.data, expected, size)
+            && (opforge_asm_report_fragment_widths(r) & 4)
             && field.kind == OPFORGE_FIXUP_ABS32_BE && field.offset == offset
             && field.addend == addend && field.symbol && !strcmp(field.symbol, "_External");
         opforge_asm_report_free(r);
@@ -80,12 +86,12 @@ static int check_relaxable(const char *source, const void *expected, size_t size
     if (len >= sizeof text || !check_rejected(source, len, OPFORGE_FRAGMENT_NEEDS_LAYOUT))
         return 0;
     memcpy(text, source, len);
-    opforge_asm_report *r = opforge_asm_encode_68080_fragment(text, len);
+    opforge_asm_report *r = opforge_asm_encode_fragment("68080", OPFORGE_FRAGMENT_ABSOLUTE, text, len);
     int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
         && !opforge_asm_report_fragment(r).data
         && opforge_asm_report_fragment_fixup(r).kind == OPFORGE_FIXUP_NONE;
     opforge_asm_report_free(r);
-    r = opforge_asm_encode_68080_relaxable_fragment(text, len);
+    r = opforge_asm_encode_fragment("68080", OPFORGE_FRAGMENT_RELAXABLE, text, len);
     memset(text, 0, sizeof text);
     opforge_fragment_view view = opforge_asm_report_fragment(r);
     opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
@@ -105,7 +111,7 @@ static int check_pc_fragment(const char *source, const void *expected, size_t si
 
 static int check_branch(void) {
     const char *invalid = "bne .L2+2147483648";
-    opforge_asm_report *r = opforge_asm_encode_68080_relaxable_fragment(invalid, strlen(invalid));
+    opforge_asm_report *r = opforge_asm_encode_fragment("68080", OPFORGE_FRAGMENT_RELAXABLE, invalid, strlen(invalid));
     opforge_fragment_view view = opforge_asm_report_fragment(r);
     opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
     int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
@@ -128,7 +134,7 @@ static int check_branch(void) {
 }
 
 static int check_invalid_absolute(const char *invalid) {
-    opforge_asm_report *r = opforge_asm_encode_68080_fragment(invalid, strlen(invalid));
+    opforge_asm_report *r = opforge_asm_encode_fragment("68080", OPFORGE_FRAGMENT_ABSOLUTE, invalid, strlen(invalid));
     opforge_fragment_view view = opforge_asm_report_fragment(r);
     opforge_fragment_fixup_view field = opforge_asm_report_fragment_fixup(r);
     int ok = r && opforge_asm_report_status(r) == OPFORGE_STATUS_ASSEMBLE_ERROR
@@ -180,6 +186,13 @@ int main(int argc, char **argv) {
     if (argc != 4) return 2;
     if (opforge_asm_report_fragment(NULL).state != OPFORGE_FRAGMENT_INVALID
         || opforge_asm_report_fragment_fixup(NULL).kind != OPFORGE_FIXUP_NONE
+        || !check_request(NULL, OPFORGE_FRAGMENT_FIXED, "nop", OPFORGE_STATUS_INVALID_REQUEST, 0)
+        || !check_request("68000", OPFORGE_FRAGMENT_FIXED, "nop", OPFORGE_STATUS_INVALID_REQUEST, 0)
+        || !check_request("68080", 99, "nop", OPFORGE_STATUS_INVALID_REQUEST, 0)
+        || !check_request("m68080", OPFORGE_FRAGMENT_RELAXABLE, "bra x", OPFORGE_STATUS_OK, 7)
+        || !check_request("68080", OPFORGE_FRAGMENT_RELAXABLE, "bra.b x", OPFORGE_STATUS_OK, 1)
+        || !check_request("68080", OPFORGE_FRAGMENT_RELAXABLE, "movel _X.123,d0", OPFORGE_STATUS_OK, 6)
+        || !check_request("68080", OPFORGE_FRAGMENT_RELAXABLE, "move.l d0,_X", OPFORGE_STATUS_OK, 4)
         || !check_symbolic_fragment() || !check_branch()
         || !check_rejected("move.l #_External,d0", 20, OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL)
         || !check_rejected(NULL, 1, OPFORGE_FRAGMENT_INVALID)

@@ -2,6 +2,10 @@
 use super::*;
 use api::asm::{FragmentFixup, FragmentRequirement, InstructionFragment, MAX_INSTRUCTION_BYTES};
 
+pub const OPFORGE_FRAGMENT_FIXED: u32 = 0;
+pub const OPFORGE_FRAGMENT_ABSOLUTE: u32 = 1;
+pub const OPFORGE_FRAGMENT_RELAXABLE: u32 = 2;
+pub const OPFORGE_FRAGMENT_INTERNAL_ERROR: u32 = 6;
 pub const OPFORGE_FRAGMENT_INVALID: u32 = 0;
 pub const OPFORGE_FRAGMENT_COMPLETE: u32 = 1;
 pub const OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL: u32 = 2;
@@ -20,6 +24,7 @@ pub const OPFORGE_FIXUP_COUNTER_FIXED_BE: u32 = 7;
 #[derive(Clone)]
 pub(super) struct CachedFragment {
     bytes: Vec<u8>,
+    widths: u32,
     fixup: Option<CachedFixup>,
 }
 
@@ -102,70 +107,27 @@ pub struct OpforgeFragmentView {
 }
 
 /// # Safety
-/// A non-null source must denote len readable bytes for this call.
+/// cpu must be a readable C string and source readable for len bytes.
 #[no_mangle]
-pub unsafe extern "C" fn opforge_asm_encode_68080_instruction(
+pub unsafe extern "C" fn opforge_asm_encode_fragment(
+    cpu: *const c_char,
+    mode: u32,
     source: *const c_char,
     len: usize,
 ) -> *mut OpforgeAsmReport {
-    // SAFETY: the caller supplies the input slice for this call.
-    unsafe {
-        encode(
-            source,
-            len,
-            "opforge_asm_encode_68080_instruction",
-            |source| {
-                api::asm::encode_68080_instruction(source)
-                    .map(|bytes| InstructionFragment { bytes, fixup: None })
-            },
-        )
-    }
-}
-
-/// # Safety
-/// A non-null source must denote len readable bytes for this call.
-#[no_mangle]
-pub unsafe extern "C" fn opforge_asm_encode_68080_fragment(
-    source: *const c_char,
-    len: usize,
-) -> *mut OpforgeAsmReport {
-    // SAFETY: the caller supplies the input slice for this call.
-    unsafe {
-        encode(
-            source,
-            len,
-            "opforge_asm_encode_68080_fragment",
-            api::asm::encode_68080_fragment,
-        )
-    }
-}
-
-/// # Safety
-/// A non-null source must denote len readable bytes for this call.
-#[no_mangle]
-pub unsafe extern "C" fn opforge_asm_encode_68080_relaxable_fragment(
-    source: *const c_char,
-    len: usize,
-) -> *mut OpforgeAsmReport {
-    // SAFETY: the caller supplies the input slice for this call.
-    unsafe {
-        encode(
-            source,
-            len,
-            "opforge_asm_encode_68080_relaxable_fragment",
-            api::asm::encode_68080_relaxable_fragment,
-        )
-    }
-}
-
-unsafe fn encode(
-    source: *const c_char,
-    len: usize,
-    entry: &'static str,
-    encoder: fn(&str) -> Result<InstructionFragment, api::asm::FragmentError>,
-) -> *mut OpforgeAsmReport {
-    ffi_report_boundary(entry, || {
-        ffi_test_maybe_panic(entry);
+    const ENTRY: &str = "opforge_asm_encode_fragment";
+    ffi_report_boundary(ENTRY, || {
+        ffi_test_maybe_panic(ENTRY);
+        let Ok(Some(cpu)) = opt_c_str(cpu) else {
+            return into_report_handle(invalid_request_asm_report("expected UTF-8 CPU name"));
+        };
+        use api::asm::FragmentMode;
+        let mode = match mode {
+            OPFORGE_FRAGMENT_FIXED => FragmentMode::Fixed,
+            OPFORGE_FRAGMENT_ABSOLUTE => FragmentMode::Absolute,
+            OPFORGE_FRAGMENT_RELAXABLE => FragmentMode::Relaxable,
+            _ => return into_report_handle(invalid_request_asm_report("unknown fragment mode")),
+        };
         if source.is_null() || !(1..=MAX_INSTRUCTION_BYTES).contains(&len) {
             return into_report_handle(invalid_request_asm_report(
                 "expected 1..256 instruction bytes",
@@ -176,16 +138,25 @@ unsafe fn encode(
         let Ok(source) = std::str::from_utf8(bytes) else {
             return into_report_handle(invalid_request_asm_report("invalid UTF-8 instruction"));
         };
-        let report = match encoder(source) {
-            Ok(InstructionFragment { bytes, fixup }) => {
+        let report = match api::asm::encode_fragment(cpu, mode, source) {
+            Ok(InstructionFragment {
+                bytes,
+                fixup,
+                widths,
+            }) => {
                 let mut report = OpforgeAsmReport::ok(Vec::new(), 0, 0, 0, 0);
                 report.fragment = Some(Ok(CachedFragment {
                     bytes,
+                    widths,
                     fixup: fixup.map(CachedFixup::from),
                 }));
                 report
             }
+            Err(err) if err.requirement == FragmentRequirement::UnsupportedCpu => {
+                invalid_request_asm_report(err.diagnostic.message())
+            }
             Err(err) => {
+                let kind = err.diagnostic.error.kind();
                 let code = cstring(&err.diagnostic.code);
                 let message = err.diagnostic.message().to_owned();
                 let mut report = OpforgeAsmReport::error(
@@ -197,7 +168,7 @@ unsafe fn encode(
                     0,
                     message,
                 );
-                report.run.error_kind = Some(api::diagnostics::AsmErrorKind::Instruction);
+                report.run.error_kind = Some(kind);
                 report.code = Some(code);
                 report.fragment = Some(Err(err.requirement));
                 report
@@ -227,6 +198,9 @@ pub extern "C" fn opforge_asm_report_fragment(
                 FragmentRequirement::UnresolvedSymbol => OPFORGE_FRAGMENT_UNRESOLVED_SYMBOL,
                 FragmentRequirement::Layout => OPFORGE_FRAGMENT_NEEDS_LAYOUT,
                 FragmentRequirement::Fixup => OPFORGE_FRAGMENT_NEEDS_FIXUP,
+                FragmentRequirement::Internal | FragmentRequirement::UnsupportedCpu => {
+                    OPFORGE_FRAGMENT_INTERNAL_ERROR
+                }
             },
             ..Default::default()
         },
@@ -252,27 +226,26 @@ pub extern "C" fn opforge_asm_report_fragment_fixup(
     }
 }
 
+#[no_mangle]
+pub extern "C" fn opforge_asm_report_fragment_widths(report: *const OpforgeAsmReport) -> u32 {
+    match report_ref(report).and_then(|r| r.fragment.as_ref()) {
+        Some(Ok(fragment)) => fragment.widths,
+        _ => 0,
+    }
+}
+
 #[test]
 fn fragment_boundary_catches_panics_without_exposing_bytes() {
-    for (name, encoder) in [
-        (
-            "opforge_asm_encode_68080_instruction",
-            opforge_asm_encode_68080_instruction
-                as unsafe extern "C" fn(*const c_char, usize) -> *mut OpforgeAsmReport,
-        ),
-        (
-            "opforge_asm_encode_68080_fragment",
-            opforge_asm_encode_68080_fragment,
-        ),
-        (
-            "opforge_asm_encode_68080_relaxable_fragment",
-            opforge_asm_encode_68080_relaxable_fragment,
-        ),
+    for mode in [
+        OPFORGE_FRAGMENT_FIXED,
+        OPFORGE_FRAGMENT_ABSOLUTE,
+        OPFORGE_FRAGMENT_RELAXABLE,
     ] {
-        ffi_test_hooks::arm(name);
-        // SAFETY: the source is static and we release the returned report once.
+        ffi_test_hooks::arm("opforge_asm_encode_fragment");
+        // SAFETY: the inputs are static and we release the returned report once.
         unsafe {
-            let report = encoder(c"nop".as_ptr(), 3);
+            let report = opforge_asm_encode_fragment(c"68080".as_ptr(), mode, c"nop".as_ptr(), 3);
+            assert_eq!(opforge_asm_report_fragment_widths(report), 0);
             assert_eq!(
                 opforge_asm_report_status(report),
                 OpforgeStatus::AssembleError

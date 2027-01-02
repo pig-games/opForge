@@ -120,3 +120,57 @@ pub(super) fn select(parsed: Option<&ParsedMnemonic>, plan: &mut Plan<'_>) -> bo
     }
     value.is_some()
 }
+
+/// Keep the spelling of a complete GCC local or private-static symbol
+/// while the package resolves an equal-length identifier. Never adapt
+/// register decorations, operand sizes, subexpressions or dotted mnemonics.
+pub(super) fn gcc_symbol(line: &mut String) -> Option<String> {
+    let (mnemonic, args) = line.trim_start().split_once(char::is_whitespace)?;
+    if super::Branch::classify(mnemonic, super::parse_mnemonic(mnemonic).as_ref()).is_some() {
+        return None;
+    }
+    let mut found = None;
+    let mut offset = line.len() - args.len();
+    for arg in args.split(',') {
+        let start = offset;
+        offset += arg.len() + 1;
+        let term = arg
+            .trim_start()
+            .strip_prefix('#')
+            .unwrap_or(arg)
+            .trim_start();
+        let expr = term.split_once('(').map_or(term, |(value, suffix)| {
+            if suffix.eq_ignore_ascii_case("pc)") {
+                value
+            } else {
+                term
+            }
+        });
+        // GCC may emit the constant first. The expression parser still
+        // checks the complete operand and the range of the addend.
+        let name = match expr.split_once('+') {
+            Some((literal, rest)) if !literal.contains('.') => rest.trim(),
+            _ => expr.split(['+', '-']).next()?.trim(),
+        };
+        let local = name.strip_prefix(".L").is_some_and(|tail| {
+            !tail.is_empty() && tail.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        });
+        let private = name.split_once('.').is_some_and(|(base, digits)| {
+            base.starts_with('_')
+                && super::super::mot_structure::ident(base)
+                && !digits.is_empty()
+                && digits.bytes().all(|c| c.is_ascii_digit())
+        });
+        if local || private {
+            if found.is_some() {
+                return None;
+            }
+            found = Some((start + arg.find(name)?, name.to_owned()));
+        }
+    }
+    let (start, name) = found?;
+    let dot = start + name.find('.')?;
+    // The dot is ASCII and the replacement has the same length.
+    line.replace_range(dot..dot + 1, "_");
+    Some(name)
+}

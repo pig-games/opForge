@@ -4,9 +4,11 @@
 //! and encoding. Fragment analysis validates templates and leaves layout to the host.
 
 use super::{parse_mnemonic, MnemonicKind as Kind};
+use crate::fragment::FragmentFixup;
 use opcore::expression::{expr_span, expression_contains, parse_number_text};
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::tokenizer::Span;
+use registry::family::{AssemblerContext, EncodeOutcome};
 use std::borrow::Cow;
 
 mod branch;
@@ -17,6 +19,7 @@ pub use memory::FixedMemory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejection {
+    Fixup,
     Unsupported,
     Symbol,
     Layout,
@@ -126,10 +129,113 @@ pub enum Instruction<'a> {
 pub struct Plan<'a> {
     pub mnemonic: Cow<'a, str>,
     pub operands: Cow<'a, [Expr]>,
-    pub reference: Reference<'a>,
+    reference: Reference<'a>,
+    relax_absolute: bool,
+    host_symbol: Option<&'a str>,
 }
 
-pub enum Reference<'a> {
+impl<'a> Plan<'a> {
+    pub fn host_symbol(&self) -> Option<&'a str> {
+        self.host_symbol
+    }
+
+    pub fn defers_target(&self) -> bool {
+        matches!(self.reference, Reference::Branch(..))
+    }
+
+    pub fn external(&self) -> Option<&ExternalOperand<'a>> {
+        match &self.reference {
+            Reference::Absolute(operand) => Some(operand),
+            _ => None,
+        }
+    }
+
+    pub fn typed_template(&self, ctx: &dyn AssemblerContext) -> Option<EncodeOutcome<Vec<u8>>> {
+        match self.reference {
+            Reference::Branch(_, branch) => {
+                branch.typed_template(&self.mnemonic, &self.operands, ctx)
+            }
+            _ => None,
+        }
+    }
+
+    /// Validate the family word layout before advertising host choices.
+    pub fn widths(&self, bytes: &[u8], field: Option<&FragmentFixup>) -> Option<u32> {
+        if bytes.len() < 2 || !bytes.len().is_multiple_of(2) {
+            return None;
+        }
+        Some(match field {
+            Some(FragmentFixup::Absolute32Be { offset, .. })
+                if *offset < 2 || !offset.is_multiple_of(2) =>
+            {
+                return None
+            }
+            None => 0,
+            Some(FragmentFixup::Absolute32Be { .. })
+                if self.relax_absolute && bytes[1] & 0x3f == 0x39 =>
+            {
+                2 | 4
+            }
+            Some(FragmentFixup::Absolute32Be { .. }) => 4,
+            Some(FragmentFixup::BranchBe { .. }) => 1 | 2 | 4,
+            Some(FragmentFixup::FixedBranchBe { offset, .. }) => bytes.len() as u32 - offset,
+            Some(FragmentFixup::FixedCounterBe { .. }) => 2,
+            Some(
+                FragmentFixup::CounterBranchBe { .. }
+                | FragmentFixup::WordLongBranchBe { .. }
+                | FragmentFixup::PcRelative16Be { .. },
+            ) => 2 | 4,
+        })
+    }
+
+    /// The outer option rejects an inconsistent encoder template. The inner
+    /// option is empty only when no host action is necessary.
+    pub fn template_fixup(&self, bytes: &mut [u8]) -> Option<Option<FragmentFixup>> {
+        Some(match self.reference {
+            Reference::Fixed => None,
+            Reference::Absolute(_) => return None,
+            Reference::Branch(target, branch) => {
+                let (field, offset) = branch.field(bytes)?;
+                let symbol = target.name.to_owned();
+                let addend = target.addend;
+                Some(match field {
+                    BranchField::ByteWordLong => FragmentFixup::BranchBe {
+                        offset,
+                        symbol,
+                        addend,
+                    },
+                    BranchField::WordLong => FragmentFixup::WordLongBranchBe {
+                        offset,
+                        symbol,
+                        addend,
+                    },
+                    BranchField::Fixed => FragmentFixup::FixedBranchBe {
+                        offset,
+                        symbol,
+                        addend,
+                    },
+                    BranchField::RelaxableCounter => FragmentFixup::CounterBranchBe {
+                        offset,
+                        symbol,
+                        addend,
+                    },
+                    BranchField::FixedCounter => FragmentFixup::FixedCounterBe {
+                        offset,
+                        symbol,
+                        addend,
+                    },
+                })
+            }
+            Reference::PcRelative(target, layout) => Some(FragmentFixup::PcRelative16Be {
+                offset: layout.pc_word_offset(bytes)?,
+                symbol: target.name.to_owned(),
+                addend: target.addend,
+            }),
+        })
+    }
+}
+
+enum Reference<'a> {
     Fixed,
     Absolute(ExternalOperand<'a>),
     PcRelative(ExternalOperand<'a>, Extension),
@@ -142,17 +248,39 @@ pub struct Input {
     mode: Mode,
     local_label: Result<Option<String>, Rejection>,
     wrapped_brackets: [bool; 2],
+    host_symbol: Option<String>,
+}
+
+impl Input {
+    fn original_symbol(
+        &self,
+        operand: ExternalOperand<'_>,
+    ) -> Result<Option<&str>, (Rejection, Option<Span>)> {
+        match self.host_symbol.as_deref() {
+            Some(name) if name.replace('.', "_") != operand.name => {
+                Err((Rejection::Symbol, Some(operand.span)))
+            }
+            name => Ok(name),
+        }
+    }
 }
 
 pub fn prepare(mut line: String, mode: Mode) -> Input {
     normalize::normalize_hex(&mut line);
     let local_label = branch::normalize_label(&mut line, mode);
+    let host_symbol =
+        if mode != Mode::Fixed && matches!(local_label, Ok(None)) && line.contains('.') {
+            normalize::gcc_symbol(&mut line)
+        } else {
+            None
+        };
     let wrapped_brackets = memory::normalize(&mut line);
     Input {
         line,
         mode,
         local_label,
         wrapped_brackets,
+        host_symbol,
     }
 }
 
@@ -249,11 +377,6 @@ fn pc_source(expr: &Expr) -> Option<(&Expr, Expr)> {
     Some((target, Expr::Indirect(Box::new(tuple), *span)))
 }
 
-/// Absolute long extensions follow the opcode and occupy whole words.
-pub fn is_extension_aligned(offset: u32, length: usize) -> bool {
-    offset >= 2 && offset.is_multiple_of(2) && length.is_multiple_of(2)
-}
-
 /// Accept one literal addend, including GCC's constant-first spelling.
 fn external_expression(value: &Expr) -> Result<Option<ExternalOperand<'_>>, Span> {
     let (symbol, offset) = if let Expr::Binary {
@@ -335,6 +458,28 @@ fn requires_layout(expr: &Expr) -> bool {
     })
 }
 
+/// Only a read-only EA can be shortened. Most take a source in slot
+/// zero. A bit test reads its second operand. A register mask, a writable
+/// destination and an immediate must always retain their own addressing.
+fn pc_read_slot(mnemonic: &str, kind: Option<Kind>, index: usize) -> bool {
+    use super::table::{parse_m68020_mnemonic, BitMnemonic, M68020MnemonicKind};
+    use Kind::*;
+    match kind {
+        Some(Bit(BitMnemonic::Btst)) => index == 1,
+        Some(
+            Move | MoveA | Movem | Lea | Pea | Jmp | Jsr | Add | AddA | Sub | SubA | Cmp | CmpA
+            | And | Or | Muls | Mulu | Divs | Divu | Tst | Chk,
+        ) => index == 0,
+        None => {
+            index == 0
+                && parse_m68020_mnemonic(mnemonic).is_some_and(|op| {
+                    matches!(op.kind, M68020MnemonicKind::Cmp2 | M68020MnemonicKind::Chk2)
+                })
+        }
+        _ => false,
+    }
+}
+
 /// Admit at most one symbolic address, immediate or branch target.
 /// All other operands must be independent of layout, even if the package
 /// emits no fixup for them.
@@ -345,6 +490,11 @@ pub fn analyze<'a>(
     operands: &'a [Expr],
 ) -> Result<Instruction<'a>, (Rejection, Option<Span>)> {
     let mode = input.mode;
+    let mnemonic = if mnemonic.eq_ignore_ascii_case("movel") {
+        "MOVE.L"
+    } else {
+        mnemonic
+    };
     let parsed = parse_mnemonic(mnemonic);
     let kind = parsed.as_ref().map(|m| m.kind);
     let quick = matches!(kind, Some(Kind::Moveq | Kind::Addq | Kind::Subq));
@@ -352,12 +502,24 @@ pub fn analyze<'a>(
         mnemonic: Cow::Borrowed(mnemonic),
         operands: Cow::Borrowed(operands),
         reference: Reference::Fixed,
+        relax_absolute: false,
+        host_symbol: None,
     };
     let branch = Branch::classify(mnemonic, parsed.as_ref());
     if let (Mode::Relaxable, Some(branch)) = (mode, branch) {
         let target = branch.target(input, mnemonic, operands)?;
         plan.reference = Reference::Branch(target, branch);
         return Ok(Instruction::Package(plan));
+    }
+    // Scalar quick and shift counts share the packed three-bit range.
+    // Diagnose bad literals here, before the selector loses the distinction
+    // between an invalid operand and a failed runtime program.
+    if matches!(kind, Some(Kind::Addq | Kind::Subq | Kind::Shift(_))) {
+        if let Some(Expr::Immediate(value, span)) = operands.first() {
+            if signed_literal(value).is_some_and(|count| !(1..=8).contains(&count)) {
+                return Err((Rejection::Unsupported, Some(*span)));
+            }
+        }
     }
     let literal = normalize::select(parsed.as_ref(), &mut plan);
     let mask = if kind == Some(Kind::Movem) {
@@ -382,7 +544,10 @@ pub fn analyze<'a>(
     for (index, expr) in operands.iter().enumerate() {
         if mode == Mode::Relaxable && index == 0 && operands.len() <= 2 {
             if let Some((target, source)) = pc_source(expr) {
-                let operand = relative_target(target)?;
+                let mut operand = relative_target(target)?;
+                if let Some(name) = input.original_symbol(operand)? {
+                    operand.name = name;
+                }
                 symbolic_index = Some(index);
                 let mut normalized = Vec::with_capacity(operands.len());
                 normalized.push(source);
@@ -413,7 +578,20 @@ pub fn analyze<'a>(
             let operand = external_expression(value)
                 .map_err(|at| (Rejection::Addend, Some(at)))?
                 .ok_or(unresolved)?;
+            // The host contract has no byte or word absolute immediate
+            // field. Decline it before an encoder can discard its symbol.
+            if matches!(expr, Expr::Immediate(..))
+                && parsed
+                    .as_ref()
+                    .is_some_and(|op| op.size != Some(super::OperationSize::Long))
+            {
+                return Err((Rejection::Fixup, Some(operand.span)));
+            }
             symbolic_index = Some(index);
+            plan.host_symbol = input.original_symbol(operand)?;
+            plan.relax_absolute = mode == Mode::Relaxable
+                && !matches!(expr, Expr::Immediate(..))
+                && pc_read_slot(mnemonic, kind, index);
             plan.reference = Reference::Absolute(operand);
         }
     }

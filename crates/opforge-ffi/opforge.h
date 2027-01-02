@@ -333,8 +333,11 @@ void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
  * Fixed 128-bit AMMX instructions may also use V0-V31 directly.
  * Vector operands cannot be combined with symbolic fixups.
  * opForge checks each combination. 0(An) retains its displacement.
- * Only MOVEQ, ADDQ and SUBQ accept numeric immediates. See
- * documentation/libopforge-c-api.md for the full operand contract. */
+ * Scalar integer sources accept a literal after #, including 0x and $
+ * hexadecimal notation. MOVE.L to Dn uses MOVEQ for signed byte values.
+ * ADD and SUB use quick forms for 1..8. Explicit ADDI and SUBI keep
+ * their extension. No shortening depends on a host symbol or address.
+ * See documentation/libopforge-c-api.md for supported operations. */
 opforge_asm_report *opforge_asm_encode_68080_instruction(const char *source, size_t len);
 
 enum {

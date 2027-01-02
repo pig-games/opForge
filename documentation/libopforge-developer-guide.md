@@ -341,6 +341,16 @@ three entry points share this analysis. The
 [fragment facade](../crates/opforge-asm/src/fragment.rs) requires the
 selected package and rejects unrepresented relocations or unexpected VM fixups.
 
+The [literal source adapter](../crates/opforge-families/src/m68k/fragment/immediate.rs)
+selects a mnemonic only when the first operand is a numeric immediate.
+It preserves columns when adapting C-style hexadecimal and keeps the
+unused byte of a byte immediate extension zero. The same selection runs
+before the package and indexed paths. The selected encoder checks the
+size, range and operand combination. The standalone parser and encoders
+retain their usual policies. A symbolic source bypasses literal selection.
+For a literal followed by an external destination the package still
+supplies the ABS32 offset and the host resolves the symbol.
+
 The [indexed operand adapter](../crates/opforge-families/src/m68k/fragment/indexed.rs)
 handles GCC's fixed indexed and pointer operands before package instruction
 selection. A base plus index with a signed byte displacement uses

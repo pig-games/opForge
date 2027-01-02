@@ -14,6 +14,7 @@ use opcore::macro_processor::macro_arguments;
 use opcore::parser::{BinaryOp, Expr};
 use opcore::tokenizer::Span;
 use registry::family::{AssemblerContext, EncodeOutcome, FamilyHandler};
+use std::borrow::Cow;
 
 /// The generic wrapper parser treats a lone parenthesized item as an
 /// expression. Expose the bracket wrapper only for a complete ([..])
@@ -59,18 +60,18 @@ pub(super) fn normalize(line: &mut String) -> [bool; 2] {
 /// A checked family instruction. Only literal values and registers can
 /// reach the encoder. Neither the opcode nor its fields depend on layout.
 pub struct FixedMemory<'a> {
-    mnemonic: &'a str,
+    mnemonic: Cow<'a, str>,
     operands: Vec<Operand>,
 }
 
 impl FixedMemory<'_> {
     pub fn mnemonic(&self) -> &str {
-        self.mnemonic
+        &self.mnemonic
     }
 
     pub fn encode(&self, ctx: &dyn AssemblerContext) -> EncodeOutcome<Vec<u8>> {
         M68KFamilyHandler::new()
-            .encode_instruction(self.mnemonic, &self.operands, ctx)
+            .encode_instruction(&self.mnemonic, &self.operands, ctx)
             .into_outcome()
     }
 }
@@ -245,9 +246,9 @@ fn parts(expr: &Expr, wrapped: bool) -> Option<(&Expr, &[Expr])> {
 
 pub(super) fn analyze<'a>(
     input: &Input,
-    mnemonic: &'a str,
+    mnemonic: Cow<'a, str>,
     operands: &[Expr],
-    quick: bool,
+    literal: bool,
 ) -> Result<FixedMemory<'a>, Failure> {
     let family = M68KFamilyHandler::new();
     let mut parsed = Vec::with_capacity(operands.len());
@@ -260,7 +261,7 @@ pub(super) fn analyze<'a>(
         } else if let Some((bd, base, index)) = ordinary(expr) {
             address_indexed(bd, base, index, expr_span(expr))?
         } else {
-            fixed_operand(expr, quick && index == 0).ok_or_else(|| invalid(expr))?;
+            fixed_operand(expr, literal && index == 0).ok_or_else(|| invalid(expr))?;
             family
                 .parse_single_operand(expr)
                 .map_err(|_| invalid(expr))?

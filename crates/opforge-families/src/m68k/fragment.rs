@@ -9,6 +9,7 @@ use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::tokenizer::Span;
 use std::borrow::Cow;
 
+mod immediate;
 mod indexed;
 pub use indexed::FixedMemory;
 
@@ -81,7 +82,7 @@ pub enum Instruction<'a> {
 
 /// Package inputs and the single obligation to return to the host.
 pub struct Plan<'a> {
-    pub mnemonic: &'a str,
+    pub mnemonic: Cow<'a, str>,
     pub operands: Cow<'a, [Expr]>,
     pub reference: Reference<'a>,
 }
@@ -106,6 +107,7 @@ pub struct Input {
 }
 
 pub fn prepare(mut line: String, mode: Mode) -> Input {
+    immediate::normalize_hex(&mut line);
     let local_label = normalize_branch_label(&mut line, mode);
     let wrapped_brackets = indexed::normalize(&mut line);
     Input {
@@ -179,8 +181,8 @@ impl Extension {
 
 /// Only accept effective addresses whose encoding is independent of the
 /// instruction's address. A missing output fixup alone cannot prove this.
-fn fixed_operand(expr: &Expr, quick_source: bool) -> Option<Extension> {
-    if quick_source {
+fn fixed_operand(expr: &Expr, literal_source: bool) -> Option<Extension> {
+    if literal_source {
         return matches!(expr, Expr::Immediate(value, _) if signed_literal(value).is_some())
             .then_some(Extension::None);
     }
@@ -322,8 +324,16 @@ pub fn analyze<'a>(
     operands: &'a [Expr],
 ) -> Result<Instruction<'a>, (Rejection, Option<Span>)> {
     let mode = input.mode;
-    let kind = parse_mnemonic(mnemonic).map(|m| m.kind);
+    let parsed = parse_mnemonic(mnemonic);
+    let kind = parsed.as_ref().map(|m| m.kind);
     let quick = matches!(kind, Some(Kind::Moveq | Kind::Addq | Kind::Subq));
+    let mut plan = Plan {
+        mnemonic: Cow::Borrowed(mnemonic),
+        operands: Cow::Borrowed(operands),
+        reference: Reference::Fixed,
+    };
+    let literal = parsed.is_some_and(|op| immediate::select(op, &mut plan));
+    let needs_literal = quick || literal;
     if input.line.contains(['[', ']']) || operands.iter().any(indexed::is_ordinary) {
         if integer_branch(kind) || matches!(kind, Some(Kind::Dbcc(_))) {
             return Err((Rejection::Layout, None));
@@ -331,20 +341,13 @@ pub fn analyze<'a>(
         if kind.is_none() || operands.len() > input.wrapped_brackets.len() {
             return Err((Rejection::Unsupported, None));
         }
-        return indexed::analyze(
-            input,
-            canonical_mnemonic(mnemonic, operands),
-            operands,
-            quick,
-        )
-        .map(Instruction::Family);
+        if !literal {
+            plan.mnemonic = Cow::Borrowed(canonical_mnemonic(mnemonic, operands));
+        }
+        return indexed::analyze(input, plan.mnemonic, &plan.operands, needs_literal)
+            .map(Instruction::Family);
     }
     let mut symbolic_index = None;
-    let mut plan = Plan {
-        mnemonic,
-        operands: Cow::Borrowed(operands),
-        reference: Reference::Fixed,
-    };
     if mode == Mode::Relaxable && integer_branch(kind) && !mnemonic.contains('.') {
         let [expr] = operands else {
             return Err((Rejection::Layout, None));
@@ -409,10 +412,9 @@ pub fn analyze<'a>(
     {
         return Err((Rejection::Layout, None));
     }
-    if symbolic_index.is_some() {
-        plan.mnemonic = canonical_mnemonic(mnemonic, operands);
+    if symbolic_index.is_some() && !literal {
+        plan.mnemonic = Cow::Borrowed(canonical_mnemonic(mnemonic, operands));
     }
-    // Only the quick forms have a fixed-size literal immediate here.
     for (index, operand) in operands.iter().enumerate() {
         if symbolic_index == Some(index) {
             continue;
@@ -420,9 +422,8 @@ pub fn analyze<'a>(
         let extension = if kind == Some(Kind::Movem) && symbolic_index.is_some() {
             register_mask(operand).then_some(Extension::RegisterMask)
         } else {
-            let quick_source = quick && index == 0;
-            fixed_operand(operand, quick_source).or_else(|| {
-                (!quick_source && symbolic_index.is_none() && vector_register(operand))
+            fixed_operand(operand, needs_literal && index == 0).or_else(|| {
+                (!needs_literal && symbolic_index.is_none() && vector_register(operand))
                     .then_some(Extension::None)
             })
         }

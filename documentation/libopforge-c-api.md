@@ -84,7 +84,26 @@ size and operand combination.
 | Memory through a pointer | `add.l ([8,sp]),d0`, `move.l d0,([4,sp],8)` |
 | Index applied before reading the pointer | `move.l ([sp,d0.l*4],8),d0` |
 | Index applied after reading the pointer | `move.l ([4,sp],d0.l*4),d0` |
-| Literal immediate for `moveq`, `addq` or `subq` | `moveq #-1,d0`, `addq.l #1,4(a3)` |
+| Integer immediate source | `move.l #12345,d0`, `add.l #2,d0`, `and.l #0xff,d0`, `lsl.l #2,d0`, `btst #7,d0` |
+
+Use one decimal or hexadecimal literal with an optional sign after `#`.
+The fragment API accepts `0x`, `0X` and `$` hex prefixes. For unquoted GCC
+inline assembly use `0x` or `0X` and avoid leading zeros on decimal
+numbers. GAS can interpret `$10` as a symbol and `010` as octal.
+
+Supported literal sources include moves, addition, subtraction, comparison,
+AND, OR, EOR, shifts, rotates, bit operations, word and long multiplication,
+word division and CHK.W. An omitted ordinary size defaults to word.
+Immediate shift and rotate counts are 1–8. Static bit numbers use 0–255.
+The encoder validates the size and destination.
+
+The three fragment calls make the same fixed choices as Apollo GAS for
+these literals. `move.l` to Dn uses `moveq` for a signed byte, including
+`#0xffffffff` for −1. Other destinations keep the immediate extension.
+`add` and `sub` select quick forms for 1–8. For example, `add.l #2,d0`
+returns `54 80` while `addi.l #2,d0` returns `06 80 00 00 00 02`.
+Explicit `addi` and `subi` retain the requested width. A byte immediate
+occupies a word with a zero high byte.
 
 An ordinary `d16(An)` displacement must be between −32768 and 32767.
 `0(a0)` retains the displacement word. Use `(a0)` for the shorter mode. Apollo GAS
@@ -130,9 +149,9 @@ direct operand in a complete instruction. The fragment API rejects
 vector operands with symbolic fixups and retired 64-bit spellings such
 as `padd.b d0,d1,d2`, `psub.b d0,d1,d2` and `store d1,(a0)+`.
 
-The fixed path excludes generic immediates subject to shortening, other
-indexed operands, absolute addresses, symbols, arithmetic expressions, the location
-counter, PC-relative operands and branches. All three calls exclude label
+The fixed path excludes other indexed operands, absolute addresses,
+symbols, arithmetic expressions, the location counter, PC-relative
+operands and branches. All three calls exclude label
 definitions, directives, macros, comments and multiple instructions.
 Any unexpected output fixup or unrepresented relocation vetoes emission.
 There is no origin parameter.
@@ -163,6 +182,13 @@ supply the mask. The package checks each combination.
 | `pea X`, `jsr X`, `jmp X` | 2 | 6 |
 | `move.l X,12(a1)`, `move.l #X,-16(a0)` | 2 | 8 |
 | `move.l 4(a0),X`, `movem.l d0-d3,X`, `cas.l d0,d1,X` | 4 | 8 |
+| `add.l #2,X` | 2 | 6 |
+| `btst #7,X`, `move.b #-1,X` | 4 | 8 |
+| `move.l #0,X`, `and.l #0xff,X` | 6 | 10 |
+
+Use the returned offset even when the immediate contains zeros. A
+symbolic immediate such as `move.l #X,d0` never selects `moveq`. Only the
+host knows the final value of `X`.
 
 `move.l` with an address register destination and `lea.l` are aliases
 for the corresponding forms above. The field stays four bytes wide even

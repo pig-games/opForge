@@ -241,7 +241,7 @@ fn encode(
         .encode_source_instruction_from_exprs_with_effects(
             line.cpu.as_str(),
             None,
-            plan.mnemonic,
+            &plan.mnemonic,
             &plan.operands,
             line,
         )

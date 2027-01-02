@@ -338,7 +338,7 @@ enum {
  * (d,An,Xn.L*4). Signed byte offsets use a brief extension. Larger
  * signed 32-bit literals use a word or long displacement. Use .W or .L
  * on a data or address index and an optional scale of 1, 2, 4 or 8.
- * Indexed operands cannot be combined with a symbol or PC.
+ * The index and its displacement must be fixed. No PC base.
  * Scalar instructions can access memory through a pointer at ([bd,An],od).
  * One optional Xn.W or Xn.L index (Dn or An, optional *1, *2, *4 or *8)
  * goes after An inside the brackets to index a pointer table, or after
@@ -376,7 +376,10 @@ typedef struct opforge_fragment_view {
  * byte offset. Use X as a memory address or #X as a long immediate
  * source. Names can include GCC locals such as .LC0 and private symbols
  * such as _count.1234. Other operands must be fixed, including a register list
- * for MOVEM. The package must emit exactly one absolute 32-bit
+ * for MOVEM. MOVE can pair X on either side with a fixed indexed or
+ * memory-indirect operand. A long immediate #X can also precede such
+ * a destination, e.g. MOVE.L #X,([4,SP],8) or ADD.L #X,(A0,D0.L*4).
+ * The encoder must emit exactly one absolute 32-bit
  * field, even for a nearby local symbol. Examples include ADD.L X,Dn,
  * MOVEM.L D0-D3,X and MOVE.L X,4(A0). MOVE.L to An and LEA.L are
  * aliases for MOVEA.L and LEA. Same input and ownership rules

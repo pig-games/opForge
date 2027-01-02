@@ -2,7 +2,7 @@
 //! Origin-free encoding of one instruction. No module, directives, I/O or layout.
 
 use super::*;
-use families::fragment::{analyze, prepare, Instruction, Rejection};
+use families::fragment::{analyze, prepare, Rejection};
 pub use families::fragment::{FragmentFixup, InstructionFragment, Mode as FragmentMode};
 use vm::fixup_vm::{PortableOutputFixup, PortableOutputFixupKind};
 
@@ -178,7 +178,7 @@ fn encode(
         .as_deref()
         .filter(|_| stmt.label.is_none())
         .ok_or_else(|| error(Need::None, "expected an instruction without a label", None))?;
-    let instruction =
+    let plan =
         analyze(&input, mnemonic, &stmt.operands).map_err(|(reason, span)| match reason {
             Rejection::Symbol => error(
                 Need::UnresolvedSymbol,
@@ -196,30 +196,6 @@ fn encode(
                 error(Need::None, "unsupported instruction or operand form", span)
             }
         })?;
-    let plan = match instruction {
-        Instruction::Package(plan) => plan,
-        Instruction::Family(fixed) => {
-            let model = line
-                .current_runtime_model()
-                .ok_or_else(|| error(Need::Internal, "instruction package unavailable", None))?;
-            if !model
-                .supports_mnemonic(line.cpu.as_str(), None, fixed.mnemonic())
-                .map_err(|err| error(Need::Internal, &err.to_string(), None))?
-            {
-                return Err(error(Need::None, "unsupported instruction", None));
-            }
-            let bytes = fixed
-                .encode(line)
-                .map_err(|err| error(Need::None, &err.message, err.span))?
-                .filter(|bytes| !bytes.is_empty())
-                .ok_or_else(|| error(Need::None, "invalid instruction operands", None))?;
-            return Ok(InstructionFragment {
-                bytes,
-                fixup: None,
-                widths: 0,
-            });
-        }
-    };
     if plan.defers_target() {
         // Only this validated single target may defer. Use the encoder's
         // first-pass placeholder without assuming a PC or evaluating an addend.
@@ -239,11 +215,18 @@ fn encode(
     let model = line
         .current_runtime_model()
         .ok_or_else(|| error(Need::Internal, "instruction package unavailable", None))?;
+    if plan.uses_typed_memory()
+        && !model
+            .supports_mnemonic(line.cpu.as_str(), None, &plan.mnemonic)
+            .map_err(|err| error(Need::Internal, &err.to_string(), None))?
+    {
+        return Err(error(Need::None, "unsupported instruction", None));
+    }
     let typed = plan.typed_template(line);
     let (mut bytes, effects) = if let Some(result) = typed {
         let bytes = result
             .map_err(|err| error(Need::None, &err.message, err.span))?
-            .ok_or_else(|| error(Need::None, "invalid branch operands", None))?;
+            .ok_or_else(|| error(Need::None, "invalid instruction operands", None))?;
         (bytes, Default::default())
     } else {
         model

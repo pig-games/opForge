@@ -308,7 +308,6 @@ fn fixed_address_admission_cannot_hide_a_reference_or_bypass_package_checks() {
         ("move.l (2147483648,a0,d0.l),d1", None),
         ("move.l (-2147483649,a0,d0.l),d1", None),
         ("move.l (_x,a0,d0.l*4),d1", UnresolvedSymbol),
-        ("move.l (a0,d0.l),_dst", UnresolvedSymbol),
         ("move.l (d0)+,d1", None),
         ("move.l -(a0)+,d1", None),
         ("move.l d1,4(a0)+", None),
@@ -334,8 +333,6 @@ fn fixed_address_admission_cannot_hide_a_reference_or_bypass_package_checks() {
         ("move.l ([_x,sp]),d0", UnresolvedSymbol),
         ("move.l ([4,sp],_offset),d0", UnresolvedSymbol),
         ("move.l ([4,sp],d1.l*4,_offset),d0", UnresolvedSymbol),
-        ("move.l ([4,sp]),_dst", UnresolvedSymbol),
-        ("move.l #_src,([4,sp])", UnresolvedSymbol),
         ("move.l [4,sp],d0", None),
         ("move.l (([4,sp]),4),d0", None),
         ("move.l ([4,sp]),[8,sp]", None),
@@ -614,6 +611,131 @@ fn symbolic_memory_and_address_registers_have_one_absolute_long_field() {
             FragmentRequirement::UnresolvedSymbol,
             "{source}"
         );
+    }
+}
+
+#[test]
+fn absolute_fields_can_flank_fixed_indexed_extensions() {
+    for (source, words, offset, symbol, addend, widths) in [
+        (
+            "move.l (a0,d0.l),_dst",
+            &[0x23f0_u16, 0x0800, 0, 0][..],
+            4,
+            "_dst",
+            0,
+            4,
+        ),
+        (
+            "move.l ([4,sp]),_dst",
+            &[0x23f7, 0x0161, 4, 0, 0],
+            6,
+            "_dst",
+            0,
+            4,
+        ),
+        (
+            "move.l #_src,([4,sp])",
+            &[0x2fbc, 0, 0, 0x0161, 4],
+            2,
+            "_src",
+            0,
+            4,
+        ),
+        (
+            "move.l 4+_src,([4,sp],8)",
+            &[0x2fb9, 0, 0, 0x0162, 4, 8],
+            2,
+            "_src",
+            4,
+            6,
+        ),
+        (
+            "move.w ([4,sp],8),_dst.123-4",
+            &[0x33f7, 0x0162, 4, 8, 0, 0],
+            8,
+            "_dst.123",
+            -4,
+            4,
+        ),
+        (
+            "move.b .LC0,(a2,d0.w*2)",
+            &[0x15b9, 0, 0, 0x0200],
+            2,
+            ".LC0",
+            0,
+            6,
+        ),
+        (
+            "move.l ([-32769,a0],d1.l*4,32768),_dst",
+            &[0x23f0, 0x1d37, 0xffff, 0x7fff, 0, 0x8000, 0, 0],
+            12,
+            "_dst",
+            0,
+            4,
+        ),
+        (
+            "add.l #_src-8,8(a0,d0.l*4)",
+            &[0x06b0, 0, 0, 0x0c08],
+            2,
+            "_src",
+            -8,
+            4,
+        ),
+        (
+            "move.l _src,([4,a3,d2.l*4],8)",
+            &[0x27b9, 0, 0, 0x2d22, 4, 8],
+            2,
+            "_src",
+            0,
+            6,
+        ),
+    ] {
+        let expected = words
+            .iter()
+            .copied()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<_>>();
+        assert!(encode_68080_instruction(source).is_err(), "{source}");
+        for (mode, mask) in [
+            (FragmentMode::Absolute, 4),
+            (FragmentMode::Relaxable, widths),
+        ] {
+            let fragment = encode_fragment("68080", mode, source)
+                .unwrap_or_else(|e| panic!("{source}: {e:?}"));
+            assert_eq!(fragment.bytes, expected, "{source}");
+            assert_eq!(fragment.widths, mask, "{source}");
+            assert_eq!(
+                fragment.fixup,
+                Some(FragmentFixup::Absolute32Be {
+                    offset,
+                    symbol: symbol.into(),
+                    addend: addend as u32,
+                }),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn indexed_extensions_cannot_hide_a_second_reference_or_change_field_kind() {
+    for source in [
+        "move.l _src,([_base,sp],8)",
+        "move.l (_base,a0,d0.l),_dst",
+        "move.l ([4,sp],_offset),_dst",
+        "move.l _src(pc),([4,sp])",
+        "move.l _src,(pc,d0.l)",
+        "move.l _src+2147483648,([4,sp])",
+        "move.b #_src,(a0,d0.l)",
+        "move.w #_src,([4,sp])",
+        "addq.l #_src,(a0,d0.l)",
+        "add.l _src,(a0,d0.l)",
+        "movem.l _src,([4,sp])",
+    ] {
+        for encode in [encode_68080_fragment, encode_68080_relaxable_fragment] {
+            let err = encode(source).expect_err(source);
+            assert_ne!(err.requirement, FragmentRequirement::Internal, "{source}");
+        }
     }
 }
 

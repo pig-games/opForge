@@ -2,7 +2,7 @@
 //! Apollo spelling and width selection shared by every fragment route.
 //! The package and family encoders still validate and emit the instruction.
 
-use super::{signed_literal, Expr, Kind, Plan};
+use super::{signed_literal, Expr, Instruction, Kind};
 use crate::m68k::{table::ParsedMnemonic, OperationSize};
 
 /// Keep source columns identical while adapting one complete C-style literal
@@ -26,10 +26,25 @@ pub(super) fn normalize_hex(line: &mut String) {
     }
 }
 
+/// Long symbolic immediates use the same operation as literal sources
+/// without selecting value-dependent quick encodings.
+pub(super) fn immediate_binary(kind: Kind) -> Option<&'static str> {
+    Some(match kind {
+        Kind::Move => "MOVE",
+        Kind::Add | Kind::Addi => "ADDI",
+        Kind::Sub | Kind::Subi => "SUBI",
+        Kind::Cmp | Kind::Cmpi => "CMPI",
+        Kind::And | Kind::Andi => "ANDI",
+        Kind::Or | Kind::Ori => "ORI",
+        Kind::Eor | Kind::Eori => "EORI",
+        _ => return None,
+    })
+}
+
 /// Normalize by destination class before choosing an encoding route.
 /// Only a literal source can determine a shorter opcode. Return whether
 /// operand zero is a validated literal rather than a potential host symbol.
-pub(super) fn select(parsed: Option<&ParsedMnemonic>, plan: &mut Plan<'_>) -> bool {
+pub(super) fn select(parsed: Option<&ParsedMnemonic>, plan: &mut Instruction<'_>) -> bool {
     use OperationSize::{Byte, Long, Word};
     let operands = plan.operands.as_ref();
     let value = match operands.first() {
@@ -75,36 +90,26 @@ pub(super) fn select(parsed: Option<&ParsedMnemonic>, plan: &mut Plan<'_>) -> bo
         {
             "MOVEQ"
         }
-        Kind::Add => "ADDI",
-        Kind::Sub => "SUBI",
-        Kind::Cmp => "CMPI",
-        Kind::And => "ANDI",
-        Kind::Or => "ORI",
-        Kind::Eor => "EORI",
         Kind::Bit(bit) if op.size != Some(Word) => {
             plan.mnemonic = bit.as_str().into();
             return true;
         }
-        Kind::Move
-        | Kind::MoveA
+        Kind::MoveA
         | Kind::Addq
         | Kind::Subq
         | Kind::AddA
         | Kind::SubA
         | Kind::CmpA
-        | Kind::Addi
-        | Kind::Subi
-        | Kind::Cmpi
-        | Kind::Andi
-        | Kind::Ori
-        | Kind::Eori
         | Kind::Shift(_)
         | Kind::Muls
         | Kind::Mulu
         | Kind::Divs
         | Kind::Divu => &op.display_name,
         Kind::Chk if size == Word => &op.display_name,
-        _ => return false,
+        other => match immediate_binary(other) {
+            Some(base) => base,
+            None => return false,
+        },
     };
     plan.mnemonic = if base == "MOVEQ" {
         "MOVEQ".into()

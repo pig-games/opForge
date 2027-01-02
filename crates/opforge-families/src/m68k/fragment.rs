@@ -15,7 +15,6 @@ mod branch;
 mod memory;
 mod normalize;
 pub use branch::{Branch, BranchField};
-pub use memory::FixedMemory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejection {
@@ -118,15 +117,11 @@ pub enum Mode {
     Relaxable,
 }
 
-/// The typed memory route is fixed-only. It cannot consume a
-/// package fixup, defer a target, or retry a rejected package instruction.
-pub enum Instruction<'a> {
-    Package(Plan<'a>),
-    Family(FixedMemory<'a>),
-}
-
-/// Package inputs and the single obligation to return to the host.
-pub struct Plan<'a> {
+/// One validated instruction and at most one obligation to the host.
+/// Select the encoding route before emission. A rejected package instruction
+/// is never retried with the typed encoder.
+pub struct Instruction<'a> {
+    memory: Option<memory::Operands>,
     pub mnemonic: Cow<'a, str>,
     pub operands: Cow<'a, [Expr]>,
     reference: Reference<'a>,
@@ -134,7 +129,7 @@ pub struct Plan<'a> {
     host_symbol: Option<&'a str>,
 }
 
-impl<'a> Plan<'a> {
+impl<'a> Instruction<'a> {
     pub fn host_symbol(&self) -> Option<&'a str> {
         self.host_symbol
     }
@@ -143,14 +138,22 @@ impl<'a> Plan<'a> {
         matches!(self.reference, Reference::Branch(..))
     }
 
+    pub fn uses_typed_memory(&self) -> bool {
+        self.memory.is_some()
+    }
+
+    /// Only package operands need an external binding for the VM.
     pub fn external(&self) -> Option<&ExternalOperand<'a>> {
         match &self.reference {
-            Reference::Absolute(operand) => Some(operand),
+            Reference::Absolute(operand) if self.memory.is_none() => Some(operand),
             _ => None,
         }
     }
 
     pub fn typed_template(&self, ctx: &dyn AssemblerContext) -> Option<EncodeOutcome<Vec<u8>>> {
+        if let Some(memory) = &self.memory {
+            return Some(memory.encode(&self.mnemonic, ctx));
+        }
         match self.reference {
             Reference::Branch(_, branch) => {
                 branch.typed_template(&self.mnemonic, &self.operands, ctx)
@@ -193,7 +196,11 @@ impl<'a> Plan<'a> {
     pub fn template_fixup(&self, bytes: &mut [u8]) -> Option<Option<FragmentFixup>> {
         Some(match self.reference {
             Reference::Fixed => None,
-            Reference::Absolute(_) => return None,
+            Reference::Absolute(target) => Some(FragmentFixup::Absolute32Be {
+                offset: self.memory.as_ref()?.absolute_offset(bytes)?,
+                symbol: target.name.to_owned(),
+                addend: target.addend as u32,
+            }),
             Reference::Branch(target, branch) => {
                 let (field, offset) = branch.field(bytes)?;
                 let symbol = target.name.to_owned();
@@ -498,7 +505,8 @@ pub fn analyze<'a>(
     let parsed = parse_mnemonic(mnemonic);
     let kind = parsed.as_ref().map(|m| m.kind);
     let quick = matches!(kind, Some(Kind::Moveq | Kind::Addq | Kind::Subq));
-    let mut plan = Plan {
+    let mut plan = Instruction {
+        memory: None,
         mnemonic: Cow::Borrowed(mnemonic),
         operands: Cow::Borrowed(operands),
         reference: Reference::Fixed,
@@ -509,7 +517,7 @@ pub fn analyze<'a>(
     if let (Mode::Relaxable, Some(branch)) = (mode, branch) {
         let target = branch.target(input, mnemonic, operands)?;
         plan.reference = Reference::Branch(target, branch);
-        return Ok(Instruction::Package(plan));
+        return Ok(plan);
     }
     // Scalar quick and shift counts share the packed three-bit range.
     // Diagnose bad literals here, before the selector loses the distinction
@@ -528,7 +536,8 @@ pub fn analyze<'a>(
         None
     };
     let needs_literal = quick || literal;
-    if input.line.contains(['[', ']']) || operands.iter().any(memory::is_ordinary) {
+    let extended = input.line.contains(['[', ']']) || operands.iter().any(memory::is_ordinary);
+    if extended {
         if branch.is_some() {
             return Err((Rejection::Layout, None));
         }
@@ -537,11 +546,15 @@ pub fn analyze<'a>(
         {
             return Err((Rejection::Unsupported, None));
         }
-        return memory::analyze(input, plan.mnemonic, &plan.operands, needs_literal, mask)
-            .map(Instruction::Family);
     }
     let mut symbolic_index = None;
     for (index, expr) in operands.iter().enumerate() {
+        // The memory adapter checks every component of an indexed or
+        // bracketed EA, including identifiers such as d0.l. Only a separate
+        // operand may introduce a symbol.
+        if extended && matches!(expr, Expr::Indirect(..) | Expr::IndirectLong(..)) {
+            continue;
+        }
         if mode == Mode::Relaxable && index == 0 && operands.len() <= 2 {
             if let Some((target, source)) = pc_source(expr) {
                 let mut operand = relative_target(target)?;
@@ -600,12 +613,30 @@ pub fn analyze<'a>(
         return Err((Rejection::Layout, None));
     }
     // Auto-update sources feeding an address register and fixed masks
-    // need the typed memory encoder. Keep every host binding in the VM.
+    // also need the typed memory encoder.
     let updates_base = matches!(operands, [Expr::Unary { expr, .. }, dst]
         if matches!(expr.as_ref(), Expr::Indirect(..)) && register(dst, b'A'));
-    if symbolic_index.is_none() && (mask.is_some() || updates_base) {
-        return memory::analyze(input, plan.mnemonic, &plan.operands, false, mask)
-            .map(Instruction::Family);
+    if extended || (symbolic_index.is_none() && (mask.is_some() || updates_base)) {
+        if let Some(index) = symbolic_index {
+            // MOVE has two EAs. A long immediate can also precede a
+            // memory destination in an immediate binary operation.
+            if matches!(operands[index], Expr::Immediate(..)) {
+                let base = kind
+                    .and_then(normalize::immediate_binary)
+                    .ok_or((Rejection::Unsupported, Some(expr_span(&operands[index]))))?;
+                plan.mnemonic = format!("{base}.L").into();
+            } else if kind != Some(Kind::Move) {
+                return Err((Rejection::Unsupported, Some(expr_span(&operands[index]))));
+            }
+        }
+        plan.memory = Some(memory::analyze(
+            input,
+            &plan.operands,
+            needs_literal,
+            mask,
+            symbolic_index,
+        )?);
+        return Ok(plan);
     }
     for (index, operand) in operands.iter().enumerate() {
         if symbolic_index == Some(index) {
@@ -631,7 +662,7 @@ pub fn analyze<'a>(
             *other = extension;
         }
     }
-    Ok(Instruction::Package(plan))
+    Ok(plan)
 }
 
 #[cfg(test)]

@@ -157,6 +157,12 @@ static int check_symbolic_fragment(void) {
         && check_invalid_absolute("move.l (a0),#_External")
         && check_invalid_absolute("move.l 4(pc),_External")
         && check_absolute("movem.l d0-d3,_External+8", "\x48\xf9\0\x0f\0\0\0\0", 8, 4, 8)
+        && check_absolute("move.l 4+_External,([4,sp],8)",
+                          "\x2f\xb9\0\0\0\0\x01\x62\0\x04\0\x08", 12, 2, 4)
+        && check_absolute("move.w ([4,sp],8),_External-4",
+                          "\x33\xf7\x01\x62\0\x04\0\x08\0\0\0\0", 12, 8, 0xfffffffcU)
+        && check_absolute("move.l #_External,8(a0,d0.l*4)",
+                          "\x21\xbc\0\0\0\0\x0c\x08", 8, 2, 0)
         && check_absolute("move.l 4(a0),_External-4", "\x23\xe8\0\x04\0\0\0\0", 8, 4, 0xfffffffcU)
         && check_absolute("move.l #0,_External", "\x23\xfc\0\0\0\0\0\0\0\0", 10, 6, 0)
         && check_absolute("and.l #0xff,_External+4", "\x02\xb9\0\0\0\xff\0\0\0\0", 10, 6, 4)

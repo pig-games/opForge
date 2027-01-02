@@ -382,15 +382,21 @@ It checks each literal and register and constructs a `FullExtension`
 with memory indirection. The package must recognize the mnemonic. The 68080
 encoder gets the typed operands first, including long arithmetic pairs.
 Only an unclaimed instruction goes to the 68k family encoder. Both emit
-complete instructions, including extension words. This route cannot bind
-symbols or return fixups. A package failure never triggers a retry through
-it. Standalone assembly uses its usual grammar.
+complete instructions, including extension words. A package failure never
+triggers a retry through this route. Standalone assembly uses its usual grammar.
 
 The encoding path for a host fixup depends on the operand and branch form.
 
-- For an absolute address or immediate, bind the external symbol and
+- On the package path, bind the external address or immediate and
   require one matching VM field. Check the offset, width, byte order,
   external name and encoded addend before zeroing just that field.
+- With an indexed or memory-indirect address, validate every component
+  as fixed. For one separate absolute operand, pass the typed encoder
+  an explicit long zero and retain the symbol and addend for the host.
+  The operand order locates the field immediately after the opcode for
+  a source or after all source extensions for a MOVE destination. Check
+  its bounds and zero bytes before reporting the same ABS32 fixup.
+  Only a read address can offer GAS a shorter PC-relative form.
 - For a symbolic `d16(PC)` operand, keep the target and addend separate
   and ask the package for a literal zero displacement. This requires
   neither an origin nor a synthetic symbol. The family checks mode 7.2

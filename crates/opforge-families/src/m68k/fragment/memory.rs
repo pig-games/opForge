@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Lower fixed memory operands and their register companions to the
-//! existing 68k types. Never synthesize instructions or fixups.
+//! Lower memory operands to the existing 68k types. A single absolute
+//! companion uses an explicit long placeholder, independent of layout.
 
 use super::{
     fixed_operand, register, register_name, requires_layout, signed_literal, Input, Rejection,
@@ -14,7 +14,6 @@ use opcore::macro_processor::macro_arguments;
 use opcore::parser::{BinaryOp, Expr};
 use opcore::tokenizer::Span;
 use registry::family::{AssemblerContext, EncodeOutcome, FamilyHandler};
-use std::borrow::Cow;
 
 /// The generic wrapper parser treats a lone parenthesized item as an
 /// expression. Expose the bracket wrapper only for a complete ([..])
@@ -57,29 +56,42 @@ pub(super) fn normalize(line: &mut String) -> [bool; 2] {
     })
 }
 
-/// A checked family instruction. Only literal values and registers can
-/// reach the encoder. Neither the opcode nor its fields depend on layout.
-pub struct FixedMemory<'a> {
-    mnemonic: Cow<'a, str>,
-    operands: Vec<Operand>,
-}
+pub(super) struct Operands(Vec<Operand>);
 
-impl FixedMemory<'_> {
-    pub fn mnemonic(&self) -> &str {
-        &self.mnemonic
+impl Operands {
+    /// The source extension comes immediately after the opcode. The
+    /// destination follows the entire source EA, including both displacements.
+    /// Use the selected operand roles, never search the byte stream for zeros.
+    pub(super) fn absolute_offset(&self, bytes: &[u8]) -> Option<u32> {
+        use crate::m68k::operand::FamilyOperand::{
+            Absolute, AddressIndexed, FullExtension, Immediate,
+        };
+        let at = match self.0.as_slice() {
+            [Absolute { .. } | Immediate { .. }, AddressIndexed { .. } | FullExtension { .. }] => 2,
+            [AddressIndexed { .. } | FullExtension { .. }, Absolute { .. }] => {
+                bytes.len().checked_sub(4)?
+            }
+            _ => return None,
+        };
+        // One opcode, one long and at least one index extension word.
+        (bytes.len() >= 8 && bytes.get(at..at + 4)? == [0; 4]).then_some(at as u32)
     }
 
-    pub fn encode(&self, ctx: &dyn AssemblerContext) -> EncodeOutcome<Vec<u8>> {
+    pub(super) fn encode(
+        &self,
+        mnemonic: &str,
+        ctx: &dyn AssemblerContext,
+    ) -> EncodeOutcome<Vec<u8>> {
         // CPU-specific forms (including long arithmetic pairs) take
         // precedence. Only an unclaimed instruction goes to the family.
         if let Some(bytes) = crate::m68080::M68080CpuHandler::new()
-            .encode_m68k_instruction(&self.mnemonic, &self.operands, ctx)
+            .encode_m68k_instruction(mnemonic, &self.0, ctx)
             .into_outcome()?
         {
             return Ok(Some(bytes));
         }
         M68KFamilyHandler::new()
-            .encode_instruction(&self.mnemonic, &self.operands, ctx)
+            .encode_instruction(mnemonic, &self.0, ctx)
             .into_outcome()
     }
 }
@@ -252,20 +264,32 @@ fn parts(expr: &Expr, wrapped: bool) -> Option<(&Expr, &[Expr])> {
     }
 }
 
-pub(super) fn analyze<'a>(
+pub(super) fn analyze(
     input: &Input,
-    mnemonic: Cow<'a, str>,
     operands: &[Expr],
     literal: bool,
     mut mask: Option<(usize, Operand)>,
-) -> Result<FixedMemory<'a>, Failure> {
+    symbolic_index: Option<usize>,
+) -> Result<Operands, Failure> {
     let family = M68KFamilyHandler::new();
     let mut parsed = Vec::with_capacity(operands.len());
     for (index, expr) in operands.iter().enumerate() {
         if requires_layout(expr) {
             return Err((Rejection::Layout, Some(expr_span(expr))));
         }
-        let operand = if let Some((_, list)) = mask.take_if(|(i, _)| *i == index) {
+        let operand = if symbolic_index == Some(index) {
+            let span = expr_span(expr);
+            let zero = Expr::Number("0".into(), span);
+            if matches!(expr, Expr::Immediate(..)) {
+                Operand::Immediate { expr: zero, span }
+            } else {
+                Operand::Absolute {
+                    expr: zero,
+                    size: AbsoluteSize::Long,
+                    span,
+                }
+            }
+        } else if let Some((_, list)) = mask.take_if(|(i, _)| *i == index) {
             list
         } else if let Some((inner, rest)) = parts(expr, input.wrapped_brackets[index]) {
             memory_indirect(inner, rest, expr_span(expr))?
@@ -291,8 +315,5 @@ pub(super) fn analyze<'a>(
     }) {
         return Err((Rejection::Unsupported, None));
     }
-    Ok(FixedMemory {
-        mnemonic,
-        operands: parsed,
-    })
+    Ok(Operands(parsed))
 }

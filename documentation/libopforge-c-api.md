@@ -160,11 +160,11 @@ the signed 32-bit limits. The same index registers, widths and scales apply.
 - `([bd,An],Xn.L*scale,od)` indexes relative to the loaded pointer.
   For example, `([4,sp],d0.l*4)` indexes an array of longwords.
 
-Indexing and memory indirection are limited to fixed scalar instructions.
-Both operands of a `move` can use either form. The API rejects a symbol,
-the PC, an unsized index, two indexes on one address or a relocation in
-such an instruction.
-This spelling support is local to the instruction API.
+Both operands of a scalar `move` can use either form. Each indexed or
+memory-indirect address must be fixed. The API rejects symbols inside
+the address, PC bases, unsized indexes and two indexes on one address.
+The [symbolic modes](#symbolic-absolute-operands) allow one separate
+absolute operand. This spelling support is local to the instruction API.
 
 For single-result long multiplication, the current 68080 package leaves
 the low six extension bits clear. `muls.l d1,d2` returns `4C 01 28 00`
@@ -202,10 +202,12 @@ these contracts.
 
 Use `FragmentMode::Absolute` or `OPFORGE_FRAGMENT_ABSOLUTE` when the host can record a fixup.
 These accept the self-contained forms above and one symbolic operand
-when the package supplies a single absolute 32-bit field. Write `X` for
+when the encoder supplies a single absolute 32-bit field. Write `X` for
 a memory address or `#X` for a long immediate source. The other operands
-must be fixed. For `movem`, the register list supplies the mask. The package
-checks each combination.
+must be fixed. For `movem`, the register list supplies the mask.
+For `move`, a fixed indexed or memory-indirect address can precede or
+follow `X`. A long immediate `#X` can precede such a destination in
+`move`, `add`, `sub`, `cmp`, `and`, `or` and `eor` instructions.
 
 | Example | ABS32 byte offset | Instruction size |
 |---|---:|---:|
@@ -215,6 +217,9 @@ checks each combination.
 | `pea X`, `jsr X`, `jmp X` | 2 | 6 |
 | `move.l X,12(a1)`, `move.l #X,-16(a0)` | 2 | 8 |
 | `move.l 4(a0),X`, `movem.l d0-d3,X`, `cas.l d0,d1,X` | 4 | 8 |
+| `move.l X,([4,sp],8)`, `move.l #X,([4,sp],8)` | 2 | 12 |
+| `move.l 8(a0,d0.l*4),X` | 4 | 8 |
+| `move.w ([4,sp],8),X` | 8 | 12 |
 | `add.l #2,X` | 2 | 6 |
 | `btst #7,X`, `move.b #-1,X` | 4 | 8 |
 | `move.l #0,X`, `and.l #0xff,X` | 6 | 10 |

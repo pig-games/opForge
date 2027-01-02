@@ -775,7 +775,7 @@ instruction arithmetic and precision choices to you.
 | `fmul.s #2,FP1` | `fmul.s #2,FP1,FP1` | `FC3C 112B 4000 0000` |
 | `fmove.s FP1,(A0)+` | `fstore.s FP1,(A0)+` | `FC18 1022` |
 | `move.l (A0,D0*4),A0` | `move.l (A0,D0.w*4),A0` | `2070 0400` |
-| `divu.l #18200,D3` | unchanged | `4C7C 3000 0000 4718` |
+| `divu.l #18200,D3` | unchanged | `4C7C 3003 0000 4718` |
 
 For a compact scaled index the adapter supplies the default word width
 in `MOVE.L` and `MOVEA.L` with an address register destination.

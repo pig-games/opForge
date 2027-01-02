@@ -28,11 +28,17 @@ start:
         DATALDM (A1),D17,#0
         LEA unsigned_div,A1
         DATALDM (A1),D19,#0
+        MOVE.L #$13579bdf,D0
         DIVU.L D17,D19
+        CMPI.L #$13579bdf,D0
+        BNE failed
         DATASTM D19,#0,(A0)+
         LEA signed_div,A1
         DATALDM (A1),D19,#0
+        MOVE.L #$2468ace0,D0
         DIVS.L D17,D19
+        CMPI.L #$2468ace0,D0
+        BNE failed
         DATASTM D19,#0,(A0)+
         LEA guard_after,A1
         CMPA.L A1,A0

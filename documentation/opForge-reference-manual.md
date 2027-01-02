@@ -4348,10 +4348,9 @@ For classic addressing, `MOVE.W` and `MOVE.L` from explicit absolute
 package, `move.l (a0,d0.w*4),a0` uses a brief index extension. Use
 `.w` or `.l` on the data index and a scale of 1, 2, 4 or 8. The same
 form accepts `MOVEA.L`. For single-destination `DIVU.L #value,Dn` and
-`DIVS.L #value,Dn`, the 68020, 68030 and 68040 encode Dn in both
-register fields. The 68080 leaves the low six bits of the extension
-word clear. For example, `DIVU.L #18200,D3` on the 68080 emits
-`4C 7C 30 00 00 00 47 18`.
+`DIVS.L #value,Dn`, the 68020, 68030, 68040 and 68080 encode Dn in
+both register fields to suppress a separate remainder. For example,
+`DIVU.L #18200,D3` on the 68080 emits `4C 7C 30 03 00 00 47 18`.
 
 The 68080 FPU uses independent registers `FP0` through `FP31`.
 `FADD`, `FSUB`, `FMUL`, and `FDIV` take three operands. Omit the

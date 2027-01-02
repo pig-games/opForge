@@ -222,8 +222,8 @@ fn apollo() -> Vec<Case> {
             " move.l (10,a0,),(12,a1)",
             None,
         ),
-        // Mixed profile: the long divide before the CPU switch uses the current
-        // 68080 reserved-zero tail; the 68881 operations retain classic words.
+        // DIVS.L repeats D5 to suppress the remainder before switching
+        // to the classic 68020 and 68881 profile.
         case(
             "classic-fields",
             "68080",
@@ -237,7 +237,7 @@ fn apollo() -> Vec<Case> {
  fmove.w fp7,(a4)+
  fmul.w #2,fp1",
             Some(
-                "36 78 12 34 22 79 00 12 34 56 24 74 3e 00 2c 71 72 00 4c 7c 58 00
+                "36 78 12 34 22 79 00 12 34 56 24 74 3e 00 2c 71 72 00 4c 7c 58 05
                   ff ff ff f9 f2 1c 73 80 f2 3c 50 a3 00 02",
             ),
         ),

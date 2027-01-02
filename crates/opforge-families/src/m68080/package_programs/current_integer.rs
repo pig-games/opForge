@@ -279,8 +279,8 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             }
         }
     }
-    // Current long arithmetic uses the same AA/LL banking as scalar
-    // transfers, with the low six bits reserved for single-result forms.
+    // A single-result divide must select the quotient register as the
+    // remainder destination too. Zero selects D0. Multiply has no such field.
     for (mnemonic, first, second) in [
         ("MULU.L", 0x4c00, 0),
         ("MULS.L", 0x4c00, 0x0800),
@@ -288,6 +288,11 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
         ("DIVS.L", 0x4c40, 0x0800),
     ] {
         let reg = "reg1.classes0+12";
+        let (program, remainder) = if mnemonic.starts_with("DIV") {
+            (LONG_PAIR, format!(",{reg}"))
+        } else {
+            (TRANSFER, String::new())
+        };
         let reg_low = format!("{reg}{mask}7");
         let reg_bank = format!("{reg}{shift}3");
         let mut add = |shape: &str,
@@ -299,7 +304,7 @@ pub(super) fn selectors(owner: &ScopedOwner) -> Vec<ModeSelectorDescriptor> {
             let prefix = current_vector::encoding_prefix(ea_match, extension);
             selectors.push(ModeSelectorDescriptor {
                 owner: owner.clone(), mnemonic: mnemonic.into(), shape_key: shape.into(), mode_key: "semantic".into(),
-                operand_plan: format!("{prefix}{TRANSFER}{sep}{literal}{},{ea_low},{literal}{second},{reg_low},{reg_bank},{ea_bank}{extension}", first|mode),
+                operand_plan: format!("{prefix}{program}{sep}{literal}{},{ea_low},{literal}{second},{reg_low},{reg_bank},{ea_bank}{remainder}{extension}", first|mode),
                 priority: 0, unstable_widen: false, width_rank: 0,
             });
         };

@@ -4856,13 +4856,13 @@ fn m68080_current_long_arithmetic_single_words() {
     let cases: &[(&str, &[u8])] = &[
         ("    MULU.L D17,D19", &[0x4c, 1, 0x32, 0x80]),
         ("    MULS.L D31,D8", &[0x4c, 7, 0x0b, 0x40]),
-        ("    DIVU.L D17,D19", &[0x4c, 0x41, 0x32, 0x80]),
-        ("    DIVS.L #5,D31", &[0x4c, 0x7c, 0x78, 0xc0, 0, 0, 0, 5]),
+        ("    DIVU.L D17,D19", &[0x4c, 0x41, 0x32, 0x93]),
+        ("    DIVS.L #5,D31", &[0x4c, 0x7c, 0x78, 0xdf, 0, 0, 0, 5]),
         (
             "    MULU.L 6(A3,D2.L*4),D27",
             &[0x4c, 0x33, 0x30, 0xc0, 0x2c, 6],
         ),
-        ("    DIVS.L (A4),D2", &[0x4c, 0x54, 0x28, 0]),
+        ("    DIVS.L (A4),D2", &[0x4c, 0x54, 0x28, 2]),
     ];
     let mut source = vec![".cpu 68080"];
     source.extend(cases.iter().map(|(line, _)| *line));
@@ -5147,7 +5147,7 @@ fn m68080_current_upper_address_nea_words() {
             &[0x0e, 0xab, 0xd5, 0x5e, 0, 16],
         ),
         ("    MULS.L (A8),D20", &[0x4c, 0x10, 0x49, 0x80]),
-        ("    DIVS.L 4(A9),D22", &[0x4c, 0x69, 0x69, 0x80, 0, 4]),
+        ("    DIVS.L 4(A9),D22", &[0x4c, 0x69, 0x69, 0x96, 0, 4]),
     ];
     for lockstep in [false, true] {
         for (line, wanted) in cases {
@@ -9685,11 +9685,11 @@ fn m68k_serialized_scalar_register_path_uses_zero_family_cpu_or_dialect_callback
                 ),
                 (423, "    MULU.L D17,D19", vec![0x4c, 1, 0x32, 0x80]),
                 (424, "    MULS.L D31,D8", vec![0x4c, 7, 0x0b, 0x40]),
-                (425, "    DIVU.L D17,D19", vec![0x4c, 0x41, 0x32, 0x80]),
+                (425, "    DIVU.L D17,D19", vec![0x4c, 0x41, 0x32, 0x93]),
                 (
                     426,
                     "    DIVS.L #5,D31",
-                    vec![0x4c, 0x7c, 0x78, 0xc0, 0, 0, 0, 5],
+                    vec![0x4c, 0x7c, 0x78, 0xdf, 0, 0, 0, 5],
                 ),
                 (616, "    MULU.L D17,D31:D19", vec![0x4c, 1, 0x36, 0x9f]),
                 (427, "    MULS.L D17,D26:D19", vec![0x4c, 1, 0x3e, 0x9a]),

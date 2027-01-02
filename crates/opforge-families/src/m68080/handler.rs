@@ -1038,10 +1038,11 @@ impl M68080CpuHandler {
             (ea.bank, ea.bits, ea.extension)
         };
         let name = mnemonic.to_ascii_uppercase();
-        let first = if name.starts_with("DIV") {
-            0x4c40
+        // Repeat the full quotient register to suppress a separate remainder.
+        let (first, single_result) = if name.starts_with("DIV") {
+            (0x4c40, (bank << 3) | low)
         } else {
-            0x4c00
+            (0x4c00, 0)
         };
         let second = if matches!(name.as_str(), "MULS.L" | "DIVS.L" | "DIVSL.L") {
             0x0800
@@ -1056,7 +1057,7 @@ impl M68080CpuHandler {
                 | (low << 12)
                 | (ea_bank << 8)
                 | (bank << 6)
-                | high.map_or(0, |register| {
+                | high.map_or(single_result, |register| {
                     let wide = !matches!(name.as_str(), "DIVUL.L" | "DIVSL.L");
                     (u16::from(wide) << 10) | register
                 }),

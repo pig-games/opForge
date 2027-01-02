@@ -168,10 +168,10 @@ This spelling support is local to the instruction API.
 
 For single-result long multiplication, the current 68080 package leaves
 the low six extension bits clear. `muls.l d1,d2` returns `4C 01 28 00`
-and `mulu.l d1,d2` returns `4C 01 20 00`. For single-result
-`divu.l #5,d2`, the current package emits `4C 7C 20 00 00 00 00 05`.
-Stock Apollo GAS repeats the destination in the low bits of the
-extension word (`20 02`).
+and `mulu.l d1,d2` returns `4C 01 20 00`. Single-result `divu.l` and
+`divs.l` repeat the quotient register in the remainder field. For example,
+`divu.l #5,d2` emits `4C 7C 20 02 00 00 00 05`. A zero remainder field
+would overwrite D0. Use `divul.l d1,d0:d2` to request that remainder.
 
 The current 68080 package uses the V register file for 128-bit AMMX.
 `vadd.b v0,v1,v2` returns `FE 00 12 10`. A vector register must be a

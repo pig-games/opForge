@@ -80,7 +80,7 @@ result, launch, or timeout as a hardware pass.
 | `fp_storem_wrap` | FP31/FP0 wrap, +16; 32-register load starting FP7 and predecrement save from FP0, rotated data and 256-byte pointer updates; canaries |
 | `vector_storem_wrap` | V31 and V0, independent values in both halves, +32 and canaries |
 | `data_stm_wrap` | D31 and D0 wrap, A2/A3 store and A10/A11 load, independent 32-bit values, +8 and canaries |
-| `long_arithmetic_single` | Banked single-register MULU/MULS and DIVU/DIVS, independent positive/negative 32-bit results and low-bank canaries |
+| `long_arithmetic_single` | Banked single-register MULU/MULS and DIVU/DIVS, independent positive/negative 32-bit results, low-bank canaries and a live D0 across each divide |
 | `long_arithmetic_pairs` | Banked signed and unsigned 64-bit multiplication, signed/unsigned 64/32 and 32/32 division; separate remainder and quotient, nonzero remainder-register input discriminates widths |
 | `move2_banked` | D17 and D27 load/store, low D1/D3 canaries, +8 updates, scaled source with omitted zero displacement and displacement store without pointer updates |
 | `texture_banked` | A2/A10 bases, D19 pixel, D2 width of 7, D18 decoy of 16, guarded texture buffers and expected offset 17 |

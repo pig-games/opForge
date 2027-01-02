@@ -76,6 +76,10 @@ size and operand combination.
 |---|---|
 | No operands | `nop`, `rts` |
 | D0–D7, A0–A7 and SP | `swap d5`, `exg d2,a3`, `eor.l d2,d0` |
+| Address destination aliases | `move.l d0,a0`, `add.w d2,a1`, `lea.l (a0),a1` |
+| Register lists | `movem.l d2-d4/a2-a3,-(sp)`, `movem.l (sp)+,d2-d4/a2-a3` |
+| Register pairs | `mulu.l d0,d1:d2`, `divu.l 6(a3,d2.l*4),d6:d3`, `cas2.l d1:d2,d3:d4,(a0):(a1)` |
+| Extended data registers in fixed forms | `add.l d8,d9`, `mulu.l d17,d31:d19` |
 | V0–V31 in fixed 128-bit AMMX instructions | `vadd.b v0,v1,v2`, `vsub.b v0,v1,v2` |
 | Address indirect | `not.l (a0)`, `cmp.l (a0),d7` |
 | Postincrement and predecrement | `move.l (a1)+,-(sp)`, `vmove16 v2,(a1)+` |
@@ -86,14 +90,33 @@ size and operand combination.
 | Index applied after reading the pointer | `move.l ([4,sp],d0.l*4),d0` |
 | Integer immediate source | `move.l #12345,d0`, `add.l #2,d0`, `and.l #0xff,d0`, `lsl.l #2,d0`, `btst #7,d0` |
 
+For A0–A7 and SP destinations, `move`, `add`, `sub` and `cmp` select
+`movea`, `adda`, `suba` and `cmpa` respectively, subject to quick literal
+selection below. Use word or long size. For example, `move.l d0,a0` and
+`movea.l d0,a0` both produce `20 40`. The same rules apply to fixed,
+indexed and relocatable operands. `lea.l` is an alias for `lea`.
+
+A MOVEM list accepts D0–D7 and A0–A7 (including SP). Separate items with
+`/` and use ascending ranges within one register class. Repeated registers
+are invalid. For `d2-d4/a2-a3` the predecrement save mask is `38 30` and
+the postincrement restore mask is `0C 1C`. The encoder handles the reversal.
+For long multiplication, `d1:d2` names the high and low results. Use distinct
+registers. D8–D31 (E0–E23) are available in supported fixed operations and
+pairs. A8–A15 (B0–B7) are available for operations such as
+`movex.l a8,d25` and `divsl.l (a8),d5:d6`. Use the package spelling
+`.pair` for MOVE2, for example `move2.w (a8)+,.pair(d10,d25)`.
+Extended registers cannot extend a MOVEM mask, index or symbolic
+instruction. The current 68080 encoder rejects memory-indirect sources
+for long multiply and divide.
+
 Use one decimal or hexadecimal literal with an optional sign after `#`.
 The fragment API accepts `0x`, `0X` and `$` hex prefixes. For unquoted GCC
 inline assembly use `0x` or `0X` and avoid leading zeros on decimal
 numbers. GAS can interpret `$10` as a symbol and `010` as octal.
 
 Supported literal sources include moves, addition, subtraction, comparison,
-AND, OR, EOR, shifts, rotates, bit operations, word and long multiplication,
-word division and CHK.W. An omitted ordinary size defaults to word.
+AND, OR, EOR, shifts, rotates, bit operations, word and long multiplication
+and division, and CHK.W. An omitted ordinary size defaults to word.
 Immediate shift and rotate counts are 1–8. Static bit numbers use 0–255.
 The encoder validates the size and destination.
 
@@ -141,7 +164,10 @@ This spelling support is local to the instruction API.
 
 For single-result long multiplication, the current 68080 package leaves
 the low six extension bits clear. `muls.l d1,d2` returns `4C 01 28 00`
-and `mulu.l d1,d2` returns `4C 01 20 00`.
+and `mulu.l d1,d2` returns `4C 01 20 00`. For single-result
+`divu.l #5,d2`, the current package emits `4C 7C 20 00 00 00 00 05`.
+Stock Apollo GAS repeats the destination in the low bits of the
+extension word (`20 02`).
 
 The current 68080 package uses the V register file for 128-bit AMMX.
 `vadd.b v0,v1,v2` returns `FE 00 12 10`. A vector register must be a
@@ -171,8 +197,8 @@ Use `libopforge::asm::encode_68080_fragment` or
 These accept the self-contained forms above and one symbolic operand
 when the package supplies a single absolute 32-bit field. Write `X` for
 a memory address or `#X` for a long immediate source. The other operands
-must be fixed. For `movem`, a single register or one register range can
-supply the mask. The package checks each combination.
+must be fixed. For `movem`, the register list supplies the mask. The package
+checks each combination.
 
 | Example | ABS32 byte offset | Instruction size |
 |---|---:|---:|
@@ -190,9 +216,7 @@ Use the returned offset even when the immediate contains zeros. A
 symbolic immediate such as `move.l #X,d0` never selects `moveq`. Only the
 host knows the final value of `X`.
 
-`move.l` with an address register destination and `lea.l` are aliases
-for the corresponding forms above. The field stays four bytes wide even
-when transferring a byte or word, or referencing a nearby local symbol.
+The field stays four bytes wide even when transferring a byte or word, or referencing a nearby local symbol.
 The host owns symbol resolution and relocation. To compare with ordinary
 Apollo GAS, force absolute-long memory reads with a `.l` operand suffix
 in the GAS reference to prevent PC-relative shortening.

@@ -28,6 +28,59 @@ fn fixed_effective_addresses_are_complete_in_all_fragment_modes() {
     for (source, expected) in [
         ("rts", &[0x4e, 0x75][..]),
         ("swap d5", &[0x48, 0x45]),
+        ("move.l d0,a0", &[0x20, 0x40]),
+        ("movea.l d0,a0", &[0x20, 0x40]),
+        ("move.w d0,sp", &[0x3e, 0x40]),
+        ("movea d0,a0", &[0x30, 0x40]),
+        ("move.l (a1),a0", &[0x20, 0x51]),
+        ("move.l (a0,d0.l*4),a2", &[0x24, 0x70, 0x0c, 0]),
+        ("lea.l -12(sp),a3", &[0x47, 0xef, 0xff, 0xf4]),
+        ("add.l d0,a0", &[0xd1, 0xc0]),
+        ("add.l 4(a1,d3.l),a0", &[0xd1, 0xf1, 0x38, 4]),
+        ("sub.l d1,a0", &[0x91, 0xc1]),
+        ("cmp.w (a1),sp", &[0xbe, 0xd1]),
+        ("movem.l d2-d4/a2-a3,-(sp)", &[0x48, 0xe7, 0x38, 0x30]),
+        ("movem.l (sp)+,d2-d4/a2-a3", &[0x4c, 0xdf, 0x0c, 0x1c]),
+        ("movem d2-d4/a2-a3,-(sp)", &[0x48, 0xa7, 0x38, 0x30]),
+        ("movem.w (a1)+,d1/d3/a6", &[0x4c, 0x99, 0x40, 0x0a]),
+        ("movem.l d0-d3,(a0)", &[0x48, 0xd0, 0, 15]),
+        (
+            "movem.l d2-d4/a2-a3,(a0,d1.l*4)",
+            &[0x48, 0xf0, 0x0c, 0x1c, 0x1c, 0],
+        ),
+        (
+            "movem.l d2-d4/a2-a3,([4,sp],8)",
+            &[0x48, 0xf7, 0x0c, 0x1c, 1, 0x62, 0, 4, 0, 8],
+        ),
+        ("mulu.l d0,d1:d2", &[0x4c, 0, 0x24, 1]),
+        ("muls.l (a0),d3:d2", &[0x4c, 0x10, 0x2c, 3]),
+        ("divs.l #5,d4:d3", &[0x4c, 0x7c, 0x3c, 4, 0, 0, 0, 5]),
+        ("divul.l #4,d0:d1", &[0x4c, 0x7c, 0x10, 0, 0, 0, 0, 4]),
+        ("divu.l 6(a3,d2.l*4),d6:d3", &[0x4c, 0x73, 0x34, 6, 0x2c, 6]),
+        (
+            "cas2.l d1:d2,d3:d4,(a0):(a1)",
+            &[0x0e, 0xfc, 0x80, 0xc1, 0x91, 2],
+        ),
+        // Current 68080 package words also checked by the standalone tests.
+        ("cmp.l a15,d24", &[0x71, 0x0f, 0xc1, 0x87]),
+        ("cmp.l b7,e16", &[0x71, 0x0f, 0xc1, 0x87]),
+        ("lea.l 16(a4,d2.l*4),a15", &[0x4f, 0x74, 0x2c, 0x10]),
+        ("movex.l a8,d25", &[0x0e, 0x88, 0x11, 0xd0]),
+        ("movz.w d27,4(a12)", &[0x0e, 0x6c, 0x39, 0xd6, 0, 4]),
+        ("move2.w (a8)+,.pair(d10,d25)", &[0x0e, 0x58, 0x25, 0x71]),
+        ("move2.l .pair(d18,a12),(a9)+", &[0x0e, 0x99, 0x2d, 0x9c]),
+        ("divsl.l (a8),d5:d6", &[0x4c, 0x50, 0x69, 5]),
+        ("maac.l 6(a8),d17,acc0", &[0x4c, 0x28, 0x11, 0xa0, 0, 6]),
+        (
+            "maac.l #0x12345678,d2,acc0",
+            &[0x4c, 0x3c, 0x20, 0x20, 0x12, 0x34, 0x56, 0x78],
+        ),
+        ("movec d1,acc1", &[0x4e, 0x7b, 0x18, 0x1d]),
+        ("add.l d8,d9", &[0x71, 5, 0xd2, 0x80]),
+        ("add.l e0,d9", &[0x71, 5, 0xd2, 0x80]),
+        ("move.l #1,d8", &[0x71, 5, 0x70, 1]),
+        ("mulu.l d17,d31:d19", &[0x4c, 1, 0x36, 0x9f]),
+        ("add.l #1,d8,d9", &[0x73, 1, 6, 0x80, 0, 0, 0, 1]),
         ("extb.l d2", &[0x49, 0xc2]),
         ("exg d2,a3", &[0xc5, 0x8b]),
         ("eor.l d2,d0", &[0xb5, 0x80]),
@@ -311,6 +364,82 @@ fn fixed_address_admission_cannot_hide_a_reference_or_bypass_package_checks() {
 }
 
 #[test]
+fn address_destination_aliases_preserve_bytes_and_host_obligations() {
+    for (short, full) in [
+        ("move", "movea"),
+        ("add", "adda"),
+        ("sub", "suba"),
+        ("cmp", "cmpa"),
+    ] {
+        for size in ["w", "l"] {
+            for source in [
+                "d2",
+                "(a1)",
+                "(a1)+",
+                "-(sp)",
+                "4(a1,d3.l*2)",
+                "#12345",
+                "_Table+4",
+                "_Table-4(pc)",
+            ] {
+                let encode = |op| {
+                    let line = format!("{op}.{size} {source},a0");
+                    encode_68080_relaxable_fragment(&line)
+                        .unwrap_or_else(|e| panic!("{line}: {e:?}"))
+                };
+                assert_eq!(encode(short), encode(full), "{short}.{size} {source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn compound_registers_cannot_hide_symbols_labels_or_expressions() {
+    for source in [
+        "move.b d0,a0",
+        "move.l d0,a8",
+        "add.l d15,(a8)",
+        "move.l 4(a8),_X",
+        "move2.l (a8),.pair(v1,a9)",
+        "movem.l d0/d1,(a8)",
+        "maac.l 6(a8),d17,_acc",
+        "add.b d1,a1",
+        "move.l d0:d1,d2",
+        "movem.l d0/d0,-(sp)",
+        "movem.l d00/d1,-(sp)",
+        "movem.l d0-d07,-(sp)",
+        "movem.l d1-d3/d2,(a0)",
+        "movem.l d2-d0,(a0)",
+        "movem.l d0-a1,(a0)",
+        "movem.l d0/d8,(a0)",
+        "movem.l d0/pc,(a0)",
+        "movem.l d0/d1,(sp)+",
+        "movem.l d0//d1,(a0)",
+        "movem.l d0/_bad,_Table",
+        "movem.l d0/d1,d2/d3",
+        "movem.l _Table(pc),d0/d8",
+        "move.l _Table,d8",
+        "mulu.l d0,d1:d1",
+        "divu.l ([4,sp],8),d1:d2",
+        "divu.l d0,d1:_sym",
+        "divu.l d0,d1:d2:d3",
+        "mulu.l d0,d1/d2",
+        "mulu.l d0,d1:a2",
+        "mulu.l d0,d1:d2+1",
+        "cas2.l d1:d2,d3:d4,(a0):(_bad)",
+        "mulu.l (a0,d1.l),d1:_sym",
+        "here: nop",
+        "nop: rts",
+        "move.l d0,d1 // comment",
+        "nop /*comment*/",
+    ] {
+        assert!(encode_68080_instruction(source).is_err(), "{source}");
+        assert!(encode_68080_fragment(source).is_err(), "{source}");
+        assert!(encode_68080_relaxable_fragment(source).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn memory_indirect_diagnostics_use_the_original_source_columns() {
     let text = "  move.l ([8,sp]),([4,sp],_unresolved)";
     let error = encode_68080_relaxable_fragment(text).unwrap_err();
@@ -481,6 +610,7 @@ fn absolute_fields_preserve_extension_words_before_and_after_the_field() {
         ("btst #7,MiXeD+8", [0x0839, 7, 0, 0], 4, 8),
         ("move.b #-1,MiXeD-4", [0x13fc, 0xff, 0, 0], 4, -4),
         ("movem.l d0-d3,MiXeD+8", [0x48f9, 0x000f, 0, 0], 4, 8),
+        ("movem.l d2-d4/a2-a3,MiXeD+4", [0x48f9, 0x0c1c, 0, 0], 4, 4),
         ("movem.w MiXeD-4,a1-a3", [0x4cb9, 0x0e00, 0, 0], 4, -4),
         ("cas.l d0,d1,MiXeD", [0x0ef9, 0x0040, 0, 0], 4, 0),
         ("cmp2.l MiXeD,d1", [0x04f9, 0x1000, 0, 0], 4, 0),
@@ -826,6 +956,7 @@ fn pc_relative_templates_require_an_opt_in_host_and_preserve_signed_addends() {
 fn pc_templates_preserve_fixed_words_before_or_after_the_field() {
     for (source, words, offset, addend) in [
         ("movem.w MiXeD(pc),a1-a2", [0x4cba_u16, 0x0600, 0], 4, 0),
+        ("movem.l MiXeD(pc),d0/d2/a0-a1", [0x4cfa, 0x0305, 0], 4, 0),
         ("movem.l MiXeD(pc),d1", [0x4cfa, 0x0002, 0], 4, 0),
         ("movem.l MiXeD-8(pc),d0-d3", [0x4cfa, 0x000f, 0], 4, -8),
         ("move.w MiXeD(pc),0(a3)", [0x377a, 0, 0], 2, 0),

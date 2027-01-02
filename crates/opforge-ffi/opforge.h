@@ -320,6 +320,12 @@ void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
  * on the returned report, then release it with opforge_asm_report_free.
  * The three encoders return COMPLETE with no fixup for fixed forms using
  * D0-D7, A0-A7, (An), (An)+, -(An) or signed literal d16(An), including SP.
+ * MOVE, ADD, SUB and CMP to An select the address form for .W or .L
+ * unless ADD or SUB selects a quick literal. LEA.L is accepted as LEA.
+ * MOVEM takes a slash-separated list of D0-D7 and A0-A7, including SP
+ * and ascending same-class ranges, e.g. MOVEM.L D2-D4/A2-A3,-(SP).
+ * Use a colon for register pairs, e.g. MULU.L D0,D1:D2. Fixed forms
+ * accept package-defined extended registers where the encoder allows.
  * Fixed scalar forms also accept (An,Xn.L*4), d(An,Xn.L*4) and
  * (d,An,Xn.L*4). Signed byte offsets use a brief extension. Larger
  * signed 32-bit literals use a word or long displacement. Use .W or .L
@@ -357,8 +363,8 @@ typedef struct opforge_fragment_view {
 /* Opt in to one symbolic ABS32 operand X, where X is name, name+N,
  * name-N, N+name or -N+name with a single literal and signed 32-bit
  * byte offset. Use X as a memory address or #X as a long immediate
- * source. Other operands must be fixed, including a register or register
- * range for MOVEM. The package must emit exactly one absolute 32-bit
+ * source. Other operands must be fixed, including a register list
+ * for MOVEM. The package must emit exactly one absolute 32-bit
  * field, even for a nearby local symbol. Examples include ADD.L X,Dn,
  * MOVEM.L D0-D3,X and MOVE.L X,4(A0). MOVE.L to An and LEA.L are
  * aliases for MOVEA.L and LEA. Same input and ownership rules

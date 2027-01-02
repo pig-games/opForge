@@ -978,6 +978,13 @@ impl M68KFamilyHandler {
         })
     }
 
+    pub(in crate::m68k) fn parse_integer_register_list(
+        &self,
+        expr: &Expr,
+    ) -> Result<FamilyOperand, FamilyParseError> {
+        self.parse_register_list(expr, RegisterListFamily::Integer, "MOVEM")
+    }
+
     pub(super) fn parse_movem_operands(
         &self,
         exprs: &[Expr],
@@ -995,7 +1002,7 @@ impl M68KFamilyHandler {
 
         if left_candidate {
             match (
-                self.parse_register_list(left, RegisterListFamily::Integer, "MOVEM"),
+                self.parse_integer_register_list(left),
                 self.parse_single_operand(right),
             ) {
                 (Ok(list), Ok(other)) => return Ok(vec![list, other]),
@@ -1007,7 +1014,7 @@ impl M68KFamilyHandler {
         if right_candidate {
             match (
                 self.parse_single_operand(left),
-                self.parse_register_list(right, RegisterListFamily::Integer, "MOVEM"),
+                self.parse_integer_register_list(right),
             ) {
                 (Ok(other), Ok(list)) => return Ok(vec![other, list]),
                 (Err(err), _) => {

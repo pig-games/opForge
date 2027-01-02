@@ -341,30 +341,37 @@ three entry points share this analysis. The
 [fragment facade](../crates/opforge-asm/src/fragment.rs) requires the
 selected package and rejects unrepresented relocations or unexpected VM fixups.
 
-The [literal source adapter](../crates/opforge-families/src/m68k/fragment/immediate.rs)
-selects a mnemonic only when the first operand is a numeric immediate.
-It preserves columns when adapting C-style hexadecimal and keeps the
-unused byte of a byte immediate extension zero. The same selection runs
-before the package and indexed paths. The selected encoder checks the
-size, range and operand combination. The standalone parser and encoders
-retain their usual policies. A symbolic source bypasses literal selection.
-For a literal followed by an external destination the package still
-supplies the ABS32 offset and the host resolves the symbol.
+The [68k fragment normalizer](../crates/opforge-families/src/m68k/fragment/normalize.rs)
+selects address-register aliases and literal widths once, before routing
+the instruction. It preserves columns when adapting C-style hexadecimal
+and keeps the unused byte of a byte immediate extension zero. Only a
+numeric literal can select a shorter form. Symbolic sources still use
+the destination alias. For a literal followed by an external destination
+the package supplies the ABS32 offset and the host resolves the symbol.
 
-The [indexed operand adapter](../crates/opforge-families/src/m68k/fragment/indexed.rs)
-handles GCC's fixed indexed and pointer operands before package instruction
-selection. A base plus index with a signed byte displacement uses
-`AddressIndexed`. Larger offsets use `FullExtension` without indirection.
+The CPU parser supplies register pairs. The family list parser validates
+MOVEM ranges, register classes and duplicates. Fixed MOVEM uses its typed
+list. Symbolic MOVEM retains the original expression so the package can
+project the mask and report a field after it. Extended scalar registers
+must be classified as registers by the package and are confined to fixed
+instructions. These rules leave the standalone grammar unchanged.
+
+The [memory operand adapter](../crates/opforge-families/src/m68k/fragment/memory.rs)
+handles fixed register lists, auto-update sources with address-register
+destinations, indexed addresses and memory indirection. A base plus index
+with a signed byte displacement uses `AddressIndexed`. Larger offsets use
+`FullExtension` without indirection.
 Both share the family encoder for register, width and scale bits.
 The standalone parser keeps its previous unscaled brief form.
 For a complete `([8,sp])` operand it blanks just the enclosing parentheses
 so the runtime parser retains the bracket expression and source columns.
 It checks each literal and register and constructs a `FullExtension`
-with memory indirection. The package must recognize the mnemonic. The
-existing 68k family encoder checks the combination and emits the complete
-instruction, including both extension sequences for a memory-to-memory
-`move`. This route cannot bind symbols or return fixups. A package failure
-never triggers a retry through it. Standalone assembly uses its usual grammar.
+with memory indirection. The package must recognize the mnemonic. The 68080
+encoder gets the typed operands first, including long arithmetic pairs.
+Only an unclaimed instruction goes to the 68k family encoder. Both emit
+complete instructions, including extension words. This route cannot bind
+symbols or return fixups. A package failure never triggers a retry through
+it. Standalone assembly uses its usual grammar.
 
 Instructions with a host obligation always use the package encoder.
 

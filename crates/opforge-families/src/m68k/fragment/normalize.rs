@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Apollo spelling and fixed-width choices for scalar literal sources.
+//! Apollo spelling and width selection shared by every fragment route.
 //! The package and family encoders still validate and emit the instruction.
 
-use super::{register, signed_literal, Expr, Kind, Plan};
+use super::{signed_literal, Expr, Kind, Plan};
 use crate::m68k::{table::ParsedMnemonic, OperationSize};
 
 /// Keep source columns identical while adapting one complete C-style literal
@@ -26,35 +26,55 @@ pub(super) fn normalize_hex(line: &mut String) {
     }
 }
 
-/// Only a literal can determine a shorter opcode before GAS binds symbols.
-/// Explicit immediate and address mnemonics retain their requested width.
-pub(super) fn select(op: ParsedMnemonic, plan: &mut Plan<'_>) -> bool {
+/// Normalize by destination class before choosing an encoding route.
+/// Only a literal source can determine a shorter opcode. Return whether
+/// operand zero is a validated literal rather than a potential host symbol.
+pub(super) fn select(parsed: Option<&ParsedMnemonic>, plan: &mut Plan<'_>) -> bool {
     use OperationSize::{Byte, Long, Word};
-    let [Expr::Immediate(expr, _), dst] = plan.operands.as_ref() else {
-        return false;
+    let operands = plan.operands.as_ref();
+    let value = match operands.first() {
+        Some(Expr::Immediate(expr, _)) => signed_literal(expr),
+        _ => None,
     };
-    let Some(value) = signed_literal(expr) else {
-        return false;
+    let [_, dst] = operands else {
+        // Multi-register operations retain their original mnemonic.
+        return value.is_some()
+            && operands.len() >= 3
+            && operands[1..].iter().all(super::fixed_register);
+    };
+    let Some(op) = parsed else {
+        // CPU-specific long arithmetic also accepts a literal and a pair.
+        return value.is_some() && super::register_pair(dst);
     };
     if op.has_unknown_size_suffix {
         return false;
     }
     let size = op.size.unwrap_or(Word);
-    let address = register(dst, b'A');
-    let quick = (1..=8).contains(&value);
+    let address = super::address_register(dst);
+    let quick = matches!(value, Some(1..=8));
     // GCC can print a negative long as its unsigned 32-bit bit pattern.
-    let signed = u32::try_from(value).map_or(value, |n| i64::from(n as i32));
+    let signed = value.map(|n| u32::try_from(n).map_or(n, |n| i64::from(n as i32)));
     let base = match op.kind {
-        Kind::Moveq if op.size.is_none() || op.size == Some(Long) => "MOVEQ",
-        Kind::Move if size == Long && register(dst, b'D') && i8::try_from(signed).is_ok() => {
-            "MOVEQ"
+        Kind::Lea if address && op.size == Some(Long) => {
+            plan.mnemonic = "LEA".into();
+            return false;
         }
-        Kind::Move if address => "MOVEA",
         Kind::Add if quick => "ADDQ",
         Kind::Sub if quick => "SUBQ",
+        Kind::Move if address => "MOVEA",
         Kind::Add if address => "ADDA",
         Kind::Sub if address => "SUBA",
         Kind::Cmp if address => "CMPA",
+        Kind::Movem | Kind::MoveA | Kind::AddA | Kind::SubA | Kind::CmpA if op.size.is_none() => {
+            &op.display_name
+        }
+        _ if value.is_none() => return false,
+        Kind::Moveq if op.size.is_none() || op.size == Some(Long) => "MOVEQ",
+        Kind::Move
+            if size == Long && super::data_register(dst) && matches!(signed, Some(-128..=127)) =>
+        {
+            "MOVEQ"
+        }
         Kind::Add => "ADDI",
         Kind::Sub => "SUBI",
         Kind::Cmp => "CMPI",
@@ -80,8 +100,10 @@ pub(super) fn select(op: ParsedMnemonic, plan: &mut Plan<'_>) -> bool {
         | Kind::Eori
         | Kind::Shift(_)
         | Kind::Muls
-        | Kind::Mulu => &op.display_name,
-        Kind::Divs | Kind::Divu | Kind::Chk if size == Word => &op.display_name,
+        | Kind::Mulu
+        | Kind::Divs
+        | Kind::Divu => &op.display_name,
+        Kind::Chk if size == Word => &op.display_name,
         _ => return false,
     };
     plan.mnemonic = if base == "MOVEQ" {
@@ -91,10 +113,10 @@ pub(super) fn select(op: ParsedMnemonic, plan: &mut Plan<'_>) -> bool {
     };
     // GAS zero-fills the unused high byte of a byte immediate extension.
     // Keep out-of-range values intact for the encoder's range checks.
-    if size == Byte && (-128..0).contains(&signed) {
+    if let (Byte, Some(signed @ -128..=-1)) = (size, signed) {
         if let Expr::Immediate(value, _) = &mut plan.operands.to_mut()[0] {
             **value = Expr::Number((signed as u8).to_string(), super::expr_span(value));
         }
     }
-    true
+    value.is_some()
 }

@@ -90,7 +90,7 @@ fn encode_fragment(source: &str, mode: Mode) -> Result<InstructionFragment, Frag
         || source.trim_start().starts_with('.')
         || !source.bytes().all(|b| {
             b.is_ascii_alphanumeric()
-                || b" \t.,()[]#+-$_".contains(&b)
+                || b" \t.,()[]#+-$_:/".contains(&b)
                 || (b == b'*' && source.contains('('))
         })
     {

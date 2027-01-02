@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! GCC's fixed indexed operands. Lower to the brief and full extensions
-//! used by the 68k family, without synthesizing instructions or fixups.
+//! Lower fixed memory operands and their register companions to the
+//! existing 68k types. Never synthesize instructions or fixups.
 
 use super::{
     fixed_operand, register, register_name, requires_layout, signed_literal, Input, Rejection,
@@ -70,6 +70,14 @@ impl FixedMemory<'_> {
     }
 
     pub fn encode(&self, ctx: &dyn AssemblerContext) -> EncodeOutcome<Vec<u8>> {
+        // CPU-specific forms (including long arithmetic pairs) take
+        // precedence. Only an unclaimed instruction goes to the family.
+        if let Some(bytes) = crate::m68080::M68080CpuHandler::new()
+            .encode_m68k_instruction(&self.mnemonic, &self.operands, ctx)
+            .into_outcome()?
+        {
+            return Ok(Some(bytes));
+        }
         M68KFamilyHandler::new()
             .encode_instruction(&self.mnemonic, &self.operands, ctx)
             .into_outcome()
@@ -249,6 +257,7 @@ pub(super) fn analyze<'a>(
     mnemonic: Cow<'a, str>,
     operands: &[Expr],
     literal: bool,
+    mut mask: Option<(usize, Operand)>,
 ) -> Result<FixedMemory<'a>, Failure> {
     let family = M68KFamilyHandler::new();
     let mut parsed = Vec::with_capacity(operands.len());
@@ -256,12 +265,14 @@ pub(super) fn analyze<'a>(
         if requires_layout(expr) {
             return Err((Rejection::Layout, Some(expr_span(expr))));
         }
-        let operand = if let Some((inner, rest)) = parts(expr, input.wrapped_brackets[index]) {
+        let operand = if let Some((_, list)) = mask.take_if(|(i, _)| *i == index) {
+            list
+        } else if let Some((inner, rest)) = parts(expr, input.wrapped_brackets[index]) {
             memory_indirect(inner, rest, expr_span(expr))?
         } else if let Some((bd, base, index)) = ordinary(expr) {
             address_indexed(bd, base, index, expr_span(expr))?
         } else {
-            fixed_operand(expr, literal && index == 0).ok_or_else(|| invalid(expr))?;
+            fixed_operand(expr, literal && index == 0, true).ok_or_else(|| invalid(expr))?;
             family
                 .parse_single_operand(expr)
                 .map_err(|_| invalid(expr))?
@@ -271,7 +282,11 @@ pub(super) fn analyze<'a>(
     if !parsed.iter().any(|op| {
         matches!(
             op,
-            Operand::FullExtension { .. } | Operand::AddressIndexed { .. }
+            Operand::FullExtension { .. }
+                | Operand::AddressIndexed { .. }
+                | Operand::RegisterList { .. }
+                | Operand::AddressPostincrement { .. }
+                | Operand::AddressPredecrement { .. }
         )
     }) {
         return Err((Rejection::Unsupported, None));

@@ -131,6 +131,7 @@ static int check_invalid_absolute(const char *invalid) {
 
 static int check_symbolic_fragment(void) {
     return check_pc_fragment("lea _Table-4(pc),a0", "\x41\xfa\0\0", 4, 2, 0xfffffffcU)
+        && check_pc_fragment("movem.l _Table(pc),d0/d2/a0-a1", "\x4c\xfa\x03\x05\0\0", 6, 4, 0)
         && check_pc_fragment("jsr _Table(pc)", "\x4e\xba\0\0", 4, 2, 0)
         && check_pc_fragment("movem.l 4+_Table(pc),d0-d3", "\x4c\xfa\0\x0f\0\0", 6, 4, 4)
         && check_pc_fragment("move.l _Table-8(pc),-12(a1)", "\x23\x7a\0\0\xff\xf4", 6, 2, 0xfffffff8U)
@@ -189,6 +190,9 @@ int main(int argc, char **argv) {
         || !check_rejected("move.l (pc,d0.l*4),d1", 21, OPFORGE_FRAGMENT_NEEDS_LAYOUT)
         || !check_rejected("padd.b d0,d1,d2", 15, OPFORGE_FRAGMENT_INVALID)
         || !check_rejected("lsl.l #9,d0", 11, OPFORGE_FRAGMENT_INVALID)
+        || !check_fixed("mulu.l d0,d1:d2", 15, "\x4c\x00\x24\x01", 4)
+        || !check_fixed("movem.l d2-d4/a2-a3,-(sp)", 25, "\x48\xe7\x38\x30", 4)
+        || !check_fixed("move.l d0,a0", 12, "\x20\x40", 2)
         || !check_fixed("move.l #12345,d0", 16, "\x20\x3c\0\0\x30\x39", 6)
         || !check_fixed("and.l #0xff,d0", 14, "\x02\x80\0\0\0\xff", 6)
         || !check_fixed("add.l #2,d0", 11, "\x54\x80", 2)

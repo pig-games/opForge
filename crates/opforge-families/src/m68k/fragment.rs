@@ -9,9 +9,9 @@ use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::tokenizer::Span;
 use std::borrow::Cow;
 
-mod immediate;
-mod indexed;
-pub use indexed::FixedMemory;
+mod memory;
+mod normalize;
+pub use memory::FixedMemory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejection {
@@ -33,16 +33,56 @@ fn register_name(name: &str, prefix: u8) -> bool {
         || (prefix == b'A' && name.eq_ignore_ascii_case("sp"))
 }
 
-// Only direct, package-recognized vector registers are layout independent.
-// Never reinterpret a host symbol or extend a register mask with a V register.
-fn vector_register(expr: &Expr) -> bool {
+// A banked name must be a register token from the selected package.
+// Never reinterpret an identifier, index, mask bit or relocation as a bank.
+fn bank(expr: &Expr) -> Option<u16> {
     let Expr::Register(name, _) = expr else {
+        return None;
+    };
+    crate::m68080::package_programs::compile_register_input(name).map(|(class, _)| class)
+}
+
+fn data_register(expr: &Expr) -> bool {
+    register(expr, b'D') || bank(expr) == Some(crate::m68080::CURRENT_DATA_BANK_CLASS)
+}
+
+fn address_register(expr: &Expr) -> bool {
+    register(expr, b'A') || bank(expr) == Some(crate::m68080::CURRENT_ADDRESS_BANK_CLASS)
+}
+
+// Keep register decorations structural. The package checks the role,
+// width and legal combinations of classes for the selected instruction.
+fn fixed_register(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { name, args, .. } if name == ".direction" => {
+            matches!(args.as_slice(), [reg, Expr::Number(..)] if data_register(reg))
+        }
+        Expr::Register(..) => {
+            data_register(expr)
+                || address_register(expr)
+                || matches!(
+                    super::M68KFamilyHandler::new().parse_single_operand(expr),
+                    Ok(super::Operand::ControlRegister { .. }
+                        | super::Operand::SpecialRegister { .. })
+                )
+        }
+        _ => false,
+    }
+}
+
+// The CPU's operand parser lowers colon syntax to .pair. Only register
+// leaves may reach the encoder, even inside a parenthesized CAS2 pair.
+fn register_pair(expr: &Expr) -> bool {
+    let Expr::Call { name, args, .. } = expr else {
         return false;
     };
-    matches!(
-        crate::m68080::package_programs::compile_register_input(name),
-        Some((crate::m68080::CURRENT_VECTOR_CLASS, _))
-    )
+    let general = |e: &Expr| register(e, b'D') || register(e, b'A');
+    name == ".pair"
+        && args.len() == 2
+        && args.iter().all(|e| match e {
+            Expr::Indirect(inner, _) => general(inner),
+            _ => data_register(e) || address_register(e),
+        })
 }
 
 fn signed_literal(expr: &Expr) -> Option<i64> {
@@ -73,7 +113,7 @@ pub enum Mode {
     Relaxable,
 }
 
-/// Indexed memory is a fixed-only family route. It cannot consume a
+/// The typed memory route is fixed-only. It cannot consume a
 /// package fixup, defer a target, or retry a rejected package instruction.
 pub enum Instruction<'a> {
     Package(Plan<'a>),
@@ -107,9 +147,9 @@ pub struct Input {
 }
 
 pub fn prepare(mut line: String, mode: Mode) -> Input {
-    immediate::normalize_hex(&mut line);
+    normalize::normalize_hex(&mut line);
     let local_label = normalize_branch_label(&mut line, mode);
-    let wrapped_brackets = indexed::normalize(&mut line);
+    let wrapped_brackets = memory::normalize(&mut line);
     Input {
         line,
         mode,
@@ -181,11 +221,21 @@ impl Extension {
 
 /// Only accept effective addresses whose encoding is independent of the
 /// instruction's address. A missing output fixup alone cannot prove this.
-fn fixed_operand(expr: &Expr, literal_source: bool) -> Option<Extension> {
+fn fixed_operand(expr: &Expr, literal_source: bool, self_contained: bool) -> Option<Extension> {
     if literal_source {
         return matches!(expr, Expr::Immediate(value, _) if signed_literal(value).is_some())
             .then_some(Extension::None);
     }
+    if self_contained && (fixed_register(expr) || register_pair(expr)) {
+        return Some(Extension::None);
+    }
+    let base_register = |base: &Expr| {
+        if self_contained {
+            address_register(base)
+        } else {
+            register(base, b'A')
+        }
+    };
     let inline = match expr {
         Expr::Indirect(inner, _) => match inner.as_ref() {
             Expr::Tuple(items, _) => {
@@ -193,15 +243,15 @@ fn fixed_operand(expr: &Expr, literal_source: bool) -> Option<Extension> {
                     return None;
                 };
                 let n = i16::try_from(signed_literal(displacement)?).ok()?;
-                return register(base, b'A').then_some(Extension::Displacement(n));
+                return base_register(base).then_some(Extension::Displacement(n));
             }
-            base => register(base, b'A'),
+            base => base_register(base),
         },
         Expr::Unary {
             op: UnaryOp::Plus | UnaryOp::Minus,
             expr,
             ..
-        } => matches!(expr.as_ref(), Expr::Indirect(base, _) if register(base, b'A')),
+        } => matches!(expr.as_ref(), Expr::Indirect(base, _) if base_register(base)),
         _ => register(expr, b'D') || register(expr, b'A'),
     };
     inline.then_some(Extension::None)
@@ -233,15 +283,6 @@ fn pc_source(expr: &Expr) -> Option<(&Expr, Expr)> {
     let zero = Expr::Number("0".into(), expr_span(target));
     let tuple = Expr::Tuple(vec![zero, pc.clone()], *tuple_span);
     Some((target, Expr::Indirect(Box::new(tuple), *span)))
-}
-
-/// Normalize spelling aliases without selecting encodings.
-fn canonical_mnemonic<'a>(mnemonic: &'a str, operands: &[Expr]) -> &'a str {
-    match operands {
-        [_, dst] if register(dst, b'A') && mnemonic.eq_ignore_ascii_case("move.l") => "MOVEA.L",
-        [_, dst] if register(dst, b'A') && mnemonic.eq_ignore_ascii_case("lea.l") => "LEA",
-        _ => mnemonic,
-    }
 }
 
 /// Absolute long extensions follow the opcode and occupy whole words.
@@ -294,11 +335,27 @@ fn external_expression(value: &Expr) -> Result<Option<ExternalOperand<'_>>, Span
     }))
 }
 
-fn register_mask(expr: &Expr) -> bool {
-    let general = |e: &Expr| register(e, b'D') || register(e, b'A');
-    general(expr)
-        || matches!(expr, Expr::Binary { op: BinaryOp::Subtract, left, right, .. }
-            if general(left) && general(right))
+// Reuse the family list parser for ordering, range classes and duplicates.
+// Retain the original expression for the package's relocation projections.
+fn register_mask(operands: &[Expr]) -> Option<(usize, super::Operand)> {
+    let family = super::M68KFamilyHandler::new();
+    let mut masks = operands.iter().enumerate().filter_map(|(i, e)| {
+        // The general family parser also accepts numeric suffixes such
+        // as D00. Keep the same register spelling as standalone operands.
+        if expression_contains(e, |item| {
+            matches!(item, Expr::Identifier(..) | Expr::Register(..))
+                && !register(item, b'D')
+                && !register(item, b'A')
+        }) {
+            return None;
+        }
+        family
+            .parse_integer_register_list(e)
+            .ok()
+            .map(|mask| (i, mask))
+    });
+    let mask = masks.next()?;
+    (operands.len() == 2 && masks.next().is_none()).then_some(mask)
 }
 
 fn relative_target(expr: &Expr) -> Result<ExternalOperand<'_>, (Rejection, Option<Span>)> {
@@ -332,19 +389,23 @@ pub fn analyze<'a>(
         operands: Cow::Borrowed(operands),
         reference: Reference::Fixed,
     };
-    let literal = parsed.is_some_and(|op| immediate::select(op, &mut plan));
+    let literal = normalize::select(parsed.as_ref(), &mut plan);
+    let mask = if kind == Some(Kind::Movem) {
+        Some(register_mask(operands).ok_or((Rejection::Unsupported, None))?)
+    } else {
+        None
+    };
     let needs_literal = quick || literal;
-    if input.line.contains(['[', ']']) || operands.iter().any(indexed::is_ordinary) {
+    if input.line.contains(['[', ']']) || operands.iter().any(memory::is_ordinary) {
         if integer_branch(kind) || matches!(kind, Some(Kind::Dbcc(_))) {
             return Err((Rejection::Layout, None));
         }
-        if kind.is_none() || operands.len() > input.wrapped_brackets.len() {
+        if (kind.is_none() && !operands.iter().any(register_pair))
+            || operands.len() > input.wrapped_brackets.len()
+        {
             return Err((Rejection::Unsupported, None));
         }
-        if !literal {
-            plan.mnemonic = Cow::Borrowed(canonical_mnemonic(mnemonic, operands));
-        }
-        return indexed::analyze(input, plan.mnemonic, &plan.operands, needs_literal)
+        return memory::analyze(input, plan.mnemonic, &plan.operands, needs_literal, mask)
             .map(Instruction::Family);
     }
     let mut symbolic_index = None;
@@ -412,20 +473,31 @@ pub fn analyze<'a>(
     {
         return Err((Rejection::Layout, None));
     }
-    if symbolic_index.is_some() && !literal {
-        plan.mnemonic = Cow::Borrowed(canonical_mnemonic(mnemonic, operands));
+    // Auto-update sources feeding an address register and fixed masks
+    // need the typed memory encoder. Keep every host binding in the VM.
+    let updates_base = matches!(operands, [Expr::Unary { expr, .. }, dst]
+        if matches!(expr.as_ref(), Expr::Indirect(..)) && register(dst, b'A'));
+    if symbolic_index.is_none() && (mask.is_some() || updates_base) {
+        return memory::analyze(input, plan.mnemonic, &plan.operands, false, mask)
+            .map(Instruction::Family);
     }
     for (index, operand) in operands.iter().enumerate() {
         if symbolic_index == Some(index) {
             continue;
         }
-        let extension = if kind == Some(Kind::Movem) && symbolic_index.is_some() {
-            register_mask(operand).then_some(Extension::RegisterMask)
+        let extension = if mask.as_ref().is_some_and(|(i, _)| *i == index) {
+            Some(Extension::RegisterMask)
+        } else if symbolic_index.is_none()
+            && !needs_literal
+            && bank(operand) == Some(crate::m68080::CURRENT_VECTOR_CLASS)
+        {
+            Some(Extension::None)
         } else {
-            fixed_operand(operand, needs_literal && index == 0).or_else(|| {
-                (!needs_literal && symbolic_index.is_none() && vector_register(operand))
-                    .then_some(Extension::None)
-            })
+            fixed_operand(
+                operand,
+                needs_literal && index == 0,
+                symbolic_index.is_none(),
+            )
         }
         .ok_or((Rejection::Unsupported, Some(expr_span(operand))))?;
         // A PC-relative EA has at most one companion operand.

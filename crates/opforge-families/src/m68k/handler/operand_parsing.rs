@@ -1113,6 +1113,7 @@ impl M68KFamilyHandler {
                             base: name,
                             index: index_name,
                             index_size,
+                            scale: IndexScale::One,
                             span,
                         });
                     }
@@ -1162,6 +1163,7 @@ impl M68KFamilyHandler {
                         base: name,
                         index: index_name,
                         index_size,
+                        scale: IndexScale::One,
                         span,
                     });
                 }

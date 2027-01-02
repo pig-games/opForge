@@ -341,12 +341,16 @@ three entry points share this analysis. The
 [fragment facade](../crates/opforge-asm/src/fragment.rs) requires the
 selected package and rejects unrepresented relocations or unexpected VM fixups.
 
-The [memory-indirect adapter](../crates/opforge-families/src/m68k/fragment/memory_indirect.rs)
-handles GCC's fixed pointer operands before package instruction selection.
+The [indexed operand adapter](../crates/opforge-families/src/m68k/fragment/indexed.rs)
+handles GCC's fixed indexed and pointer operands before package instruction
+selection. A base plus index with a signed byte displacement uses
+`AddressIndexed`. Larger offsets use `FullExtension` without indirection.
+Both share the family encoder for register, width and scale bits.
+The standalone parser keeps its previous unscaled brief form.
 For a complete `([8,sp])` operand it blanks just the enclosing parentheses
 so the runtime parser retains the bracket expression and source columns.
-It checks each literal and register and constructs the family's typed
-`FullExtension` operand. The package must recognize the mnemonic. The
+It checks each literal and register and constructs a `FullExtension`
+with memory indirection. The package must recognize the mnemonic. The
 existing 68k family encoder checks the combination and emits the complete
 instruction, including both extension sequences for a memory-to-memory
 `move`. This route cannot bind symbols or return fixups. A package failure

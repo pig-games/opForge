@@ -2791,6 +2791,7 @@ impl M68080CpuHandler {
                 base,
                 index,
                 index_size,
+                scale,
                 span,
             } => {
                 let Some(reg) = Self::ammx_banked_address_register_number(base) else {
@@ -2804,6 +2805,7 @@ impl M68080CpuHandler {
                     base: format!("A{reg}"),
                     index: index.clone(),
                     index_size: *index_size,
+                    scale: *scale,
                     span: *span,
                 })
             }

@@ -9,8 +9,8 @@ use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::tokenizer::Span;
 use std::borrow::Cow;
 
-mod memory_indirect;
-pub use memory_indirect::FixedMemory;
+mod indexed;
+pub use indexed::FixedMemory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejection {
@@ -72,7 +72,7 @@ pub enum Mode {
     Relaxable,
 }
 
-/// Memory indirection is a fixed-only family route. It cannot consume a
+/// Indexed memory is a fixed-only family route. It cannot consume a
 /// package fixup, defer a target, or retry a rejected package instruction.
 pub enum Instruction<'a> {
     Package(Plan<'a>),
@@ -107,7 +107,7 @@ pub struct Input {
 
 pub fn prepare(mut line: String, mode: Mode) -> Input {
     let local_label = normalize_branch_label(&mut line, mode);
-    let wrapped_brackets = memory_indirect::normalize(&mut line);
+    let wrapped_brackets = indexed::normalize(&mut line);
     Input {
         line,
         mode,
@@ -324,14 +324,14 @@ pub fn analyze<'a>(
     let mode = input.mode;
     let kind = parse_mnemonic(mnemonic).map(|m| m.kind);
     let quick = matches!(kind, Some(Kind::Moveq | Kind::Addq | Kind::Subq));
-    if input.line.contains(['[', ']']) {
+    if input.line.contains(['[', ']']) || operands.iter().any(indexed::is_ordinary) {
         if integer_branch(kind) || matches!(kind, Some(Kind::Dbcc(_))) {
             return Err((Rejection::Layout, None));
         }
         if kind.is_none() || operands.len() > input.wrapped_brackets.len() {
             return Err((Rejection::Unsupported, None));
         }
-        return memory_indirect::analyze(
+        return indexed::analyze(
             input,
             canonical_mnemonic(mnemonic, operands),
             operands,

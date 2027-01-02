@@ -166,6 +166,7 @@ pub enum FamilyOperand {
         base: String,
         index: String,
         index_size: IndexSize,
+        scale: IndexScale,
         span: Span,
     },
     PcDisplacement {

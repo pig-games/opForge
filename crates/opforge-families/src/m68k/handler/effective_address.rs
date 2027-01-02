@@ -3,8 +3,8 @@
 //! Effective-address encoding helpers extracted from the M68k family handler.
 
 use super::{
-    AbsoluteSize, AssemblerContext, EncodeResult, Expr, FullExtensionBase, FullExtensionIndex,
-    IndexScale, IndexSize, M68KFamilyHandler, MemoryIndirectionKind, Operand, OperationSize,
+    AbsoluteSize, AssemblerContext, EncodeResult, Expr, FullExtensionBase, IndexScale,
+    M68KFamilyHandler, MemoryIndirectionKind, Operand, OperationSize,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +173,7 @@ impl M68KFamilyHandler {
                 base,
                 index,
                 index_size,
+                scale,
                 ..
             } => {
                 let Some(base_reg) = Self::address_register_number(base) else {
@@ -191,15 +192,14 @@ impl M68KFamilyHandler {
                         operand.span(),
                     ));
                 };
-                let extension = match Self::index_extension_word(index, *index_size, encoded_disp) {
-                    Some(word) => word,
-                    None => {
-                        return Err(EncodeResult::error_with_span(
-                            "invalid 68000 index register",
-                            operand.span(),
-                        ))
-                    }
-                };
+                let extension =
+                    Self::index_extension_word(index, *index_size, *scale, encoded_disp)
+                        .ok_or_else(|| {
+                            EncodeResult::error_with_span(
+                                "invalid 68000 index register",
+                                operand.span(),
+                            )
+                        })?;
                 let mut words = Vec::new();
                 Self::emit_word(&mut words, extension);
                 Ok(EncodedEffectiveAddress {
@@ -243,15 +243,14 @@ impl M68KFamilyHandler {
                         operand.span(),
                     ));
                 };
-                let extension = match Self::index_extension_word(index, *index_size, encoded_disp) {
-                    Some(word) => word,
-                    None => {
-                        return Err(EncodeResult::error_with_span(
+                let extension =
+                    Self::index_extension_word(index, *index_size, IndexScale::One, encoded_disp)
+                        .ok_or_else(|| {
+                        EncodeResult::error_with_span(
                             "invalid 68000 index register",
                             operand.span(),
-                        ))
-                    }
-                };
+                        )
+                    })?;
                 let mut words = Vec::new();
                 Self::emit_word(&mut words, extension);
                 Ok(EncodedEffectiveAddress {
@@ -449,30 +448,6 @@ impl M68KFamilyHandler {
         }
     }
 
-    fn full_extension_index_bits(index: &FullExtensionIndex) -> Result<u16, EncodeResult<Vec<u8>>> {
-        let (register, address_bit) = if let Some(reg) = Self::data_register_number(&index.register)
-        {
-            (reg, 0_u16)
-        } else if let Some(reg) = Self::address_register_number(&index.register) {
-            (reg, 1_u16)
-        } else {
-            return Err(EncodeResult::error(
-                "invalid 68020 full-extension index register",
-            ));
-        };
-        let size_bit = match index.size {
-            IndexSize::Word => 0_u16,
-            IndexSize::Long => 1_u16,
-        };
-        let scale_bits = match index.scale {
-            IndexScale::One => 0_u16,
-            IndexScale::Two => 0b01,
-            IndexScale::Four => 0b10,
-            IndexScale::Eight => 0b11,
-        };
-        Ok((address_bit << 15) | ((register as u16) << 12) | (size_bit << 11) | (scale_bits << 9))
-    }
-
     fn encode_full_extension_displacement(
         displacement: &(Expr, AbsoluteSize),
         pc_base: Option<i64>,
@@ -553,9 +528,13 @@ impl M68KFamilyHandler {
         let index_suppress_bit = index.is_none() as u16;
 
         let index_bits = match index {
-            Some(index) => Self::full_extension_index_bits(index).map_err(|_| {
-                EncodeResult::error_with_span("invalid 68020 full-extension index register", span)
-            })?,
+            Some(index) => Self::index_extension_word(&index.register, index.size, index.scale, 0)
+                .ok_or_else(|| {
+                    EncodeResult::error_with_span(
+                        "invalid 68020 full-extension index register",
+                        span,
+                    )
+                })?,
             None => 0,
         };
 

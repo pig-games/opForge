@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! GCC's fixed memory operands. Lower to the same full-extension operands
+//! GCC's fixed indexed operands. Lower to the brief and full extensions
 //! used by the 68k family, without synthesizing instructions or fixups.
 
 use super::{
@@ -89,17 +89,24 @@ fn invalid(expr: &Expr) -> Failure {
     (reason, Some(expr_span(expr)))
 }
 
-/// A zero displacement uses the null field. Each of the two remaining
-/// displacements independently selects the smallest signed width.
-fn displacement(expr: &Expr) -> Result<Option<(Expr, AbsoluteSize)>, Failure> {
-    let n = signed_literal(expr)
+fn literal(expr: &Expr) -> Result<i32, Failure> {
+    signed_literal(expr)
         .and_then(|n| i32::try_from(n).ok())
-        .ok_or_else(|| invalid(expr))?;
-    Ok(match n {
-        0 => None,
-        -32768..=32767 => Some((expr.clone(), AbsoluteSize::Word)),
-        _ => Some((expr.clone(), AbsoluteSize::Long)),
-    })
+        .ok_or_else(|| invalid(expr))
+}
+
+fn displacement_size(n: i32) -> AbsoluteSize {
+    if i16::try_from(n).is_ok() {
+        AbsoluteSize::Word
+    } else {
+        AbsoluteSize::Long
+    }
+}
+
+/// Zero is the null displacement in a full extension.
+fn displacement(expr: &Expr) -> Result<Option<(Expr, AbsoluteSize)>, Failure> {
+    let n = literal(expr)?;
+    Ok((n != 0).then(|| (expr.clone(), displacement_size(n))))
 }
 
 fn index_register(expr: &Expr) -> Option<FullExtensionIndex> {
@@ -123,7 +130,64 @@ fn index_register(expr: &Expr) -> Option<FullExtensionIndex> {
     M68KFamilyHandler::parse_full_extension_index(expr).ok()?
 }
 
-fn full_extension(inner: &Expr, rest: &[Expr], span: Span) -> Result<Operand, Failure> {
+fn ordinary(expr: &Expr) -> Option<(Option<&Expr>, &Expr, &Expr)> {
+    let Expr::Indirect(inner, _) = expr else {
+        return None;
+    };
+    let Expr::Tuple(fields, _) = inner.as_ref() else {
+        return None;
+    };
+    match fields.as_slice() {
+        [base, index] if register(base, b'A') => Some((None, base, index)),
+        [bd, base, index] if register(base, b'A') => Some((Some(bd), base, index)),
+        _ => None,
+    }
+}
+
+pub(super) fn is_ordinary(expr: &Expr) -> bool {
+    ordinary(expr).is_some()
+}
+
+/// GAS uses a brief extension for a signed byte, including an omitted
+/// displacement. Larger values need a full extension without indirection.
+fn address_indexed(
+    bd: Option<&Expr>,
+    base: &Expr,
+    index: &Expr,
+    span: Span,
+) -> Result<Operand, Failure> {
+    // Both (An,Xn) and the malformed An(Xn) parse as a two-item tuple.
+    // Only a displacement may precede the opening parenthesis.
+    if bd.is_none() && expr_span(base).col_start == span.col_start {
+        return Err(invalid(base));
+    }
+    let (base, _) = M68KFamilyHandler::parse_address_register(base).ok_or_else(|| invalid(base))?;
+    let index = index_register(index).ok_or_else(|| invalid(index))?;
+    let displacement = bd
+        .cloned()
+        .unwrap_or_else(|| Expr::Number("0".into(), span));
+    let value = literal(&displacement)?;
+    if i8::try_from(value).is_err() {
+        return Ok(Operand::FullExtension {
+            base_displacement: Some((displacement, displacement_size(value))),
+            base: FullExtensionBase::Address(base),
+            index: Some(index),
+            memory_indirection: None,
+            outer_displacement: None,
+            span,
+        });
+    }
+    Ok(Operand::AddressIndexed {
+        displacement,
+        base,
+        index: index.register,
+        index_size: index.size,
+        scale: index.scale,
+        span,
+    })
+}
+
+fn memory_indirect(inner: &Expr, rest: &[Expr], span: Span) -> Result<Operand, Failure> {
     let (base_displacement, base, preindex) = match inner {
         Expr::Tuple(fields, _) => match fields.as_slice() {
             [base, index] if register(base, b'A') => (None, base, Some(index)),
@@ -192,7 +256,9 @@ pub(super) fn analyze<'a>(
             return Err((Rejection::Layout, Some(expr_span(expr))));
         }
         let operand = if let Some((inner, rest)) = parts(expr, input.wrapped_brackets[index]) {
-            full_extension(inner, rest, expr_span(expr))?
+            memory_indirect(inner, rest, expr_span(expr))?
+        } else if let Some((bd, base, index)) = ordinary(expr) {
+            address_indexed(bd, base, index, expr_span(expr))?
         } else {
             fixed_operand(expr, quick && index == 0).ok_or_else(|| invalid(expr))?;
             family
@@ -201,10 +267,12 @@ pub(super) fn analyze<'a>(
         };
         parsed.push(operand);
     }
-    if !parsed
-        .iter()
-        .any(|op| matches!(op, Operand::FullExtension { .. }))
-    {
+    if !parsed.iter().any(|op| {
+        matches!(
+            op,
+            Operand::FullExtension { .. } | Operand::AddressIndexed { .. }
+        )
+    }) {
         return Err((Rejection::Unsupported, None));
     }
     Ok(FixedMemory {

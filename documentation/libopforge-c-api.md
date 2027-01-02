@@ -80,6 +80,7 @@ size and operand combination.
 | Address indirect | `not.l (a0)`, `cmp.l (a0),d7` |
 | Postincrement and predecrement | `move.l (a1)+,-(sp)`, `vmove16 v2,(a1)+` |
 | Signed literal displacement from An or SP | `lea -12(sp),a3`, `move.l 4(a0),-8(a1)`, `movea.l 8(sp),a0` |
+| Address register plus scaled index | `move.l (a0,d0.l*4),d1`, `move.w d3,8(a1,d2.w*2)` |
 | Memory through a pointer | `add.l ([8,sp]),d0`, `move.l d0,([4,sp],8)` |
 | Index applied before reading the pointer | `move.l ([sp,d0.l*4],8),d0` |
 | Index applied after reading the pointer | `move.l ([4,sp],d0.l*4),d0` |
@@ -91,14 +92,21 @@ uses `0.w(a0)` to force the same word. A fixed result has no fixup and
 contains exactly the instruction bytes. For example, `move.l 4(a0),-8(a1)`
 returns `23 68 00 04 FF F8`.
 
+For an array in an address register, use `(An,Xn.L*4)`, `d(An,Xn.L*4)`
+or `(d,An,Xn.L*4)`. For example, `move.l 8(a0,d0.l*4),d1` reads from
+`a0 + 4*d0 + 8` and returns `22 30 0C 08`. A missing displacement or
+a signed literal from −128 to 127 uses a brief extension. Larger signed
+32-bit displacements use a full extension with a word or long displacement.
+An index can be D0–D7, A0–A7 or SP with explicit `.W` or `.L` and an
+optional multiplier of 1, 2, 4 or 8. A word index is sign-extended.
+
 For a GCC `"m"` operand, `([4,sp],8)` first reads the pointer at `sp + 4`,
 then accesses memory at that pointer plus 8. `move.l d0,([4,sp],8)` returns
 `2F 80 01 62 00 04 00 08`. The fragment accepts `([bd,An],od)`, including
 `([An])`, with one optional index. The base is A0–A7 or SP. Omit
 either displacement with its comma. Zero or absent fields take no bytes.
 Other literal displacements independently use a signed word or long, up to
-the signed 32-bit limits. Use `.W` or `.L` on the index register (D0–D7,
-A0–A7 or SP). The optional multiplier is 1, 2, 4 or 8.
+the signed 32-bit limits. The same index registers, widths and scales apply.
 
 - `([bd,An,Xn.L*scale],od)` indexes a table of pointers. For example,
   `([sp,d0.l*4],8)` reads a pointer from a table on the stack and accesses
@@ -106,9 +114,10 @@ A0–A7 or SP). The optional multiplier is 1, 2, 4 or 8.
 - `([bd,An],Xn.L*scale,od)` indexes relative to the loaded pointer.
   For example, `([4,sp],d0.l*4)` indexes an array of longwords.
 
-Memory indirection is limited to fixed scalar instructions. Both operands
-of a `move` can use it. The API rejects a symbol, the PC, an unsized index,
-two indexes on one address or a relocation in such an instruction.
+Indexing and memory indirection are limited to fixed scalar instructions.
+Both operands of a `move` can use either form. The API rejects a symbol,
+the PC, an unsized index, two indexes on one address or a relocation in
+such an instruction.
 This spelling support is local to the instruction API.
 
 For single-result long multiplication, the current 68080 package leaves

@@ -726,7 +726,12 @@ impl M68KFamilyHandler {
         None
     }
 
-    fn index_extension_word(index: &str, index_size: IndexSize, displacement: u8) -> Option<u16> {
+    fn index_extension_word(
+        index: &str,
+        index_size: IndexSize,
+        scale: IndexScale,
+        displacement: u8,
+    ) -> Option<u16> {
         let (register, address_bit) = if let Some(reg) = Self::data_register_number(index) {
             (reg, 0_u16)
         } else {
@@ -736,10 +741,17 @@ impl M68KFamilyHandler {
             IndexSize::Word => 0_u16,
             IndexSize::Long => 1_u16,
         };
+        let scale_bits = match scale {
+            IndexScale::One => 0,
+            IndexScale::Two => 1,
+            IndexScale::Four => 2,
+            IndexScale::Eight => 3,
+        };
         Some(
             (address_bit << 15)
                 | ((register as u16) << 12)
                 | (size_bit << 11)
+                | (scale_bits << 9)
                 | displacement as u16,
         )
     }
@@ -2868,6 +2880,7 @@ mod tests {
                         base: "A0".to_string(),
                         index: "D1".to_string(),
                         index_size: IndexSize::Word,
+                        scale: IndexScale::One,
                         span: span(),
                     },
                     Operand::AddressRegister {
@@ -3068,6 +3081,7 @@ mod tests {
                         base: "A0".to_string(),
                         index: "D1".to_string(),
                         index_size: IndexSize::Word,
+                        scale: IndexScale::One,
                         span: span(),
                     },
                     Operand::AddressRegister {

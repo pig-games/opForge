@@ -320,6 +320,11 @@ void opforge_prepared_asm_session_free(opforge_prepared_asm_session *prepared);
  * on the returned report, then release it with opforge_asm_report_free.
  * The three encoders return COMPLETE with no fixup for fixed forms using
  * D0-D7, A0-A7, (An), (An)+, -(An) or signed literal d16(An), including SP.
+ * Fixed scalar forms also accept (An,Xn.L*4), d(An,Xn.L*4) and
+ * (d,An,Xn.L*4). Signed byte offsets use a brief extension. Larger
+ * signed 32-bit literals use a word or long displacement. Use .W or .L
+ * on a data or address index and an optional scale of 1, 2, 4 or 8.
+ * Indexed operands cannot be combined with a symbol or PC.
  * Scalar instructions can access memory through a pointer at ([bd,An],od).
  * One optional Xn.W or Xn.L index (Dn or An, optional *1, *2, *4 or *8)
  * goes after An inside the brackets to index a pointer table, or after

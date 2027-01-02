@@ -91,7 +91,7 @@ fn encode_fragment(source: &str, mode: Mode) -> Result<InstructionFragment, Frag
         || !source.bytes().all(|b| {
             b.is_ascii_alphanumeric()
                 || b" \t.,()[]#+-$_".contains(&b)
-                || (b == b'*' && source.contains('['))
+                || (b == b'*' && source.contains('('))
         })
     {
         return Err(fragment_error(

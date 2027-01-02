@@ -53,6 +53,33 @@ fn fixed_effective_addresses_are_complete_in_all_fragment_modes() {
         ("storemask v1,d0,(a0)+", &[0xfe, 0x18, 0x10, 0x04]),
         ("VAND (a2)+,V17,V31", &[0xfe, 0xda, 0x1f, 0x08]),
         ("VMOVE16 V2,(A1)+", &[0x0e, 0xc2, 0x54, 0x19]),
+        // GCC can move a pointer into an address register before indexing it.
+        ("move.l (a0,d0.l*4),d1", &[0x22, 0x30, 0x0c, 0]),
+        ("move.l 8(a0,d0.l*4),d1", &[0x22, 0x30, 0x0c, 8]),
+        ("move.w (a1,d2.w*2),d3", &[0x36, 0x31, 0x22, 0]),
+        ("move.b (-128,sp,a3.w*8),d2", &[0x14, 0x37, 0xb6, 0x80]),
+        ("move.l d1,(127,a2,d7.l)", &[0x25, 0x81, 0x78, 0x7f]),
+        (
+            "move.l (-129,a0,d1.l*4),d1",
+            &[0x22, 0x30, 0x1d, 0x20, 0xff, 0x7f],
+        ),
+        (
+            "move.l 128(a0,d1.l*4),d1",
+            &[0x22, 0x30, 0x1d, 0x20, 0, 0x80],
+        ),
+        (
+            "move.l (32768,a0,d1.l*4),d1",
+            &[0x22, 0x30, 0x1d, 0x30, 0, 0, 0x80, 0],
+        ),
+        (
+            "move.l (a0,d0.l*4),(a1,d0.l*4)",
+            &[0x23, 0xb0, 0x0c, 0, 0x0c, 0],
+        ),
+        ("add.l (a0,d1.l*4),d0", &[0xd0, 0xb0, 0x1c, 0]),
+        (
+            "move.l (a0,d0.l*4),([4,sp],4)",
+            &[0x2f, 0xb0, 0x0c, 0, 1, 0x62, 0, 4, 0, 4],
+        ),
         // Apollo GCC "m", "=m" and "+m". The address in memory must be
         // dereferenced even when both displacement fields are null.
         ("move.b ([a0]),d3", &[0x16, 0x30, 0x01, 0x51]),
@@ -167,6 +194,16 @@ fn fixed_address_admission_cannot_hide_a_reference_or_bypass_package_checks() {
         ("move.l 4+2(a0),d1", None),
         ("move.l (d1,a0),d0", None),
         ("move.l 4(a0,d0),d1", None),
+        ("move.l (a0,d0),d1", None),
+        ("move.l a0(d1.l*4),d0", None),
+        ("move.l (a0,d0.l*3),d1", None),
+        ("move.l (a0,d0.l*2*4),d1", None),
+        ("move.l (pc,d0.l*4),d1", Layout),
+        ("move.l (4+1,a0,d0.l),d1", None),
+        ("move.l (2147483648,a0,d0.l),d1", None),
+        ("move.l (-2147483649,a0,d0.l),d1", None),
+        ("move.l (_x,a0,d0.l*4),d1", UnresolvedSymbol),
+        ("move.l (a0,d0.l),_dst", UnresolvedSymbol),
         ("move.l (d0)+,d1", None),
         ("move.l -(a0)+,d1", None),
         ("move.l d1,4(a0)+", None),

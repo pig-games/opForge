@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Classify 68k operand dependencies for single-instruction embedding.
 //! The package and the existing typed family encoder own instruction legality
-//! and encoding. Fragment analysis never assembles opcodes or patches bytes.
+//! and encoding. Fragment analysis validates templates and leaves layout to the host.
 
-use super::{parse_fpu_mnemonic, parse_mnemonic, FpuMnemonicKind, MnemonicKind as Kind};
+use super::{parse_mnemonic, MnemonicKind as Kind};
 use opcore::expression::{expr_span, expression_contains, parse_number_text};
 use opcore::parser::{BinaryOp, Expr, UnaryOp};
 use opcore::tokenizer::Span;
 use std::borrow::Cow;
 
+mod branch;
 mod memory;
 mod normalize;
+pub use branch::{Branch, BranchField};
 pub use memory::FixedMemory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,24 +133,20 @@ pub enum Reference<'a> {
     Fixed,
     Absolute(ExternalOperand<'a>),
     PcRelative(ExternalOperand<'a>, Extension),
-    Branch(ExternalOperand<'a>),
-}
-
-fn integer_branch(kind: Option<Kind>) -> bool {
-    matches!(kind, Some(Kind::Bra | Kind::Bsr | Kind::Bcc(_)))
+    Branch(ExternalOperand<'a>, Branch),
 }
 
 /// Keep any spelling adapted for the parser paired with its host name.
 pub struct Input {
     pub line: String,
     mode: Mode,
-    local_label: Option<String>,
+    local_label: Result<Option<String>, Rejection>,
     wrapped_brackets: [bool; 2],
 }
 
 pub fn prepare(mut line: String, mode: Mode) -> Input {
     normalize::normalize_hex(&mut line);
-    let local_label = normalize_branch_label(&mut line, mode);
+    let local_label = branch::normalize_label(&mut line, mode);
     let wrapped_brackets = memory::normalize(&mut line);
     Input {
         line,
@@ -156,40 +154,6 @@ pub fn prepare(mut line: String, mode: Mode) -> Input {
         local_label,
         wrapped_brackets,
     }
-}
-
-/// A leading dot normally starts a function call in an expression. Give
-/// one host-local branch label an equal-length identifier for parsing.
-/// Keep its exact spelling for the host and all diagnostic columns intact.
-fn normalize_branch_label(line: &mut String, mode: Mode) -> Option<String> {
-    if mode != Mode::Relaxable {
-        return None;
-    }
-    let (head, suffix) = line.split_once(".L")?;
-    let (op, prefix) = head.trim_start().split_once(char::is_whitespace)?;
-    if op.contains('.')
-        || !integer_branch(parse_mnemonic(op).map(|m| m.kind))
-        || !(prefix.trim().is_empty() || prefix.trim_end().ends_with('+'))
-    {
-        return None;
-    }
-    let len = suffix
-        .bytes()
-        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
-        .count();
-    if len == 0 {
-        return None;
-    }
-    let dot = head.len();
-    let name = line[dot..dot + 2 + len].to_owned();
-    line.replace_range(dot..dot + 1, "_");
-    Some(name)
-}
-
-/// The package's unresolved branch candidate is a word displacement.
-/// Its zero marker and displacement are provisional, including the width.
-pub fn branch_word_offset(bytes: &[u8]) -> Option<u32> {
-    matches!(bytes, [0x60..=0x6f, 0, 0, 0]).then_some(2)
 }
 
 /// The other operand may contribute a word on either side of the PC field.
@@ -389,6 +353,12 @@ pub fn analyze<'a>(
         operands: Cow::Borrowed(operands),
         reference: Reference::Fixed,
     };
+    let branch = Branch::classify(mnemonic, parsed.as_ref());
+    if let (Mode::Relaxable, Some(branch)) = (mode, branch) {
+        let target = branch.target(input, mnemonic, operands)?;
+        plan.reference = Reference::Branch(target, branch);
+        return Ok(Instruction::Package(plan));
+    }
     let literal = normalize::select(parsed.as_ref(), &mut plan);
     let mask = if kind == Some(Kind::Movem) {
         Some(register_mask(operands).ok_or((Rejection::Unsupported, None))?)
@@ -397,7 +367,7 @@ pub fn analyze<'a>(
     };
     let needs_literal = quick || literal;
     if input.line.contains(['[', ']']) || operands.iter().any(memory::is_ordinary) {
-        if integer_branch(kind) || matches!(kind, Some(Kind::Dbcc(_))) {
+        if branch.is_some() {
             return Err((Rejection::Layout, None));
         }
         if (kind.is_none() && !operands.iter().any(register_pair))
@@ -409,20 +379,6 @@ pub fn analyze<'a>(
             .map(Instruction::Family);
     }
     let mut symbolic_index = None;
-    if mode == Mode::Relaxable && integer_branch(kind) && !mnemonic.contains('.') {
-        let [expr] = operands else {
-            return Err((Rejection::Layout, None));
-        };
-        let mut target = relative_target(expr)?;
-        if let Some(local) = input.local_label.as_deref() {
-            if target.name.strip_prefix('_') != local.strip_prefix('.') {
-                return Err((Rejection::Layout, Some(target.span)));
-            }
-            target.name = local;
-        }
-        plan.reference = Reference::Branch(target);
-        return Ok(Instruction::Package(plan));
-    }
     for (index, expr) in operands.iter().enumerate() {
         if mode == Mode::Relaxable && index == 0 && operands.len() <= 2 {
             if let Some((target, source)) = pc_source(expr) {
@@ -461,16 +417,8 @@ pub fn analyze<'a>(
             plan.reference = Reference::Absolute(operand);
         }
     }
-    // Branches implicitly use the PC even without a PC operand or a symbol.
-    // Consult family metadata only for policy. The package can also declare
-    // instructions outside the baseline mnemonic table.
-    if integer_branch(kind)
-        || matches!(kind, Some(Kind::Dbcc(_)))
-        || matches!(
-            parse_fpu_mnemonic(mnemonic).map(|m| m.kind),
-            Some(FpuMnemonicKind::Fbranch | FpuMnemonicKind::Fdbcc)
-        )
-    {
+    // The fixed and absolute APIs never accept a branch, even for a literal.
+    if branch.is_some() {
         return Err((Rejection::Layout, None));
     }
     // Auto-update sources feeding an address register and fixed masks
@@ -514,6 +462,7 @@ mod tests {
 
     #[test]
     fn branch_template_requires_a_complete_deferred_word() {
+        let branch = super::Branch::classify("bne", super::parse_mnemonic("bne").as_ref()).unwrap();
         for bytes in [
             &[][..],
             &[0x66, 0],
@@ -523,7 +472,7 @@ mod tests {
             &[0x66, 0, 0xff, 0],
             &[0x66, 0, 0, 1],
         ] {
-            assert_eq!(super::branch_word_offset(bytes), None, "{bytes:02x?}");
+            assert!(branch.field(&mut bytes.to_vec()).is_none(), "{bytes:02x?}");
         }
     }
 

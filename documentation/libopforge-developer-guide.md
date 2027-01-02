@@ -353,8 +353,9 @@ The CPU parser supplies register pairs. The family list parser validates
 MOVEM ranges, register classes and duplicates. Fixed MOVEM uses its typed
 list. Symbolic MOVEM retains the original expression so the package can
 project the mask and report a field after it. Extended scalar registers
-must be classified as registers by the package and are confined to fixed
-instructions. These rules leave the standalone grammar unchanged.
+must be classified as registers by the package. Supported forms include
+fixed instructions and integer loop counters. These rules leave the standalone
+grammar unchanged.
 
 The [memory operand adapter](../crates/opforge-families/src/m68k/fragment/memory.rs)
 handles fixed register lists, auto-update sources with address-register
@@ -373,7 +374,7 @@ complete instructions, including extension words. This route cannot bind
 symbols or return fixups. A package failure never triggers a retry through
 it. Standalone assembly uses its usual grammar.
 
-Instructions with a host obligation always use the package encoder.
+The encoding path for a host fixup depends on the operand and branch form.
 
 - For an absolute address or immediate, bind the external symbol and
   require one matching VM field. Check the offset, width, byte order,
@@ -385,14 +386,19 @@ Instructions with a host obligation always use the package encoder.
   A destination displacement follows it, even when its value is zero.
   The reported byte offset also gives the architectural PC base for this
   addressing mode. The host decides whether to widen it.
-- For an unsized integer branch, the family admits one target and uses
-  the same signed addend rules. For a host `.L` label it preserves the
-  original name and uses an equal-length identifier during parsing so
-  diagnostic columns stay accurate. Only a validated branch may use
-  first-pass symbol deferral. The existing package supplies its unresolved
-  word candidate. The family verifies the marker and placeholder before
-  the facade reports a [branch fixup](libopforge-c-api.md#integer-branch-templates).
-  GAS owns the width, reserved byte handling and final signed range.
+- The [branch adapter](../crates/opforge-families/src/m68k/fragment/branch.rs)
+  validates a single target. An equal-length identifier preserves columns
+  for GCC `.L` names and directional references like `1b`. The host gets
+  the original spelling. Only a validated branch may defer a symbol.
+  The package emits integer and counter templates. The typed 68080
+  encoder handles the full set of floating-point branch predicates.
+  The adapter validates the field, clears the provisional short
+  displacement and preserves counter width markers.
+- [Branch fixups](libopforge-c-api.md#fixed-widths-floating-point-branches-and-loops)
+  tell GAS which fields can grow. GAS owns label instances, alignment,
+  reserved bytes, expansion of distant loops and final range checks.
+  The standalone assembler and the two layout-free APIs keep their
+  existing behavior.
 
 Standalone `MOVEM` uses the existing package fixup with PC adjustment 4.
 The Rust family encoder also measures from the word after the mask before

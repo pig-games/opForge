@@ -116,7 +116,15 @@ static int check_branch(void) {
     return ok && check_relaxable("bne .L2-4", "\x66\0\0\0", 4,
                                  OPFORGE_FIXUP_BRANCH_BE, ".L2", 2, 0xfffffffcU)
         && check_relaxable("bsr 8+.L12", "\x61\0\0\0", 4,
-                           OPFORGE_FIXUP_BRANCH_BE, ".L12", 2, 8);
+                           OPFORGE_FIXUP_BRANCH_BE, ".L12", 2, 8)
+        && check_relaxable("bra.s 1b", "\x60\0", 2,
+                           OPFORGE_FIXUP_BRANCH_FIXED_BE, "1b", 1, 0)
+        && check_relaxable("dbra d3,12b+2", "\x51\xcb\0\0", 4,
+                           OPFORGE_FIXUP_COUNTER_BE, "12b", 2, 2)
+        && check_relaxable("fbne .L3", "\xf2\x8e\0\0", 4,
+                           OPFORGE_FIXUP_BRANCH_WL_BE, ".L3", 2, 0)
+        && check_relaxable("fdbne.l d1,1b", "\xf2\x49\0\x0e\0\1", 6,
+                           OPFORGE_FIXUP_COUNTER_FIXED_BE, "1b", 4, 0);
 }
 
 static int check_invalid_absolute(const char *invalid) {

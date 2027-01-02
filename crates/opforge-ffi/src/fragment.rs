@@ -12,6 +12,10 @@ pub const OPFORGE_FIXUP_NONE: u32 = 0;
 pub const OPFORGE_FIXUP_ABS32_BE: u32 = 1;
 pub const OPFORGE_FIXUP_PC16_BE: u32 = 2;
 pub const OPFORGE_FIXUP_BRANCH_BE: u32 = 3;
+pub const OPFORGE_FIXUP_BRANCH_WL_BE: u32 = 4;
+pub const OPFORGE_FIXUP_BRANCH_FIXED_BE: u32 = 5;
+pub const OPFORGE_FIXUP_COUNTER_BE: u32 = 6;
+pub const OPFORGE_FIXUP_COUNTER_FIXED_BE: u32 = 7;
 
 #[derive(Clone)]
 pub(super) struct CachedFragment {
@@ -45,6 +49,31 @@ impl From<FragmentFixup> for CachedFixup {
                 offset,
                 addend,
             } => (OPFORGE_FIXUP_BRANCH_BE, symbol, offset, addend as u32),
+            FragmentFixup::WordLongBranchBe {
+                symbol,
+                offset,
+                addend,
+            } => (OPFORGE_FIXUP_BRANCH_WL_BE, symbol, offset, addend as u32),
+            FragmentFixup::FixedBranchBe {
+                symbol,
+                offset,
+                addend,
+            } => (OPFORGE_FIXUP_BRANCH_FIXED_BE, symbol, offset, addend as u32),
+            FragmentFixup::CounterBranchBe {
+                symbol,
+                offset,
+                addend,
+            } => (OPFORGE_FIXUP_COUNTER_BE, symbol, offset, addend as u32),
+            FragmentFixup::FixedCounterBe {
+                symbol,
+                offset,
+                addend,
+            } => (
+                OPFORGE_FIXUP_COUNTER_FIXED_BE,
+                symbol,
+                offset,
+                addend as u32,
+            ),
         };
         Self {
             kind,

@@ -376,12 +376,13 @@ opforge_asm_report *opforge_asm_encode_68080_fragment(const char *source, size_t
  * d16(PC) effective address X(PC) as the first or sole operand with
  * package-supported encodings such as LEA X(PC),An, PEA X(PC),
  * MOVEM.L X(PC),D0-D3 and MOVE.L X(PC),4(A0). Other operands must
- * be fixed. Also accepts unsuffixed BRA, BSR and integer Bcc to X,
- * including BHS/BLO. Branch targets also accept .L[A-Za-z0-9_]+ names
- * such as .L23. Excludes DBcc, floating-point branches, indexing and
- * forced widths.
- * PC16_BE and BRANCH_BE are provisional templates. Use only if the host
- * owns layout and can resolve, relax and range-check the result. */
+ * be fixed. Branches accept one direct target with a signed addend.
+ * BRA, BSR and Bcc allow .S/.B, .W or .L. FBcc allows .W or .L.
+ * DBcc and FDBcc allow .W or .L for the counter. Unsuffixed forms
+ * are described below. Host labels include .L[A-Za-z0-9_]+ and decimal
+ * directional names such as 1f and 12b. Resolve the next (f) or previous
+ * (b) definition in the host, never in the fragment. Use this API only
+ * if the host owns layout, relaxation and final signed range checks. */
 opforge_asm_report *opforge_asm_encode_68080_relaxable_fragment(const char *source, size_t len);
 
 /* COMPLETE supplies exactly len final bytes. RELOCATABLE supplies len
@@ -394,7 +395,11 @@ enum {
     OPFORGE_FIXUP_NONE = 0,
     OPFORGE_FIXUP_ABS32_BE = 1,
     OPFORGE_FIXUP_PC16_BE = 2,
-    OPFORGE_FIXUP_BRANCH_BE = 3
+    OPFORGE_FIXUP_BRANCH_BE = 3,
+    OPFORGE_FIXUP_BRANCH_WL_BE = 4,
+    OPFORGE_FIXUP_BRANCH_FIXED_BE = 5,
+    OPFORGE_FIXUP_COUNTER_BE = 6,
+    OPFORGE_FIXUP_COUNTER_FIXED_BE = 7
 };
 typedef struct opforge_fragment_fixup_view {
     const char *symbol;
@@ -420,7 +425,18 @@ typedef struct opforge_fragment_fixup_view {
  * PC16_BE. Preserve the opcode byte. Select a signed byte in byte 1
  * (except 0 and -1), a zero marker and signed 16-bit word, or a 0xff
  * marker and signed 32-bit long, big endian. Recheck after layout changes.
- * Never infer the offset from len or truncate the displacement. The addend
+ * BRANCH_WL_BE is an unsized FBcc. Use the same PC base at offset 2.
+ * Keep the word or set bit 6 of byte 1 and use a signed 32-bit field.
+ * BRANCH_FIXED_BE has a zero field of len - offset bytes. Use the same
+ * PC base at byte 2 even when offset is 1. Reject byte values 0 and -1.
+ * Keep the exact width for both integer and floating-point branches.
+ * COUNTER_BE and COUNTER_FIXED_BE have a signed 16-bit field at offset
+ * 2 or 4. Use this offset as PC base. Require an even displacement,
+ * then OR in bit zero of the template word (1 for a long counter).
+ * Only COUNTER_BE (unsuffixed integer DBcc) permits host expansion to
+ * a loop and long branch sequence. Check reach from the new branch PC.
+ * Reject unsupported kinds, out-of-range values and unbound targets.
+ * Never infer the offset from len or truncate a displacement. The addend
  * contains the two's-complement bits of the offset (-4 is 0xfffffffc).
  * A host recording a relocation passes this offset exactly once. The
  * case-sensitive ASCII symbol is NUL-terminated and borrowed until report

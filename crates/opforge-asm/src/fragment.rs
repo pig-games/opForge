@@ -3,8 +3,7 @@
 
 use super::*;
 use families::m68k::fragment::{
-    analyze, branch_word_offset, is_extension_aligned, prepare, Instruction, Mode, Reference,
-    Rejection,
+    analyze, is_extension_aligned, prepare, BranchField, Instruction, Mode, Reference, Rejection,
 };
 use vm::fixup_vm::{PortableOutputFixup, PortableOutputFixupKind};
 
@@ -60,6 +59,31 @@ pub enum FragmentFixup {
         symbol: String,
         addend: i32,
     },
+    /// A provisional word branch that may grow to a long displacement.
+    WordLongBranchBe {
+        offset: u32,
+        symbol: String,
+        addend: i32,
+    },
+    /// Fixed signed field from offset to end. PC is at offset, or 2 for a byte.
+    /// A byte displacement cannot be zero or minus one.
+    FixedBranchBe {
+        offset: u32,
+        symbol: String,
+        addend: i32,
+    },
+    /// An aligned signed word at offset. The host may expand a distant loop.
+    CounterBranchBe {
+        offset: u32,
+        symbol: String,
+        addend: i32,
+    },
+    /// An aligned signed word at offset. Preserve bit zero as the counter width.
+    FixedCounterBe {
+        offset: u32,
+        symbol: String,
+        addend: i32,
+    },
 }
 
 /// Like encode_68080_instruction, but allow one symbolic operand with a
@@ -69,8 +93,8 @@ pub fn encode_68080_fragment(source: &str) -> Result<InstructionFragment, Fragme
     encode_fragment(source, Mode::Absolute)
 }
 
-/// Also allow one symbolic d16(PC) effective address or unsized integer
-/// branch. The host owns layout, range checks and relaxation. Preserve
+/// Also allow one symbolic d16(PC) effective address or a symbolic
+/// control transfer. The host owns layout, range checks and relaxation. Preserve
 /// any fixed words around an effective address when widening it.
 pub fn encode_68080_relaxable_fragment(source: &str) -> Result<InstructionFragment, FragmentError> {
     encode_fragment(source, Mode::Relaxable)
@@ -218,8 +242,8 @@ fn encode(
             return Ok(InstructionFragment { bytes, fixup: None });
         }
     };
-    if let Reference::Branch(_) = plan.reference {
-        // Only this validated single target may defer. Use the package's
+    if let Reference::Branch(..) = plan.reference {
+        // Only this validated single target may defer. Use the encoder's
         // first-pass placeholder without assuming a PC or evaluating an addend.
         line.require_defined_symbols = false;
     } else if let Reference::Absolute(operand) = plan.reference {
@@ -237,25 +261,36 @@ fn encode(
     let model = line
         .current_runtime_model()
         .ok_or_else(|| error(Need::None, "instruction package unavailable", None))?;
-    let (mut bytes, effects) = model
-        .encode_source_instruction_from_exprs_with_effects(
-            line.cpu.as_str(),
-            None,
-            &plan.mnemonic,
-            &plan.operands,
-            line,
-        )
-        .map_err(|err| match err {
-            vm::runtime_error::RuntimeBridgeError::InstructionDiagnostic(d) => {
-                error(Need::None, &d.message, d.span)
-            }
-            _ => error(Need::None, &err.to_string(), None),
-        })?
-        .ok_or_else(|| error(Need::None, "invalid instruction operands", None))?;
+    let typed = match plan.reference {
+        Reference::Branch(_, branch) => branch.typed_template(&plan.mnemonic, &plan.operands, line),
+        _ => None,
+    };
+    let (mut bytes, effects) = if let Some(result) = typed {
+        let bytes = result
+            .map_err(|err| error(Need::None, &err.message, err.span))?
+            .ok_or_else(|| error(Need::None, "invalid branch operands", None))?;
+        (bytes, Default::default())
+    } else {
+        model
+            .encode_source_instruction_from_exprs_with_effects(
+                line.cpu.as_str(),
+                None,
+                &plan.mnemonic,
+                &plan.operands,
+                line,
+            )
+            .map_err(|err| match err {
+                vm::runtime_error::RuntimeBridgeError::InstructionDiagnostic(d) => {
+                    error(Need::None, &d.message, d.span)
+                }
+                _ => error(Need::None, &err.to_string(), None),
+            })?
+            .ok_or_else(|| error(Need::None, "invalid instruction operands", None))?
+    };
     if bytes.is_empty() {
         return Err(error(Need::None, "empty instruction", None));
     }
-    // Verify that the VM produced the expected field before publishing it.
+    // Verify that the encoder produced the expected field before publishing it.
     let unsupported = || {
         error(
             Need::Fixup,
@@ -268,11 +303,38 @@ fn encode(
     }
     let fixup = match (plan.reference, effects.output_fixups.as_slice()) {
         (Reference::Fixed, []) => None,
-        (Reference::Branch(target), []) => Some(FragmentFixup::BranchBe {
-            offset: branch_word_offset(&bytes).ok_or_else(unsupported)?,
-            symbol: target.name.to_owned(),
-            addend: target.addend,
-        }),
+        (Reference::Branch(target, branch), []) => {
+            let (field, offset) = branch.field(&mut bytes).ok_or_else(unsupported)?;
+            let symbol = target.name.to_owned();
+            let addend = target.addend;
+            Some(match field {
+                BranchField::ByteWordLong => FragmentFixup::BranchBe {
+                    offset,
+                    symbol,
+                    addend,
+                },
+                BranchField::WordLong => FragmentFixup::WordLongBranchBe {
+                    offset,
+                    symbol,
+                    addend,
+                },
+                BranchField::Fixed => FragmentFixup::FixedBranchBe {
+                    offset,
+                    symbol,
+                    addend,
+                },
+                BranchField::RelaxableCounter => FragmentFixup::CounterBranchBe {
+                    offset,
+                    symbol,
+                    addend,
+                },
+                BranchField::FixedCounter => FragmentFixup::FixedCounterBe {
+                    offset,
+                    symbol,
+                    addend,
+                },
+            })
+        }
         (Reference::PcRelative(target, layout), []) => Some(FragmentFixup::PcRelative16Be {
             offset: layout.pc_word_offset(&bytes).ok_or_else(unsupported)?,
             symbol: target.name.to_owned(),

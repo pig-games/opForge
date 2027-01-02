@@ -728,6 +728,10 @@ fn integer_branches_defer_one_symbol_to_a_layout_capable_host() {
 #[test]
 fn branch_labels_and_addends_survive_without_projection_or_state_leaks() {
     for (expr, name, addend) in [
+        ("1b", "1b", 0),
+        ("1f", "1f", 0),
+        ("12b+2", "12b", 2),
+        ("4+12f", "12f", 4),
         (".L2", ".L2", 0),
         ("_L2", "_L2", 0),
         ("L2", "L2", 0),
@@ -763,12 +767,73 @@ fn branch_labels_and_addends_survive_without_projection_or_state_leaks() {
 }
 
 #[test]
-fn branch_admission_is_limited_to_unsized_direct_symbol_targets() {
+fn explicit_widths_counters_and_float_branches_keep_host_targets() {
+    macro_rules! branches {
+        ($( $line:literal, $bytes:expr, $kind:ident, $offset:literal, $symbol:literal, $addend:expr; )+) => {
+            $(
+                assert!(encode_68080_instruction($line).is_err(), $line);
+                assert!(encode_68080_fragment($line).is_err(), $line);
+                let fragment = encode_68080_relaxable_fragment($line).unwrap();
+                assert_eq!(fragment.bytes, $bytes, $line);
+                assert_eq!(fragment.fixup, Some(FragmentFixup::$kind {
+                    offset: $offset, symbol: $symbol.into(), addend: $addend,
+                }), $line);
+            )+
+        };
+    }
+    branches! {
+        "bra.s 1f", [0x60, 0], FixedBranchBe, 1, "1f", 0;
+        "bsr.b .L1", [0x61, 0], FixedBranchBe, 1, ".L1", 0;
+        "bhi.w foo", [0x62, 0, 0, 0], FixedBranchBe, 2, "foo", 0;
+        "bra.w _x", [0x60, 0, 0, 0], FixedBranchBe, 2, "_x", 0;
+        "bra.l foo", [0x60, 0xff, 0, 0, 0, 0], FixedBranchBe, 2, "foo", 0;
+        "beq.l .L1-2", [0x67, 0xff, 0, 0, 0, 0], FixedBranchBe, 2, ".L1", -2;
+        "dbf d0,foo", [0x51, 0xc8, 0, 0], CounterBranchBe, 2, "foo", 0;
+        "dbra d0,.L1", [0x51, 0xc8, 0, 0], CounterBranchBe, 2, ".L1", 0;
+        "dbne d1,foo", [0x56, 0xc9, 0, 0], CounterBranchBe, 2, "foo", 0;
+        "dbne d1,12b+4", [0x56, 0xc9, 0, 0], CounterBranchBe, 2, "12b", 4;
+        "dbne.w d15,1b", [0x71, 5, 0x56, 0xcf, 0, 0], FixedCounterBe, 4, "1b", 0;
+        "dbra.l d31,-2+1f", [0x71, 15, 0x51, 0xcf, 0, 1], FixedCounterBe, 4, "1f", -2;
+        "fbne foo", [0xf2, 0x8e, 0, 0], WordLongBranchBe, 2, "foo", 0;
+        "fbne.w foo", [0xf2, 0x8e, 0, 0], FixedBranchBe, 2, "foo", 0;
+        "fbne.w 0b", [0xf2, 0x8e, 0, 0], FixedBranchBe, 2, "0b", 0;
+        "fbne.l 2f+8", [0xf2, 0xce, 0, 0, 0, 0], FixedBranchBe, 2, "2f", 8;
+        "fdbeq d0,1f", [0xf2, 0x48, 0, 1, 0, 0], FixedCounterBe, 4, "1f", 0;
+        "fdbra.l d3,.L1", [0xf2, 0x4b, 0, 0, 0, 1], FixedCounterBe, 4, ".L1", 0;
+    }
+}
+
+#[test]
+fn branch_admission_requires_one_valid_direct_target() {
     for line in [
         "bra",
         "bra 4",
-        "bra 1b",
-        "bra 1f",
+        "bra 01f",
+        "bra 4294967296f",
+        "bra 1f+1b",
+        "bra 1b+1b",
+        "bra foo+1b",
+        "bra .L1+1b",
+        "bra 1b+foo",
+        "bra 1f+2+4",
+        "bra 1B",
+        "bra 0b101",
+        "bra #1b",
+        "bra (1f)",
+        "dbra.b d0,target",
+        "dbra a0,1f",
+        "dbra d8:d9,1b",
+        "dbra d0,#target",
+        "dbne d0,foo,bar",
+        "dbne foo,1b",
+        "dbra.l d32,1f",
+        "fbne.s 1f",
+        "fbne.b 1f",
+        "fbne d0,1f",
+        "fbzzz 1b",
+        "fdbne.b d0,1f",
+        "fdbne d8,1b",
+        "fdbne d0,1f+2147483648",
         "bra $",
         "bra $12",
         "bra pc",
@@ -779,14 +844,7 @@ fn branch_admission_is_limited_to_unsized_direct_symbol_targets() {
         "bra #target",
         "bne #.L1",
         "bra foo.l",
-        "bra.s foo",
-        "bsr.b foo",
-        "bhi.w foo",
-        "beq.l .L1",
         "bne.x foo",
-        "dbf d0,foo",
-        "dbra d0,.L1",
-        "fbne foo",
         "bra foo+bar",
         "bra foo-foo",
         "bra 4-foo",
@@ -934,7 +992,6 @@ fn pc_relative_templates_require_an_opt_in_host_and_preserve_signed_addends() {
         "pea _x(pc,d1)",
         "bra _x(pc)",
         "dbne d0,_x(pc)",
-        "bra.w _x",
         "lea _x+_y(pc),a0",
         "lea _x+2147483648(pc),a0",
         "lea _x-2147483649(pc),a0",
@@ -1042,8 +1099,6 @@ fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
         "pea #foo",
         "jmp foo.w",
         "jsr foo+4+1",
-        "dbne d1,foo",
-        "fbne.w foo",
         "move.l d0,#foo",
         "move.l d0,foo+bar",
         "move.l d0,4-foo",
@@ -1056,7 +1111,6 @@ fn symbolic_fragments_reject_unrepresentable_offsets_and_other_expressions() {
         "lea 42,a0",
         "move.l #0x100000000,foo",
         "move.w #foo,(a0)",
-        "bra.l foo",
         "move.l #$,d0",
         "add.l #foo,d0",
     ] {
